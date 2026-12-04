@@ -1,0 +1,11 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+
+[*.md]
+charset = utf-8-bom
+
+[*.mdc]
+charset = utf-8-bom

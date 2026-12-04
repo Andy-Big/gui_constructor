@@ -1,0 +1,40 @@
+﻿---
+description: gui_construct — MFC GUI designer for tgui (MCU); VS2012 x64
+globs:
+  - "**/*"
+alwaysApply: true
+---
+
+# gui_construct
+
+## Стек (не менять без явного запроса)
+
+- **MFC** SDI, **Visual Studio 2012**, toolset **v110**, платформа **x64**.
+- Сборка: `.vscode/tasks.json` (`vcvarsall x86_amd64`, MSBuild).
+- Исходники приложения: `gui_construct/`.
+
+## Продукт
+
+Визуальный конструктор GUI; **ширина/высота экрана — настройка проекта** (в `.guip`), цвет **RGB565**. Проект — один файл **`.guip`** (бинарный, BMP внутри, UTF-8, один язык). Export: **tgui**-совместимый C/C++ + **cimg** (encoder в приложении, порт из `bmp2image/bmp2cimg_conversion`).
+
+Полное ТЗ и этапы: **`docs/plan.md`**. Реализуй только текущий этап из §11, если пользователь не просит иначе.
+
+## Эталон прошивки (tgui)
+
+- Путь: `D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui`
+- Структуры: `TG_SCREEN`, `TG_BUTTON` в `tgui.h`
+- Движок **не переписывать**; generated код — отдельные `tgui_generated_*`, вызов `TGUI_InitGenerated()` вручную в прошивке.
+- Legacy-экраны в `tgui.cpp` **не трогать**.
+- Generated текст: **UTF-8** через `addparameter` (`char*`), не `LNG_STRING_ID`.
+- Кастомный `_*ScreenProcess`: export заглушки в `tgui_<screen>funcs.cpp/.h`.
+
+## Код
+
+- Минимальный diff, стиль существующего MFC-проекта.
+- Новые модули: `model/`, `view/`, `export/` (см. plan.md §8).
+- Не предлагать Qt/Electron/LVGL для хост-редактора.
+- Комментарии на русском допустимы, как в текущих файлах.
+
+## Кодоген (E5+)
+
+Образец инициализации — блоки в `tgui.cpp` (`TGUI_Init`, Main Screen). Поля присваивать 1:1 с `TG_*` типами прошивки.

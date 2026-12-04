@@ -1,0 +1,324 @@
+﻿# gui_construct — техническое задание и дорожная карта
+
+Документ фиксирует видение продукта, контракт с прошивкой (**tgui**), формат проекта и этапы разработки. Актуальные решения согласованы в чате; при изменениях править этот файл.
+
+---
+
+## 1. Vision
+
+**gui_construct** — настольный визуальный конструктор GUI для небольших TFT-дисплеев под микроконтроллер. Пользователь размещает элементы на холсте с размером целевого экрана, сохраняет проект в **одном файле**, экспортирует **`.c`/`.cpp` + `.h`** с инициализацией экранов для библиотеки **tgui**.
+
+Хост: **Windows**, **MFC** (SDI), **Visual Studio 2012**, платформа **x64**, toolset **v110**.
+
+Эталон runtime на МК: `D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui`.
+
+Связанные PC-утилиты в монорепозитории `bmp2image`: **bmp2cimg_conversion** (алгоритм BMP → **cimg**).
+
+---
+
+## 2. Goals / Non-goals (v1)
+
+### Goals
+
+- Редактор: холст с **разрешением из настроек проекта** (задаёт пользователь), элементы как **TG_BUTTON**, один язык, текст **UTF-8**.
+- Проект: один бинарный файл **`.guip`** (BMP внутри).
+- Export: **tgui_generated_***, заготовки `tgui_<screen>funcs.*`, **встроенное** сжатие BMP → **cimg**.
+- Только **новые** экраны; legacy `TGUI_Init()` в прошивке не переписывается автоматически.
+
+### Non-goals (v1)
+
+- Мультиязычность, `languages.h`, `LNG_STRING_ID` в generated-экранах.
+- Миграция существующих экранов (Main, Service, …) из ручного `tgui.cpp`.
+- LVGL, Qt, веб-редактор.
+- Хранение **cimg** внутри `.guip` (cimg только на Export).
+- Отдельные типы виджетов «Label без touch» — всё через модель **кнопки/элемента**.
+
+---
+
+## 3. Glossary
+
+| Термин | Значение |
+|--------|----------|
+| **Движок (tgui)** | `TGUI_Init`, `TGUI_Process`, сервисные функции; не генерируется конструктором |
+| **Экран** | `TG_SCREEN` + массив `TG_BUTTON` |
+| **Элемент** | Одна запись `TG_BUTTON` (может быть без обработки нажатия) |
+| **`.guip`** | Единый бинарный файл проекта на диске |
+| **Export** | Выходная папка: generated C/C++, файлы `.cimg`, опционально `.c/.h` массивы |
+| **Generated** | Код/данные, создаваемые конструктором (`tgui_generated_*`) |
+| **Legacy** | Экраны, инициализируемые вручную в `tgui.cpp` |
+
+---
+
+## 4. MCU reference: tgui
+
+### 4.1 Цикл прошивки
+
+1. `TGUI_Init()` — инициализация (в т.ч. вызов **`TGUI_InitGenerated()`** после merge в прошивке).
+2. Периодически `TGUI_Process()` → `tguiActiveScreen->funcs._process(screen, NULL)`.
+
+См. `tgui.cpp`: `TGUI_Process`, `TGUI_PointInRect` для тача.
+
+### 4.2 Структуры (сокращённо)
+
+- **`TG_SCREEN`**: фон, шрифты, `btns_count`, `buttons[]`, `funcs._callpaint`, `funcs._process`, связь `prevscreen`.
+- **`TG_BUTTON`**: `position`, `textposition`, цвета, шрифт, фоновые **cimg**, `button_id`, `group_id`, `options`, `funcs._call_paint` / `_call_press` / `_call_process`, `childscreen`.
+
+Типы и enum: `tgui.h` (`BGPAINT_TYPE`, `TEXT_ALIGN_H/V`, …).
+
+### 4.3 Дефолтное поведение
+
+`tgui_defaultfuncs.cpp`: `_tgui_DefaultScreenPaint`, `_tgui_DefaultScreenProcess`, `_tgui_DefaultButtonPaint`, `_tgui_DefaultButtonProcess`.
+
+### 4.4 Четыре части экрана (модель продукта)
+
+| Часть | Роль |
+|-------|------|
+| Статические элементы | Массивы и константы полей |
+| Главная функция экрана | `_process`: тач, перерисовка при изменениях |
+| Функции элементов | paint / press / process |
+| Фон экрана | `_callpaint`, `bgimagename`, `backcolor` |
+
+### 4.5 Текст UTF-8 (generated)
+
+- В прошивке для generated: **`addparameter` = `char*`** на статическую **UTF-8** строку (без BOM).
+- Поле `text` (`LNG_STRING_ID`): `LSTR____` или не используется для отображения.
+- **Прошивка умеет UTF-8 нативно** — конвертация при экспорте не нужна.
+- При **Export** в `.c`/`.cpp` строки задаются **обычным текстом** в кавычках (`"OK"`, `"Отменить"`, …), файл исходника в **UTF-8**; **не** использовать `\uXXXX` и подобные escape-последовательности для кириллицы.
+- Требуется **точечная доработка** `tgui_defaultfuncs` для отрисовки literal через `addparameter` (legacy LSTR без изменений).
+
+### 4.6 Кастомный process экрана
+
+Если в проекте задано имя (например `_tgui_MyScreenProcess`):
+
+- Export: объявление в `.h`, **заглушка** `{ }` в `tgui_myscreenfuncs.cpp`.
+- Иначе: `funcs._process = _tgui_DefaultScreenProcess`.
+
+---
+
+## 5. User stories (приёмка)
+
+1. **Создать проект** → указать ширину/высоту экрана → холст этого размера, сетка, рамка дисплея.
+2. **Добавить экран** и 3 элемента, переместить/изменить размер → координаты соответствуют `TG_RECT`.
+3. **Задать текст** кириллицей → в `.guip` и в export строка UTF-8.
+4. **Save** → один `.guip`; **Open** → состояние восстановлено, BMP на месте.
+5. **Export** → `tgui_generated_init.cpp`, `tgui_generated.h`, `.cimg` для фонов/кнопок; firmware **собирается**.
+6. **Новый экран** отображается после `TGUI_InitGenerated()` и переключения `tguiActiveScreen`.
+7. **Кастомный process** → в export есть `.cpp` с пустой функцией для заполнения вручную.
+
+---
+
+## 6. Display profile (настройки проекта)
+
+Конструктор **не привязан** к одному разрешению. **Ширина и высота** целевого дисплея хранятся в **`.guip`** и задаются при создании проекта / в настройках проекта (минимумы и разумные максимумы — при реализации UI, например 1…2048 px).
+
+| Параметр | Значение v1 |
+|----------|-------------|
+| **Разрешение** | **Пользовательское** `displayWidth` × `displayHeight` (для нового проекта допустим **дефолт** 320×240, как типичный экран в tgui; его можно изменить) |
+| Цвет | RGB565 |
+| Origin | Левый верх, единицы — пиксели |
+| Превью на ПК | Холст = размер проекта; масштаб (zoom), сетка; цвета как RGB565 |
+
+Все экраны в одном проекте используют **одно** разрешение из заголовка `.guip`.
+
+---
+
+## 7. Модель данных и формат `.guip`
+
+### 7.1 Продуктовые правила
+
+- Один файл на диске: расширение **`.guip`**.
+- Внутри: **встроенные BMP** (по id); метаданные экранов/элементов.
+- Строки: **UTF-8**, запись `uint16_t byteLength` + байты **без BOM**.
+- **Endianness:** little-endian (x64 host).
+
+### 7.2 Заголовок файла (черновик v1)
+
+| Смещение | Поле | Тип | Значение |
+|----------|------|-----|----------|
+| 0 | magic | `char[4]` | `'G','U','I','P'` |
+| 4 | formatVersion | `uint16_t` | `1` |
+| 6 | flags | `uint16_t` | reserved |
+| 8 | displayWidth | `uint16_t` | из настроек проекта |
+| 10 | displayHeight | `uint16_t` | из настроек проекта |
+| 12 | screenCount | `uint32_t` | |
+| 16 | assetCount | `uint32_t` | BMP blobs |
+| 20 | directoryOffset | `uint32_t` | таблица содержимого |
+
+Далее: **directory** записей `(type, offset, size)` и секции:
+
+- `SCREEN_META` — id, C-имена, process/paint handler names, фон, цвета.
+- `BUTTON_ARRAY` — плоский список элементов с `screenIndex`.
+- `STRING_TABLE` — пул UTF-8 (индексы в элементах).
+- `ASSET_BMP` — `assetId`, width, height, BGR data (как в файле BMP или unpacked).
+
+*Уточнение полей под TG_* — при реализации E2 в коде сериализации.*
+
+### 7.3 In-memory модель (редактор)
+
+Согласована с экспортом: список экранов → каждый содержит `vector` элементов с полями, зеркалящими `TG_BUTTON` / `TG_SCREEN` (см. §4).
+
+---
+
+## 8. Desktop MFC architecture
+
+Текущий каркас: SDI, клиент [`ChildView`](../gui_construct/ChildView.cpp).
+
+| Зона | MFC | Назначение |
+|------|-----|------------|
+| Холст | `CChildView` → Design canvas | размер = `displayWidth`×`displayHeight` проекта, zoom, grid, selection |
+| Дерево | Dockable pane | Экраны / элементы |
+| Палитра | Pane | Добавить элемент |
+| Свойства | `CMFCPropertyGridCtrl` | Поля RGB565, шрифт, UTF-8 текст, BMP |
+| Меню | `gui_construct.rc` | New, Open, Save, Export |
+
+Планируемые каталоги в проекте VS:
+
+- `model/` — проект, Load/Save `.guip`
+- `view/` — холст, панели
+- `export/` — codegen tgui, модуль **cimg** (порт bmp2cimg)
+
+Сборка/отладка: [`.vscode/tasks.json`](../.vscode/tasks.json), [`.vscode/launch.json`](../.vscode/launch.json).
+
+---
+
+## 9. Граница generated vs ручной код
+
+| Компонент | Кто владеет |
+|-----------|-------------|
+| `tgui.cpp` ядро, message box, screensaver | Прошивка, **не трогать** без запроса |
+| `tgui_defaultfuncs` | Прошивка + **минимальный PR** для UTF-8 literal |
+| `TGUI_Init()` legacy-блоки | Ручные; не экспортируются |
+| `TGUI_InitGenerated()` | **Генерируется** |
+| `tgui_<screen>funcs.*` кастом | **Заглушки** export, логика — разработчик |
+| Обработчики `press` | Имена в export; реализация в прошивке |
+
+```mermaid
+flowchart TB
+  subgraph pc [PC_gui_construct]
+    Editor[MFC_Editor]
+    GuipFile[project.guip]
+  end
+  subgraph export [Export]
+    GenInit[generated_init_cpp]
+    GenHdr[generated_headers]
+    Cimg[cimg_encoder_in_host]
+  end
+  subgraph firmware [MCU_firmware]
+    Engine[tgui_engine]
+    Defaults[defaultfuncs]
+    Custom[screenfuncs_user]
+  end
+  Editor --> GuipFile
+  GuipFile --> GenInit
+  GuipFile --> GenHdr
+  GuipFile --> Cimg
+  GenInit --> Engine
+  GenHdr --> Engine
+  Defaults --> Engine
+  Custom --> Engine
+```
+
+---
+
+## 10. Export pipeline
+
+### 10.1 Выходные артефакты
+
+| Файл | Назначение |
+|------|------------|
+| `tgui_generated.h` | Счётчики кнопок, extern экранов/массивов, `TGUI_InitGenerated()` |
+| `tgui_generated_init.cpp` | Инициализация полей по образцу блоков в `TGUI_Init` |
+| `tgui_<screen>funcs.cpp/.h` | Заглушки кастомного `_process` / press |
+| `export/assets/*.cimg` | Сжатые картинки |
+| Опционально `*.c/*.h` | Hex-массивы (как `bmp2cimg -c`) |
+
+### 10.2 BMP → cimg
+
+- **Предпочтительно:** encoder **внутри gui_construct** (порт `bmp_comp.cpp` из `bmp2cimg_conversion` в `export/cimg/`).
+- **Fallback:** запуск внешнего `bmp2cimg.exe` только если порт отложен.
+
+### 10.3 Эталон кодогена
+
+Перед E5: прочитать блок `// Main Screen elements` в `MKS_DLP_new\...\tgui\tgui.cpp` и воспроизвести присвоения полей 1:1 для generated.
+
+---
+
+## 11. Roadmap E0–E7
+
+| Этап | Результат | Приёмка |
+|------|-----------|---------|
+| **E0** | `docs/plan.md`, `.cursor/rules` | Этот документ |
+| **E1** | Холст по размеру проекта, сетка, zoom | ChildView |
+| **E2** | Модель + Load/Save `.guip` | Round-trip без потерь |
+| **E3** | Добавление, move/resize | Hit-test по rect |
+| **E4** | Property grid | UTF-8, RGB565, шрифт, BMP refs |
+| **E5** | Export `tgui_generated_*` | Сборка firmware |
+| **E6** | Встроенный BMP→cimg | `.cimg` в export |
+| **E7** | Undo, align, press preview | UX |
+
+---
+
+## 12. Работа с ИИ (Cursor)
+
+- **Plan:** архитектура, формат `.guip`, контракт tgui.
+- **Agent:** один этап = один запрос; не менять toolset v110.
+- **Не Multitask** для одного exe, кроме параллельного doc + прототип encoder.
+
+Шаблон промпта:
+
+```text
+Реализуй этап E<N> из docs/plan.md.
+Стек: MFC, VS 2012, x64, v110.
+Критерий приёмки — таблица этапа E<N> в §11.
+Минимальный diff. Эталон tgui: D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui.
+```
+
+Правила для агентов: [`AGENTS.md`](../AGENTS.md), [`.cursor/rules/gui_construct.mdc`](../.cursor/rules/gui_construct.mdc).
+
+---
+
+## 13. Open questions
+
+1. Детализация directory `.guip` (типы записей) — уточнять при E2 по мере полей редактора.
+2. Fallback на `bmp2cimg.exe` — только если встроенный encoder не готов к E6.
+
+---
+
+## 14. Appendix: фрагмент сгенерированного init (псевдокод)
+
+```cpp
+// tgui_generated_init.cpp (фрагмент)
+void TGUI_InitGenerated()
+{
+    TG_BUTTON *tgb;
+    TG_SCREEN *tgs;
+
+    // --- Screen: settings_demo ---
+    tgs = &tguiScreenSettingsDemo;
+    memset(tgs, 0, sizeof(TG_SCREEN));
+    tgs->btns_count = TG_BTN_CNT_SCREEN_SETTINGS_DEMO;
+    tgs->buttons = tguiScrSettingsDemoButtons;
+    tgs->backcolor = LCDUI_RGB(0x648E62);
+    tgs->funcs._callpaint = _tgui_DefaultScreenPaint;
+    tgs->funcs._process = _tgui_DefaultScreenProcess; // или _tgui_SettingsDemoScreenProcess
+
+    tgb = &tguiScrSettingsDemoButtons[0];
+    memset(tgb, 0, sizeof(TG_BUTTON));
+    tgb->position = { 10, 200, 90, 232 };
+    tgb->addparameter = (void*)tgui_str_settings_demo_btn_ok; // UTF-8 literal
+    tgb->text = LSTR____;
+    tgb->font = LCDUI_FONT_H18BOLD;
+    tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
+    tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+    tgb->funcs._call_press = _tgui_OnSettingsDemoBtnOk;       // user implements
+    // ...
+}
+
+// tgui_generated_strings.c (файл в UTF-8, без \u-экранирования)
+const char tgui_str_settings_demo_btn_ok[] = "Отменить";
+const char tgui_str_settings_demo_btn_cancel[] = "OK";
+```
+
+---
+
+*Версия документа: 1.0 (E0).*
