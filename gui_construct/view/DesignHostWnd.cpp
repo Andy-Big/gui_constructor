@@ -1,7 +1,16 @@
+﻿// DesignHostWnd.cpp : раскладка «список экранов | холст | панель свойств» и
+// перетаскивание разделителя панели свойств.
+//
+// Мерцание при перетаскивании уменьшено так:
+//   * на время drag у холста снят флаг redraw (SetRedraw(FALSE));
+//   * перерисовывается только полоса между старым и новым положением
+//     (InvalidatePropSplitterBand), а не весь клиент.
+
 #include "stdafx.h"
 #include "DesignHostWnd.h"
 #include "../Resource.h"
 
+// Конструктор: ширина панели свойств по умолчанию, разделитель не тянут.
 CDesignHostWnd::CDesignHostWnd()
 	: m_propertiesPaneWidth(kPropertiesPaneWidthDefault)
 	, m_propSplitterDrag(FALSE)
@@ -20,6 +29,7 @@ BEGIN_MESSAGE_MAP(CDesignHostWnd, CWnd)
 	ON_WM_SETCURSOR()
 END_MESSAGE_MAP()
 
+// Создать три дочерних окна в порядке «список — холст — свойства».
 int CDesignHostWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
 	if (CWnd::OnCreate(lpCreateStruct) == -1)
@@ -43,12 +53,15 @@ int CDesignHostWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	return 0;
 }
 
+// Обновить список экранов (после создания/загрузки/переключения экрана).
 void CDesignHostWnd::RefreshScreenList()
 {
 	if (m_wndScreenList.GetSafeHwnd())
 		m_wndScreenList.RefreshFromProject();
 }
 
+// Полоса-разделитель: вертикальная полоска kPropSplitterGapPx слева от панели свойств.
+// Если панель слишком широка и места не остаётся — возвращаем пустой прямоугольник.
 void CDesignHostWnd::GetPropSplitterGapRect(CRect& gap) const
 {
 	gap.SetRectEmpty();
@@ -61,6 +74,8 @@ void CDesignHostWnd::GetPropSplitterGapRect(CRect& gap) const
 	gap.SetRect(gapLeft, client.top, propsLeft, client.bottom);
 }
 
+// Попадание точки в полосу-разделитель с расширением на 2 px по горизонтали,
+// чтобы курсор «захватывался» чуть легче.
 BOOL CDesignHostWnd::HitTestPropSplitter(CPoint pt) const
 {
 	CRect gap;
@@ -72,6 +87,9 @@ BOOL CDesignHostWnd::HitTestPropSplitter(CPoint pt) const
 	return hit.PtInRect(pt);
 }
 
+// Ширина панели свойств не меньше минимума и не больше, чем позволяет окно:
+// всегда должны оставаться место под список экранов, холст минимальной ширины
+// и сама полоса-разделитель.
 void CDesignHostWnd::ClampPropertiesPaneWidth()
 {
 	CRect client;
@@ -85,6 +103,7 @@ void CDesignHostWnd::ClampPropertiesPaneWidth()
 		m_propertiesPaneWidth = maxW;
 }
 
+// Задать новую ширину панели свойств и сразу переложить дочерние окна.
 void CDesignHostWnd::SetPropertiesPaneWidth(int width)
 {
 	m_propertiesPaneWidth = width;
@@ -92,12 +111,17 @@ void CDesignHostWnd::SetPropertiesPaneWidth(int width)
 	LayoutChildren();
 }
 
+// Перерисовать полосу, объединяющую старое и новое положения холста,
+// панели свойств и разделителя. Так при drag не перерисовывается весь холст.
+// Параметры: client — клиентский прямоугольник окна;
+// rcCanvasBefore/rcPropsBefore/gapBefore — положения до перемещения (в клиентских координатах).
 void CDesignHostWnd::InvalidatePropSplitterBand(
 	const CRect& client,
 	const CRect& rcCanvasBefore,
 	const CRect& rcPropsBefore,
 	const CRect& gapBefore)
 {
+	// Текущие (после перемещения) положения дочерних окон.
 	CRect rcCanvasAfter;
 	CRect rcPropsAfter;
 	CRect gapAfter;
@@ -113,6 +137,7 @@ void CDesignHostWnd::InvalidatePropSplitterBand(
 	}
 	GetPropSplitterGapRect(gapAfter);
 
+	// Объединяем все затронутые прямоугольники в одну полосу.
 	CRect band = rcCanvasBefore;
 	if (!rcCanvasAfter.IsRectEmpty())
 		band.UnionRect(&band, &rcCanvasAfter);
@@ -127,6 +152,9 @@ void CDesignHostWnd::InvalidatePropSplitterBand(
 		RedrawWindow(&band, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE);
 }
 
+// Разложить дочерние окна: список слева, холст посередине, свойства справа.
+// Во время drag холст перемещается без перерисовки (FALSE), а затем
+// перерисовывается только затронутая полоса.
 void CDesignHostWnd::LayoutChildren()
 {
 	CRect client;
@@ -140,9 +168,11 @@ void CDesignHostWnd::LayoutChildren()
 	const int canvasLeft = client.left + listW;
 	const int canvasW = gapLeft - canvasLeft;
 
+	// Окно слишком узкое — раскладку не трогаем, чтобы не получить отрицательных ширин.
 	if (client.Width() <= listW + kPropertiesPaneWidthMin + kPropSplitterGapPx + kCanvasMinWidth)
 		return;
 
+	// При drag запоминаем положения «до», чтобы потом перерисовать полосу.
 	CRect rcCanvasBefore;
 	CRect rcPropsBefore;
 	CRect gapBefore;
@@ -168,6 +198,7 @@ void CDesignHostWnd::LayoutChildren()
 		m_wndView.MoveWindow(canvasLeft, client.top, canvasW, client.Height(), !drag);
 	m_wndProperties.MoveWindow(propsLeft, client.top, propW, client.Height(), TRUE);
 
+	// Перерисовка: при drag — только полоса, иначе — полоска разделителя.
 	if (drag)
 		InvalidatePropSplitterBand(client, rcCanvasBefore, rcPropsBefore, gapBefore);
 	else
@@ -179,18 +210,22 @@ void CDesignHostWnd::LayoutChildren()
 	}
 }
 
+// Обновить панель свойств (после смены выделения или загрузки проекта).
 void CDesignHostWnd::RefreshPropertiesPane()
 {
 	if (m_wndProperties.GetSafeHwnd())
 		m_wndProperties.RefreshFromSelection();
 }
 
+// При изменении размера окна перекладываем дочерние элементы.
 void CDesignHostWnd::OnSize(UINT nType, int cx, int cy)
 {
 	CWnd::OnSize(nType, cx, cy);
 	LayoutChildren();
 }
 
+// Фон заливается системным цветом, разделитель рисуется утопленной рамкой.
+// Клип-бокс ограничен, чтобы при частичной перерисовке не мигало всё окно.
 BOOL CDesignHostWnd::OnEraseBkgnd(CDC* pDC)
 {
 	CRect clip;
@@ -209,6 +244,8 @@ BOOL CDesignHostWnd::OnEraseBkgnd(CDC* pDC)
 	return TRUE;
 }
 
+// Нажатие на разделителе — начинаем перетаскивание панели свойств.
+// На время drag холст перестаёт перерисовываться (SetRedraw(FALSE)).
 void CDesignHostWnd::OnLButtonDown(UINT nFlags, CPoint point)
 {
 	if (HitTestPropSplitter(point))
@@ -225,6 +262,8 @@ void CDesignHostWnd::OnLButtonDown(UINT nFlags, CPoint point)
 	CWnd::OnLButtonDown(nFlags, point);
 }
 
+// Отпускание кнопки — завершаем перетаскивание, возвращаем холсту перерисовку
+// и один раз перерисовываем его целиком.
 void CDesignHostWnd::OnLButtonUp(UINT nFlags, CPoint point)
 {
 	if (m_propSplitterDrag)
@@ -242,6 +281,7 @@ void CDesignHostWnd::OnLButtonUp(UINT nFlags, CPoint point)
 	CWnd::OnLButtonUp(nFlags, point);
 }
 
+// Перетаскивание: панель свойств расширяется влево при движении курсора влево.
 void CDesignHostWnd::OnMouseMove(UINT nFlags, CPoint point)
 {
 	if (m_propSplitterDrag && (nFlags & MK_LBUTTON))
@@ -253,6 +293,7 @@ void CDesignHostWnd::OnMouseMove(UINT nFlags, CPoint point)
 	CWnd::OnMouseMove(nFlags, point);
 }
 
+// Курсор над разделителем — горизонтальные стрелки (IDC_SIZEWE).
 BOOL CDesignHostWnd::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
 {
 	if (nHitTest == HTCLIENT && pWnd == this)

@@ -1,14 +1,20 @@
-﻿#include "stdafx.h"
+﻿// GuTypes.cpp : геометрия (сетка, привязка, клэмп) и имена шрифтов.
+
+#include "stdafx.h"
 #include "GuTypes.h"
 
+// Привести прямоугольник к нормальному виду: left <= right, top <= bottom.
+// Нужно после перетаскивания «за угол», когда границы могут поменяться местами.
 void GuRectNormalize(GuRect& rc)
 {
+	// Меняем стороны местами, если пользователь «вывернул» прямоугольник по X.
 	if (rc.left > rc.right)
 	{
 		const INT16 t = rc.left;
 		rc.left = rc.right;
 		rc.right = t;
 	}
+	// То же по Y.
 	if (rc.top > rc.bottom)
 	{
 		const INT16 t = rc.top;
@@ -17,9 +23,13 @@ void GuRectNormalize(GuRect& rc)
 	}
 }
 
+// Вписать прямоугольник в дисплей displayWidth × displayHeight (px).
+// Сначала нормализуем, затем обрезаем границы по краям; вырожденный
+// прямоугольник расширяем минимум до 2 логических пикселей.
 void GuRectClampToDisplay(GuRect& rc, UINT displayWidth, UINT displayHeight)
 {
 	GuRectNormalize(rc);
+	// Максимальные допустимые включительные координаты (правый/нижний пиксель).
 	const int maxX = (displayWidth > 0) ? (int)displayWidth - 1 : 0;
 	const int maxY = (displayHeight > 0) ? (int)displayHeight - 1 : 0;
 
@@ -32,12 +42,15 @@ void GuRectClampToDisplay(GuRect& rc, UINT displayWidth, UINT displayHeight)
 	if ((int)rc.bottom > maxY)
 		rc.bottom = (INT16)maxY;
 
+	// Не допускаем вырождения в точку: включительный прямоугольник должен иметь площадь.
 	if (rc.right <= rc.left)
 		rc.right = (INT16)min(maxX, (int)rc.left + 1);
 	if (rc.bottom <= rc.top)
 		rc.bottom = (INT16)min(maxY, (int)rc.top + 1);
 }
 
+// Привязать одну координату к сетке с шагом gridStep (округление к ближайшему узлу).
+// Отрицательные значения округляются симметрично, чтобы сетка не «съезжала» от нуля.
 static int SnapCoord(int v, int gridStep)
 {
 	if (gridStep <= 1)
@@ -48,6 +61,8 @@ static int SnapCoord(int v, int gridStep)
 	return -(((-v) + half) / gridStep) * gridStep;
 }
 
+// Привязать все четыре границы к сетке (используется при изменении размера).
+// Если после привязки размер выродился, растягиваем на один шаг сетки.
 void GuRectSnapToGrid(GuRect& rc, int gridStep)
 {
 	GuRectNormalize(rc);
@@ -61,6 +76,8 @@ void GuRectSnapToGrid(GuRect& rc, int gridStep)
 	rc.bottom = (b > t) ? b : (INT16)(t + gridStep);
 }
 
+// Перемещение с привязкой к сетке: двигаем только левый верхний угол,
+// ширину/высоту оставляем неизменными (иначе прямоугольник «дышал» бы).
 void GuRectSnapMove(GuRect& rc, int gridStep)
 {
 	if (gridStep <= 1)
@@ -76,6 +93,8 @@ void GuRectSnapMove(GuRect& rc, int gridStep)
 	rc.bottom = (INT16)(t + h);
 }
 
+// Изменение размера за угол с привязкой к сетке.
+// Тянем только те две границы, которые сходятся в перетаскиваемом угле.
 // cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE
 void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 {
@@ -85,19 +104,23 @@ void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 	switch (cornerIndex)
 	{
 	case 0:
+		// Северо-западный угол: двигаются left и top.
 		rc.left = (INT16)SnapCoord((int)rc.left, gridStep);
 		rc.top = (INT16)SnapCoord((int)rc.top, gridStep);
 		break;
 	case 1:
+		// Северо-восточный угол: right и top.
 		rc.right = (INT16)SnapCoord((int)rc.right, gridStep);
 		rc.top = (INT16)SnapCoord((int)rc.top, gridStep);
 		break;
 	case 2:
+		// Юго-западный угол: left и bottom.
 		rc.left = (INT16)SnapCoord((int)rc.left, gridStep);
 		rc.bottom = (INT16)SnapCoord((int)rc.bottom, gridStep);
 		break;
 	case 3:
 	default:
+		// Юго-восточный угол (и всё неизвестное): right и bottom.
 		rc.right = (INT16)SnapCoord((int)rc.right, gridStep);
 		rc.bottom = (INT16)SnapCoord((int)rc.bottom, gridStep);
 		break;
@@ -105,6 +128,7 @@ void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 	GuRectNormalize(rc);
 }
 
+// Таблица отображаемых имён шрифтов; индексы обязаны совпадать с enum GuFont.
 LPCTSTR GuFontDisplayName(GuFont font)
 {
 	static const LPCTSTR kNames[] = {
@@ -123,10 +147,12 @@ LPCTSTR GuFontDisplayName(GuFont font)
 		_T("H170 Num LCD"),
 	};
 	if (font < 0 || font >= GuFont_Count)
-		return _T("H14");
+		return _T("H14");	// безопасное значение по умолчанию
 	return kNames[font];
 }
 
+// Обратный разбор: имя из панели свойств → индекс шрифта.
+// Возвращает TRUE при успехе; outFont заполняется только при успехе.
 BOOL GuParseFontName(LPCTSTR name, GuFont& outFont)
 {
 	if (name == NULL)

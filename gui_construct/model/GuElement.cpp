@@ -1,14 +1,24 @@
-﻿#include "stdafx.h"
+﻿// GuElement.cpp : реализация элемента экрана (геометрия, область текста, стиль).
+
+#include "stdafx.h"
 #include "GuElement.h"
 #include "GuRgb565.h"
 
+// Конструктор: элемент 20×20 в (0,0), флаг «Весь элемент» включён,
+// затем стиль по умолчанию (шрифт H14, выравнивание по центру, цвета tgui).
 GuElement::GuElement()
 {
 	m_position = GuRect(0, 0, 19, 19);
-	m_textPosition = m_position;
+	m_textOffsetX = 0;
+	m_textOffsetY = 0;
+	m_textWidth = 20;
+	m_textHeight = 20;
+	m_textFullElement = TRUE;
 	ApplyDefaultStyle();
 }
 
+// Значения по умолчанию, аналогичные Main Screen из tgui.cpp:
+// H14, заливка цветом, текст по центру, серо-голубая палитра состояний.
 void GuElement::ApplyDefaultStyle()
 {
 	m_textUtf8.Empty();
@@ -34,57 +44,194 @@ void GuElement::ApplyDefaultStyle()
 	m_bgImageAct.Empty();
 }
 
+// Сдвинуть элемент по X, сохранив ширину: правая граница пересчитывается.
+// При флаге «Весь элемент» область текста растягивается следом.
+void GuElement::SetX(int x)
+{
+	const int w = GetWidth();	// запоминаем ширину до сдвига
+	m_position.left = (INT16)x;
+	m_position.right = (INT16)(x + w - 1);	// -1: границы включительные
+	if (m_textFullElement)
+		SyncFullTextRect();
+}
+
+// Сдвинуть элемент по Y, сохранив высоту.
+void GuElement::SetY(int y)
+{
+	const int h = GetHeight();
+	m_position.top = (INT16)y;
+	m_position.bottom = (INT16)(y + h - 1);
+	if (m_textFullElement)
+		SyncFullTextRect();
+}
+
+// Изменить ширину элемента; вырожденные значения поднимаем до 1 px.
+void GuElement::SetWidth(int width)
+{
+	if (width < 1)
+		width = 1;
+	m_position.right = (INT16)((int)m_position.left + width - 1);
+	if (m_textFullElement)
+		SyncFullTextRect();
+}
+
+// Изменить высоту элемента; вырожденные значения поднимаем до 1 px.
+void GuElement::SetHeight(int height)
+{
+	if (height < 1)
+		height = 1;
+	m_position.bottom = (INT16)((int)m_position.top + height - 1);
+	if (m_textFullElement)
+		SyncFullTextRect();
+}
+
+// Задать прямоугольник элемента целиком (например, после drag/resize на холсте).
 void GuElement::SetPosition(const GuRect& rc)
 {
 	m_position = rc;
+	if (m_textFullElement)
+		SyncFullTextRect();
 }
 
-void GuElement::SetTextPosition(const GuRect& rc)
+// Включить/выключить режим «Весь элемент».
+// При включении область текста немедленно подгоняется под элемент.
+void GuElement::SetTextFullElement(BOOL full)
 {
-	m_textPosition = rc;
+	m_textFullElement = full;
+	if (m_textFullElement)
+		SyncFullTextRect();
 }
 
+// Область текста = элемент: смещение от левого верхнего угла нулевое,
+// размеры берутся из текущих размеров элемента.
+void GuElement::SyncFullTextRect()
+{
+	m_textOffsetX = 0;
+	m_textOffsetY = 0;
+	m_textWidth = (INT16)GetWidth();
+	m_textHeight = (INT16)GetHeight();
+}
+
+// Правка X области текста означает независимую область — снимаем «Весь элемент».
+void GuElement::SetTextX(int x)
+{
+	m_textFullElement = FALSE;
+	m_textOffsetX = (INT16)x;
+}
+
+// Правка Y области текста снимает флаг «Весь элемент».
+void GuElement::SetTextY(int y)
+{
+	m_textFullElement = FALSE;
+	m_textOffsetY = (INT16)y;
+}
+
+// Изменить только ширину области текста (X/Y/высота сохраняются).
+void GuElement::SetTextWidth(int width)
+{
+	SetTextRect(GetTextX(), GetTextY(), width, GetTextHeight());
+}
+
+// Изменить только высоту области текста (X/Y/ширина сохраняются).
+void GuElement::SetTextHeight(int height)
+{
+	SetTextRect(GetTextX(), GetTextY(), GetTextWidth(), height);
+}
+
+// Задать область текста целиком: смещение от угла элемента + размеры.
+// Ручное задание области всегда снимает флаг «Весь элемент»; размеры не меньше 1 px.
+void GuElement::SetTextRect(int x, int y, int width, int height)
+{
+	if (width < 1)
+		width = 1;
+	if (height < 1)
+		height = 1;
+	m_textFullElement = FALSE;
+	m_textOffsetX = (INT16)x;
+	m_textOffsetY = (INT16)y;
+	m_textWidth = (INT16)width;
+	m_textHeight = (INT16)height;
+}
+
+// Абсолютный прямоугольник текста на дисплее.
+// При «Весь элемент» — сам прямоугольник элемента, иначе сумма смещения и размеров.
+GuRect GuElement::GetTextPosition() const
+{
+	if (m_textFullElement)
+		return m_position;
+	GuRect rc;
+	rc.left = (INT16)((int)m_position.left + (int)m_textOffsetX);
+	rc.top = (INT16)((int)m_position.top + (int)m_textOffsetY);
+	rc.right = (INT16)((int)rc.left + (int)m_textWidth - 1);	// -1: включительные границы
+	rc.bottom = (INT16)((int)rc.top + (int)m_textHeight - 1);
+	return rc;
+}
+
+// Задать область текста абсолютными координатами дисплея:
+// переводим их в смещение относительно левого верхнего угла элемента.
+void GuElement::SetTextPositionAbs(const GuRect& rect)
+{
+	GuRect rc = rect;
+	GuRectNormalize(rc);
+	// Флаг «Весь элемент» выставляет вызывающая сторона (при загрузке — из файла).
+	m_textOffsetX = (INT16)((int)rc.left - (int)m_position.left);
+	m_textOffsetY = (INT16)((int)rc.top - (int)m_position.top);
+	m_textWidth = (INT16)((int)rc.right - (int)rc.left + 1);
+	m_textHeight = (INT16)((int)rc.bottom - (int)rc.top + 1);
+}
+
+// Заменить текст элемента (UTF-16 в памяти, на МК уйдёт как UTF-8).
 void GuElement::SetTextUtf8(const CString& text)
 {
 	m_textUtf8 = text;
 }
 
+// Установить шрифт с проверкой диапазона enum GuFont (защита от мусора из файла).
 void GuElement::SetFont(GuFont font)
 {
 	if (font >= 0 && font < GuFont_Count)
 		m_font = font;
 }
 
+// Установить способ заливки фона с проверкой диапазона enum GuBgPaint.
 void GuElement::SetBgPaint(GuBgPaint mode)
 {
 	if (mode >= GuBgPaint_None && mode <= GuBgPaint_Image)
 		m_bgPaint = mode;
 }
 
+// Установить горизонтальное выравнивание текста с проверкой диапазона.
 void GuElement::SetTextAlignH(GuTextAlignH align)
 {
 	if (align >= GuAlignH_Left && align <= GuAlignH_Right)
 		m_alignH = align;
 }
 
+// Установить вертикальное выравнивание текста с проверкой диапазона.
 void GuElement::SetTextAlignV(GuTextAlignV align)
 {
 	if (align >= GuAlignV_Top && align <= GuAlignV_Bottom)
 		m_alignV = align;
 }
 
+// Идентификатор кнопки tgui (связь элемента с обработчиком нажатия).
 void GuElement::SetButtonId(UINT8 id)
 {
 	m_buttonId = id;
 }
 
+// Идентификатор радиогруппы tgui (0 — элемент вне группы).
 void GuElement::SetGroupId(INT8 id)
 {
 	m_groupId = id;
 }
 
+// Вызывается после того, как новому элементу задали позицию и размер:
+// включает «Весь элемент» (текст растягивается на весь элемент)
+// и применяет стиль tgui по умолчанию.
 void GuElement::SyncAfterNewPlacement()
 {
-	m_textPosition = m_position;
+	m_textFullElement = TRUE;
+	SyncFullTextRect();
 	ApplyDefaultStyle();
 }

@@ -1,6 +1,10 @@
-
-// ChildView.cpp : холст конструктора (размер = дисплей проекта, сетка, zoom)
+﻿// ChildView.cpp : холст конструктора (размер = дисплей проекта, сетка, zoom).
 //
+// Система координат:
+//   * логические координаты — пиксели дисплея проекта (0..width-1, 0..height-1);
+//   * экранные (device) координаты — пиксели клиентской области холста с учётом зума.
+// Связь: device = origin + MulDiv(logical, zoom, 100), где origin — левый верхний
+// угол дисплея на клиенте (центр + панорама).
 
 #include "stdafx.h"
 #include "gui_construct.h"
@@ -17,6 +21,7 @@
 #endif
 
 
+// Конструктор: стартовый зум 200 %, ничего не тащим, панорама в нуле.
 CChildView::CChildView()
 	: m_zoomPercent(200)
 	, m_dragMode(DragNone)
@@ -66,6 +71,7 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 END_MESSAGE_MAP()
 
 
+// Регистрация класса окна холста: двойные клики и собственная перерисовка по размеру.
 BOOL CChildView::PreCreateWindow(CREATESTRUCT& cs)
 {
 	if (!CWnd::PreCreateWindow(cs))
@@ -79,11 +85,14 @@ BOOL CChildView::PreCreateWindow(CREATESTRUCT& cs)
 	return TRUE;
 }
 
+// Холст сам хочет получать стрелки и символьный ввод (Delete и т.п.).
 UINT CChildView::OnGetDlgCode()
 {
 	return DLGC_WANTARROWS | DLGC_WANTCHARS | CWnd::OnGetDlgCode();
 }
 
+// Задать масштаб холста с ограничением kZoomMinPercent..kZoomMaxPercent.
+// Перерисовка выполняется целиком, панорама пересчитывается под новый размер.
 void CChildView::SetZoomPercent(int percent)
 {
 	if (percent < kZoomMinPercent)
@@ -98,6 +107,7 @@ void CChildView::SetZoomPercent(int percent)
 	RefreshDesignStatusBar();
 }
 
+// Попросить главное окно обновить панели строки состояния.
 void CChildView::RefreshDesignStatusBar()
 {
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
@@ -105,6 +115,8 @@ void CChildView::RefreshDesignStatusBar()
 		pFrame->UpdateDesignStatusBar();
 }
 
+// После изменения геометрии элемента обновляем статусбар и панель свойств
+// (панель показывает X/Y/Ш/В, они могли измениться при drag).
 void CChildView::NotifyElementGeometryChanged()
 {
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
@@ -115,6 +127,8 @@ void CChildView::NotifyElementGeometryChanged()
 	}
 }
 
+// Логические координаты курсора для статусбара.
+// Возвращает FALSE, если курсор ушёл за пределы дисплея (или данных нет).
 BOOL CChildView::GetCanvasCursor(int& logicalX, int& logicalY) const
 {
 	if (!m_canvasCursorValid)
@@ -124,6 +138,8 @@ BOOL CChildView::GetCanvasCursor(int& logicalX, int& logicalY) const
 	return TRUE;
 }
 
+// Определить угол выделенного элемента под курсором (для формы курсора).
+// При активном изменении размера фиксируем угол, за который взялись.
 void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 {
 	int hot = -1;
@@ -144,6 +160,8 @@ void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 	m_hoverResizeCorner = hot;
 }
 
+// Включить уведомление WM_MOUSELEAVE: без него холст не узнает,
+// что курсор ушёл, и в статусбаре останутся старые координаты.
 void CChildView::EnableMouseLeaveTracking()
 {
 	TRACKMOUSEEVENT tme;
@@ -154,6 +172,8 @@ void CChildView::EnableMouseLeaveTracking()
 	TrackMouseEvent(&tme);
 }
 
+// Пересчитать логические координаты курсора по точке клиента.
+// Вне дисплея координаты помечаются недействительными.
 void CChildView::UpdateCanvasCursorFromPoint(CPoint clientPt)
 {
 	int lx = 0;
@@ -168,6 +188,7 @@ void CChildView::UpdateCanvasCursorFromPoint(CPoint clientPt)
 		m_canvasCursorValid = FALSE;
 }
 
+// Размер дисплея на экране в пикселях при текущем масштабе.
 void CChildView::GetDeviceSize(int& devW, int& devH) const
 {
 	const GuProject& project = GuGetProject();
@@ -175,6 +196,8 @@ void CChildView::GetDeviceSize(int& devW, int& devH) const
 	devH = MulDiv((int)project.GetDisplayHeight(), m_zoomPercent, 100);
 }
 
+// Ограничить панораму так, чтобы холст не уезжал из клиентской области.
+// Если холст меньше клиента — он центрируется (пан = 0).
 void CChildView::ClampPan()
 {
 	CRect client;
@@ -183,6 +206,7 @@ void CChildView::ClampPan()
 	int devH = 0;
 	GetDeviceSize(devW, devH);
 
+	// Положение левого верхнего угла дисплея при нулевой панораме.
 	const int dx0 = client.left + (client.Width() - devW) / 2;
 	const int dy0 = client.top + (client.Height() - devH) / 2;
 	const int m = kPanEdgeMarginPx;
@@ -207,6 +231,7 @@ void CChildView::ClampPan()
 		m_panX = dx - dx0;
 	}
 
+	// То же по вертикали.
 	if (devH + 2 * m <= clientH)
 		m_panY = 0;
 	else
@@ -224,6 +249,7 @@ void CChildView::ClampPan()
 	}
 }
 
+// Сдвинуть панораму на (deltaX, deltaY) пикселей клиента и перерисовать.
 void CChildView::AddPan(int deltaX, int deltaY)
 {
 	m_panX += deltaX;
@@ -232,6 +258,7 @@ void CChildView::AddPan(int deltaX, int deltaY)
 	Invalidate(FALSE);
 }
 
+// Прямоугольник дисплея на клиенте: центрируется и смещается панорамой.
 void CChildView::GetDeviceRect(CRect& rectDevice) const
 {
 	CRect client;
@@ -246,12 +273,15 @@ void CChildView::GetDeviceRect(CRect& rectDevice) const
 	rectDevice.SetRect(x, y, x + devW, y + devH);
 }
 
+// Точка клиента → логические координаты дисплея.
+// Возвращает FALSE, если точка вне дисплея проекта.
 BOOL CChildView::ClientToLogical(const CPoint& clientPt, int& lx, int& ly) const
 {
 	CRect device;
 	GetDeviceRect(device);
 	if (!device.PtInRect(clientPt))
 		return FALSE;
+	// Обратное к LogicalToDevicePoint преобразование: делим на зум.
 	lx = MulDiv(clientPt.x - device.left, 100, m_zoomPercent);
 	ly = MulDiv(clientPt.y - device.top, 100, m_zoomPercent);
 	const GuProject& project = GuGetProject();
@@ -262,6 +292,7 @@ BOOL CChildView::ClientToLogical(const CPoint& clientPt, int& lx, int& ly) const
 	return TRUE;
 }
 
+// Логическая точка → экранная точка клиента.
 void CChildView::LogicalToDevicePoint(int logicalX, int logicalY, int& deviceX, int& deviceY) const
 {
 	CRect device;
@@ -270,6 +301,8 @@ void CChildView::LogicalToDevicePoint(int logicalX, int logicalY, int& deviceX, 
 	deviceY = device.top + MulDiv(logicalY, m_zoomPercent, 100);
 }
 
+// Логический прямоугольник (TG_RECT inclusive) → CRect для GDI.
+// Правая/нижняя границы в CRect исключительные, поэтому добавляем +1 пиксель.
 void CChildView::LogicalToDevice(const GuRect& logical, CRect& deviceRc) const
 {
 	int l = 0;
@@ -283,6 +316,9 @@ void CChildView::LogicalToDevice(const GuRect& logical, CRect& deviceRc) const
 	deviceRc.SetRect(l, t, r, b);
 }
 
+// Элемент под логической точкой: перебор от последнего к первому,
+// чтобы верхние (нарисованные позже) элементы имели приоритет.
+// Возвращает индекс элемента или -1.
 int CChildView::HitTestElement(int lx, int ly) const
 {
 	const GuScreen* scr = GuGetProject().GetActiveScreen();
@@ -293,12 +329,15 @@ int CChildView::HitTestElement(int lx, int ly) const
 		const GuElement* elem = scr->GetElement((size_t)i);
 		if (elem == NULL)
 			continue;
+		// Проверка как TGUI_PointInRect (границы включительные).
 		if (GuPointInRect(lx, ly, elem->GetPosition()))
 			return i;
 	}
 	return -1;
 }
 
+// Экранные координаты четырёх углов прямоугольника (для ручек и рамки).
+// Ручки ставятся по внутренним пикселям, чтобы не выходить за границу холста.
 void CChildView::LogicalToDeviceCornerPoints(const GuRect& logical, int corners[4][2]) const
 {
 	CRect rc;
@@ -315,6 +354,8 @@ void CChildView::LogicalToDeviceCornerPoints(const GuRect& logical, int corners[
 	corners[3][1] = b;
 }
 
+// Какая угловая ручка под точкой клиента; -1 — ни одна.
+// Ручка — квадрат kHandleSizePx вокруг угла.
 int CChildView::HitTestResizeHandle(const CPoint& clientPt, const GuRect& logical) const
 {
 	int corners[4][2];
@@ -331,12 +372,15 @@ int CChildView::HitTestResizeHandle(const CPoint& clientPt, const GuRect& logica
 	return -1;
 }
 
+// Нарисовать одну квадратную ручку с центром (cx, cy) синим цветом.
 void CChildView::DrawHandle(CDC& dc, int cx, int cy) const
 {
 	const int half = kHandleSizePx / 2;
 	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, RGB(0, 0, 200));
 }
 
+// Нарисовать элементы активного экрана: фон (цвет или белый при bgpaint=None),
+// рамка и текст с учётом выравнивания. Выделенный элемент обводится пунктиром.
 void CChildView::DrawElements(CDC& dc, const CRect& device)
 {
 	const GuScreen* scr = GuGetProject().GetActiveScreen();
@@ -353,6 +397,7 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		const GuElement* elem = scr->GetElement(i);
 		if (elem == NULL)
 			continue;
+		// Заливка + рамка элемента.
 		CRect rc;
 		LogicalToDevice(elem->GetPosition(), rc);
 		COLORREF fill = GuRgb565ToColorRef(elem->GetBackColorEn());
@@ -363,6 +408,8 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		dc.Rectangle(&rc);
 		dc.SelectObject(pOldBrush);
 
+		// Текст рисуется в области GetTextPosition() — она может совпадать
+		// с элементом («Весь элемент») или быть задана отдельно.
 		const CString& label = elem->GetTextUtf8();
 		if (!label.IsEmpty())
 		{
@@ -392,6 +439,7 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 
 	dc.SelectObject(pOldPen);
 
+	// Выделение рисуем последним, поверх всех элементов.
 	if (sel >= 0)
 	{
 		const GuElement* elem = scr->GetElement((size_t)sel);
@@ -400,11 +448,13 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 	}
 }
 
+// Пунктирная рамка выделения и четыре ручки по углам.
 void CChildView::DrawSelection(CDC& dc, const GuRect& logical)
 {
 	CRect rc;
 	LogicalToDevice(logical, rc);
 
+	// Пунктирная рамка без заливки (NULL_BRUSH), чтобы не закрывать элемент.
 	CPen penSel(PS_DOT, 1, RGB(0, 0, 200));
 	CPen* pOldPen = dc.SelectObject(&penSel);
 	CBrush* pNullBrush = CBrush::FromHandle((HBRUSH)GetStockObject(NULL_BRUSH));
@@ -419,11 +469,13 @@ void CChildView::DrawSelection(CDC& dc, const GuRect& logical)
 		DrawHandle(dc, corners[i][0], corners[i][1]);
 }
 
+// Полная отрисовка холста: серый фон, белый дисплей, сетка, элементы, рамка.
 void CChildView::DrawDesignCanvas(CDC& dc)
 {
 	CRect client;
 	GetClientRect(&client);
 
+	// Фон вокруг дисплея — нейтральный серый.
 	dc.FillSolidRect(&client, RGB(160, 160, 160));
 
 	CRect device;
@@ -431,8 +483,10 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 	if (device.IsRectEmpty())
 		return;
 
+	// Сам дисплей — белый.
 	dc.FillSolidRect(&device, RGB(255, 255, 255));
 
+	// Сетка рисуется только при включённом флаге «Вид → Сетка → Показать».
 	const GuProject& project = GuGetProject();
 	if (project.IsGridVisible())
 	{
@@ -462,6 +516,7 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 
 	DrawElements(dc, device);
 
+	// Рамка дисплея — тёмная линия в 2 px.
 	CPen penFrame(PS_SOLID, 2, RGB(40, 40, 40));
 	CPen* pOldPen = dc.SelectObject(&penFrame);
 	CBrush* pNullBrush = CBrush::FromHandle((HBRUSH)GetStockObject(NULL_BRUSH));
@@ -471,6 +526,8 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 	dc.SelectObject(pOldPen);
 }
 
+// Отрисовка через двойную буферизацию: рисуем в память и одним BitBlt
+// переносим на экран — так не видно мерцания при перерисовке.
 void CChildView::OnPaint()
 {
 	CPaintDC dc(this);
@@ -488,15 +545,19 @@ void CChildView::OnPaint()
 	}
 	else
 	{
+		// Если буфер не создался (мало памяти) — рисуем напрямую.
 		DrawDesignCanvas(dc);
 	}
 }
 
+// Фон не стираем: OnPaint рисует всё сам (чтобы не было мерцания).
 BOOL CChildView::OnEraseBkgnd(CDC* /*pDC*/)
 {
 	return TRUE;
 }
 
+// Пересчитать панораму при изменении размера холста.
+// Во время перетаскивания разделителя панели свойств перерисовку откладывает родитель.
 void CChildView::OnSize(UINT nType, int cx, int cy)
 {
 	CWnd::OnSize(nType, cx, cy);
@@ -508,6 +569,10 @@ void CChildView::OnSize(UINT nType, int cx, int cy)
 		if (pHost->IsPropSplitterDragging())
 			return;
 	}
+	Invalidate(FALSE);
+}
+
+// Колесо мыши: Ctrl — зум, Shift — горизонтальный пан, без модификаторов — вертикальный.
 BOOL CChildView::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 {
 	if (nFlags & MK_CONTROL)
@@ -519,7 +584,7 @@ BOOL CChildView::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 	}
 
 	ScreenToClient(&pt);
-	const int scrollPx = MulDiv((int)zDelta, kPanWheelStepPx, 120);
+	const int scrollPx = MulDiv((int)zDelta, kPanWheelStepPx, 120);	// 120 — один щелчок
 	if (nFlags & MK_SHIFT)
 		AddPan(scrollPx, 0);
 	else
@@ -527,6 +592,9 @@ BOOL CChildView::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 	return TRUE;
 }
 
+// Запомнить состояние элемента в начале перетаскивания.
+// Дальнейшие перемещения считаются относительно этой стартовой геометрии,
+// поэтому ошибка округления не накапливается.
 void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, const CPoint& clientPt)
 {
 	m_dragMode = mode;
@@ -544,7 +612,8 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 	SetCapture();
 }
 
-	m_dragStartTextRect = elem->GetTextPosition();
+// Пересчитать геометрию элемента по текущему положению курсора.
+// Шаги: смещение → нормализация → минимальный размер → привязка к сетке → клэмп.
 void CChildView::UpdateDrag(const CPoint& clientPt)
 {
 	if (m_dragMode == DragNone || m_dragElementIndex < 0)
@@ -558,10 +627,13 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	if (elem == NULL)
 		return;
 
+	// Стартовая точка в логических координатах (нужна для вычисления смещения).
 	int startLx = 0, startLy = 0;
 	if (!ClientToLogical(m_dragStartClient, startLx, startLy))
 		return;
 
+	// Текущая точка считаем без проверки границ дисплея: элемент можно «дотянуть»
+	// до края и дальше клэмп приведёт его сам.
 	CRect device;
 	GetDeviceRect(device);
 	const int curLxFull = MulDiv(clientPt.x - device.left, 100, m_zoomPercent);
@@ -572,6 +644,7 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	GuRect rc = m_dragStartRect;
 	if (m_dragMode == DragMove)
 	{
+		// Перемещение: двигаются обе границы.
 		rc.left = (INT16)((int)m_dragStartRect.left + dx);
 		rc.top = (INT16)((int)m_dragStartRect.top + dy);
 		rc.right = (INT16)((int)m_dragStartRect.right + dx);
@@ -579,6 +652,7 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	}
 	else if (m_dragMode == DragResizeCorner)
 	{
+		// Изменение размера: двигаются только две границы выбранного угла.
 		switch (m_dragResizeCorner)
 		{
 		case kCornerNW:
@@ -601,10 +675,13 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 		}
 	}
 
+	// Прямоугольник мог «вывернуться» — нормализуем.
 	GuRectNormalize(rc);
+	// Минимальный размер — шаг сетки (или 1 px), чтобы элемент не исчез.
 	const int minSize = max(1, (int)project.GetGridSize());
 	if (rc.right - rc.left < minSize)
 	{
+		// Тянем левую границу — сдвигаем её к правой, иначе растягиваем правую.
 		if (m_dragMode == DragResizeCorner && (m_dragResizeCorner == kCornerNW || m_dragResizeCorner == kCornerSW))
 			rc.left = (INT16)(rc.right - minSize);
 		else
@@ -618,6 +695,7 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 			rc.bottom = (INT16)(rc.top + minSize);
 	}
 
+	// Привязка к сетке (если включена в проекте).
 	if (project.IsGridSnapEnabled())
 	{
 		const int g = (int)project.GetGridSize();
@@ -627,25 +705,19 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 			GuRectSnapResizeCorner(rc, g, m_dragResizeCorner);
 	}
 
+	// Элемент не может выйти за пределы дисплея.
 	GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
 	elem->SetPosition(rc);
 	project.SetModified(TRUE);
 	Invalidate(FALSE);
-
-	GuRect textRc = m_dragStartTextRect;
-	textRc.left = (INT16)((int)m_dragStartTextRect.left + (int)rc.left - (int)m_dragStartRect.left);
-	textRc.top = (INT16)((int)m_dragStartTextRect.top + (int)rc.top - (int)m_dragStartRect.top);
-	textRc.right = (INT16)((int)m_dragStartTextRect.right + (int)rc.right - (int)m_dragStartRect.right);
-	textRc.bottom = (INT16)((int)m_dragStartTextRect.bottom + (int)rc.bottom - (int)m_dragStartRect.bottom);
-	GuRectClampToDisplay(textRc, project.GetDisplayWidth(), project.GetDisplayHeight());
-
-	elem->SetPosition(rc);
-	elem->SetTextPosition(textRc);
+	RefreshDesignStatusBar();
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
 		pFrame->UpdateWindowTitle();
 }
 
+// Завершить перетаскивание: освободить мышь, сбросить режим,
+// перерисовать холст и синхронизировать панель свойств.
 void CChildView::EndDrag(const CPoint& clientPt)
 {
 	UNREFERENCED_PARAMETER(clientPt);
@@ -660,6 +732,10 @@ void CChildView::EndDrag(const CPoint& clientPt)
 	NotifyElementGeometryChanged();
 }
 
+// Клик левой кнопкой:
+//   1) ручка выделенного элемента → изменение размера;
+//   2) попадание в элемент → выделение и перемещение;
+//   3) пустое место → снять выделение.
 void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 {
 	SetFocus();
@@ -672,6 +748,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	if (inDevice)
 		hit = HitTestElement(lx, ly);
 
+	// Сначала проверяем ручки выделенного элемента: они приоритетнее перемещения.
 	const int sel = project.GetSelectedElementIndex();
 	GuScreen* activeScr = project.GetActiveScreen();
 	if (sel >= 0 && activeScr != NULL)
@@ -690,6 +767,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 
 	if (hit >= 0)
 	{
+		// Выбрали элемент: выделяем и сразу начинаем перемещение.
 		project.SetSelectedElementIndex(hit);
 		BeginDrag(DragMove, hit, -1, point);
 		Invalidate(FALSE);
@@ -700,6 +778,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 		return;
 	}
 
+	// Клик мимо элементов — снимаем выделение.
 	project.ClearSelection();
 	Invalidate(FALSE);
 	RefreshDesignStatusBar();
@@ -709,6 +788,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	CWnd::OnLButtonDown(nFlags, point);
 }
 
+// Отпускание левой кнопки завершает активное перетаскивание.
 void CChildView::OnLButtonUp(UINT nFlags, CPoint point)
 {
 	if (m_dragMode != DragNone)
@@ -716,6 +796,7 @@ void CChildView::OnLButtonUp(UINT nFlags, CPoint point)
 	CWnd::OnLButtonUp(nFlags, point);
 }
 
+// Средняя кнопка — панорамирование холста: запоминаем точку и текущий пан.
 void CChildView::OnMButtonDown(UINT nFlags, CPoint point)
 {
 	if (m_middlePanActive)
@@ -729,6 +810,7 @@ void CChildView::OnMButtonDown(UINT nFlags, CPoint point)
 	CWnd::OnMButtonDown(nFlags, point);
 }
 
+// Отпускание средней кнопки — выключаем панорамирование.
 void CChildView::OnMButtonUp(UINT nFlags, CPoint point)
 {
 	if (m_middlePanActive)
@@ -740,10 +822,13 @@ void CChildView::OnMButtonUp(UINT nFlags, CPoint point)
 	CWnd::OnMButtonUp(nFlags, point);
 }
 
+// Движение мыши: пан средней кнопкой, либо обновление курсора/статусбара,
+// либо продолжение перетаскивания элемента.
 void CChildView::OnMouseMove(UINT nFlags, CPoint point)
 {
 	if (m_middlePanActive && (nFlags & MK_MBUTTON))
 	{
+		// Панорама считается от стартового смещения — без накопления ошибки.
 		m_panX = m_middlePanStartOffsetX + (point.x - m_middlePanStartClient.x);
 		m_panY = m_middlePanStartOffsetY + (point.y - m_middlePanStartClient.y);
 		ClampPan();
@@ -764,6 +849,7 @@ void CChildView::OnMouseMove(UINT nFlags, CPoint point)
 	CWnd::OnMouseMove(nFlags, point);
 }
 
+// Форма курсора: панорамирование, изменение размера или стандартная стрелка.
 BOOL CChildView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
 {
 	if (nHitTest == HTCLIENT && pWnd == this)
@@ -787,6 +873,7 @@ BOOL CChildView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
 	return CWnd::OnSetCursor(pWnd, nHitTest, message);
 }
 
+// Курсор ушёл с холста: сбрасываем «горячую» ручку и координаты в статусбаре.
 void CChildView::OnMouseLeave()
 {
 	if (!m_middlePanActive)
@@ -796,6 +883,7 @@ void CChildView::OnMouseLeave()
 	CWnd::OnMouseLeave();
 }
 
+// Delete на холсте удаляет выделенный элемент.
 void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 {
 	if (nKey == VK_DELETE)
@@ -806,6 +894,8 @@ void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 	CWnd::OnKeyDown(nKey, nRepCnt, nFlags);
 }
 
+// «Проект → Добавить элемент»: центр нового элемента — под курсором,
+// либо центр дисплея, если курсор вне холста.
 void CChildView::OnProjectAddElement()
 {
 	CPoint cursor;
@@ -832,6 +922,7 @@ void CChildView::OnProjectAddElement()
 		RefreshDesignStatusBar();
 }
 
+// «Проект → Добавить экран».
 void CChildView::OnProjectAddScreen()
 {
 	GuGetProject().AddScreen();
@@ -841,6 +932,7 @@ void CChildView::OnProjectAddScreen()
 		pFrame->RefreshAfterProjectChange();
 }
 
+// «Проект → Предыдущий экран».
 void CChildView::OnProjectPrevScreen()
 {
 	if (!GuGetProject().SelectPrevScreen())
@@ -850,6 +942,7 @@ void CChildView::OnProjectPrevScreen()
 		pFrame->RefreshAfterProjectChange();
 }
 
+// «Проект → Следующий экран».
 void CChildView::OnProjectNextScreen()
 {
 	if (!GuGetProject().SelectNextScreen())
@@ -859,6 +952,7 @@ void CChildView::OnProjectNextScreen()
 		pFrame->RefreshAfterProjectChange();
 }
 
+// «Проект → Удалить элемент» (и Delete на холсте).
 void CChildView::OnProjectDeleteElement()
 {
 	if (!GuGetProject().DeleteSelectedElement())
@@ -869,16 +963,19 @@ void CChildView::OnProjectDeleteElement()
 		pFrame->RefreshAfterProjectChange();
 }
 
+// Пункт меню «Удалить элемент» доступен только при наличии выделения.
 void CChildView::OnUpdateProjectDeleteElement(CCmdUI* pCmdUI)
 {
 	pCmdUI->Enable(GuGetProject().GetSelectedElementIndex() >= 0);
 }
 
+// «Предыдущий экран» доступен, если активный экран не первый.
 void CChildView::OnUpdateProjectPrevScreen(CCmdUI* pCmdUI)
 {
 	pCmdUI->Enable(GuGetProject().GetActiveScreenIndex() > 0);
 }
 
+// «Следующий экран» доступен, если активный экран не последний.
 void CChildView::OnUpdateProjectNextScreen(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();

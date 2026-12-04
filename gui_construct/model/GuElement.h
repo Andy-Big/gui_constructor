@@ -1,4 +1,12 @@
-﻿#pragma once
+﻿// GuElement.h : элемент экрана конструктора.
+//
+// Поля элемента соответствуют TG_BUTTON/TG_RECT прошивки tgui: геометрия,
+// область текста, шрифт, цвета RGB565, bgpaint, BMP-фоны, group_id/button_id.
+//
+// Особенность редактора: границы прямоугольников включительные (как TG_RECT),
+// поэтому ширина = right - left + 1.
+
+#pragma once
 
 #include "GuTypes.h"
 
@@ -6,22 +14,71 @@
 class GuElement
 {
 public:
+	// Создать элемент 20×20 в точке (0,0) со стилем tgui по умолчанию.
 	GuElement();
+
+	// --- Геометрия элемента: X/Y верхнего левого угла + ширина/высота (TG_RECT inclusive) ---
+
+	int GetX() const { return (int)m_position.left; }		// X левого верхнего угла, px
+	int GetY() const { return (int)m_position.top; }		// Y левого верхнего угла, px
+	int GetWidth() const { return (int)m_position.right - (int)m_position.left + 1; }	// ширина, px
+	int GetHeight() const { return (int)m_position.bottom - (int)m_position.top + 1; }	// высота, px
+
+	// Установить X, сохранив ширину (крайняя правая граница пересчитывается).
+	void SetX(int x);
+	// Установить Y, сохранив высоту.
+	void SetY(int y);
+	// Установить ширину (минимум 1 px).
+	void SetWidth(int width);
+	// Установить высоту (минимум 1 px).
+	void SetHeight(int height);
 
 	const GuRect& GetPosition() const { return m_position; }
 	GuRect& GetPosition() { return m_position; }
+	// Задать прямоугольник целиком (ожидаются нормализованные границы).
 	void SetPosition(const GuRect& rc);
 
-	const GuRect& GetTextPosition() const { return m_textPosition; }
-	void SetTextPosition(const GuRect& rc);
+	// --- Область текста: X/Y относительно левого верхнего угла элемента + ширина/высота ---
+	//
+	// «Весь элемент»: область текста совпадает с областью элемента
+	// (смещение 0,0, размеры равны размерам элемента).
+
+	BOOL GetTextFullElement() const { return m_textFullElement; }
+	// Включить/выключить режим «Весь элемент»; при включении прямоугольник
+	// текста синхронизируется с элементом.
+	void SetTextFullElement(BOOL full);
+
+	int GetTextX() const { return (int)m_textOffsetX; }		// смещение текста по X от элемента
+	int GetTextY() const { return (int)m_textOffsetY; }		// смещение текста по Y от элемента
+	int GetTextWidth() const { return (int)m_textWidth; }	// ширина области текста
+	int GetTextHeight() const { return (int)m_textHeight; }	// высота области текста
+
+	// Ручные сеттеры области текста снимают флаг «Весь элемент»:
+	// пользователь задал независимую область.
+	void SetTextX(int x);
+	void SetTextY(int y);
+	void SetTextWidth(int width);
+	void SetTextHeight(int height);
+	void SetTextRect(int x, int y, int width, int height);
+
+	// Абсолютный прямоугольник текста на дисплее (для холста и экспорта).
+	GuRect GetTextPosition() const;
+	// Задать область текста абсолютными координатами; флаг «Весь элемент»
+	// НЕ меняется (при загрузке .guip его выставляет вызывающая сторона).
+	void SetTextPositionAbs(const GuRect& rc);
+
+	// --- Содержимое ---
 
 	const CString& GetTextUtf8() const { return m_textUtf8; }
+	// Строка для addparameter на МК; хранится в UTF-8 (в CString — UTF-16).
 	void SetTextUtf8(const CString& text);
 
 	GuFont GetFont() const { return m_font; }
+	// Установить шрифт; значения вне диапазона GuFont игнорируются.
 	void SetFont(GuFont font);
 
 	GuBgPaint GetBgPaint() const { return m_bgPaint; }
+	// Установить способ заливки фона; значения вне диапазона игнорируются.
 	void SetBgPaint(GuBgPaint mode);
 
 	GuTextAlignH GetTextAlignH() const { return m_alignH; }
@@ -29,11 +86,12 @@ public:
 	GuTextAlignV GetTextAlignV() const { return m_alignV; }
 	void SetTextAlignV(GuTextAlignV align);
 
-	UINT8 GetButtonId() const { return m_buttonId; }
+	UINT8 GetButtonId() const { return m_buttonId; }	// идентификатор кнопки tgui (0 — нет)
 	void SetButtonId(UINT8 id);
-	INT8 GetGroupId() const { return m_groupId; }
+	INT8 GetGroupId() const { return m_groupId; }		// группа радиокнопок (-1/0 — нет)
 	void SetGroupId(INT8 id);
 
+	// Цвета текста для состояний en / press / dis / act (RGB565).
 	UINT16 GetTextColorEn() const { return m_textColorEn; }
 	UINT16 GetTextColorPress() const { return m_textColorPress; }
 	UINT16 GetTextColorDis() const { return m_textColorDis; }
@@ -43,6 +101,7 @@ public:
 	void SetTextColorDis(UINT16 c) { m_textColorDis = c; }
 	void SetTextColorAct(UINT16 c) { m_textColorAct = c; }
 
+	// Цвета фона для состояний en / press / dis / act (RGB565).
 	UINT16 GetBackColorEn() const { return m_backColorEn; }
 	UINT16 GetBackColorPress() const { return m_backColorPress; }
 	UINT16 GetBackColorDis() const { return m_backColorDis; }
@@ -52,6 +111,7 @@ public:
 	void SetBackColorDis(UINT16 c) { m_backColorDis = c; }
 	void SetBackColorAct(UINT16 c) { m_backColorAct = c; }
 
+	// Пути к BMP-файлам фона по состояниям (в .guip пока хранится путь, не сам BMP).
 	const CString& GetBgImageEn() const { return m_bgImageEn; }
 	const CString& GetBgImagePress() const { return m_bgImagePress; }
 	const CString& GetBgImageDis() const { return m_bgImageDis; }
@@ -61,35 +121,43 @@ public:
 	void SetBgImageDis(const CString& path) { m_bgImageDis = path; }
 	void SetBgImageAct(const CString& path) { m_bgImageAct = path; }
 
-	// После задания position: textposition = position, дефолты tgui.
+	// После задания position: область текста = элемент (флаг «Весь элемент»), дефолты tgui.
+	// Вызывается при создании элемента пользователем (не при загрузке файла).
 	void SyncAfterNewPlacement();
 
 private:
+	// Сбросить текст, шрифт, выравнивание и цвета в значения по умолчанию (стиль tgui).
 	void ApplyDefaultStyle();
+	// Подогнать область текста под размеры элемента: смещение (0,0), ширина/высота = элемент.
+	void SyncFullTextRect();
 
-	GuRect  m_position;
-	GuRect  m_textPosition;
-	CString m_textUtf8;
+	GuRect  m_position;			// прямоугольник элемента в логических пикселях дисплея
+	INT16   m_textOffsetX;		// смещение области текста по X от m_position.left
+	INT16   m_textOffsetY;		// смещение области текста по Y от m_position.top
+	INT16   m_textWidth;		// ширина области текста, px
+	INT16   m_textHeight;		// высота области текста, px
+	BOOL    m_textFullElement;	// TRUE — область текста совпадает с элементом («Весь элемент»)
+	CString m_textUtf8;			// текст элемента (UTF-16 в памяти, UTF-8 при сохранении)
 
-	GuFont m_font;
-	GuBgPaint m_bgPaint;
-	GuTextAlignH m_alignH;
-	GuTextAlignV m_alignV;
+	GuFont m_font;				// шрифт LCDUI (enum GuFont)
+	GuBgPaint m_bgPaint;		// способ заливки фона
+	GuTextAlignH m_alignH;		// горизонтальное выравнивание текста
+	GuTextAlignV m_alignV;		// вертикальное выравнивание текста
 
-	UINT8 m_buttonId;
-	INT8  m_groupId;
+	UINT8 m_buttonId;			// button_id для tgui (0 — не кнопка)
+	INT8  m_groupId;			// group_id радиогруппы (0 — вне группы)
 
-	UINT16 m_textColorEn;
-	UINT16 m_textColorPress;
-	UINT16 m_textColorDis;
-	UINT16 m_textColorAct;
-	UINT16 m_backColorEn;
-	UINT16 m_backColorPress;
-	UINT16 m_backColorDis;
-	UINT16 m_backColorAct;
+	UINT16 m_textColorEn;		// цвет текста, состояние Enabled
+	UINT16 m_textColorPress;	// цвет текста, состояние Pressed
+	UINT16 m_textColorDis;		// цвет текста, состояние Disabled
+	UINT16 m_textColorAct;		// цвет текста, состояние Active
+	UINT16 m_backColorEn;		// цвет фона, состояние Enabled
+	UINT16 m_backColorPress;	// цвет фона, состояние Pressed
+	UINT16 m_backColorDis;		// цвет фона, состояние Disabled
+	UINT16 m_backColorAct;		// цвет фона, состояние Active
 
-	CString m_bgImageEn;
-	CString m_bgImagePress;
-	CString m_bgImageDis;
-	CString m_bgImageAct;
+	CString m_bgImageEn;		// BMP-фон, состояние Enabled
+	CString m_bgImagePress;		// BMP-фон, состояние Pressed
+	CString m_bgImageDis;		// BMP-фон, состояние Disabled
+	CString m_bgImageAct;		// BMP-фон, состояние Active
 };

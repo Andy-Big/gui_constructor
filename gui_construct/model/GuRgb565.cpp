@@ -1,6 +1,10 @@
-﻿#include "stdafx.h"
+﻿// GuRgb565.cpp : преобразования RGB565 <-> COLORREF.
+
+#include "stdafx.h"
 #include "GuRgb565.h"
 
+// Упаковать 0x00RRGGBB в RGB565: R — биты 23..19, G — 15..10, B — 7..3.
+// Младшие биты просто отбрасываются (усечение, как в LCDUI).
 UINT16 GuRgb565FromColor24(UINT32 rgb24)
 {
 	const UINT16 r = (UINT16)(((rgb24 >> 19) & 0x1f) << 11);
@@ -9,6 +13,7 @@ UINT16 GuRgb565FromColor24(UINT32 rgb24)
 	return (UINT16)(r | g | b);
 }
 
+// Распаковать RGB565 в COLORREF: каждый канал растягивается на полный диапазон 0..255.
 COLORREF GuRgb565ToColorRef(UINT16 rgb565)
 {
 	const int r = ((rgb565 >> 11) & 0x1f) * 255 / 31;
@@ -17,6 +22,7 @@ COLORREF GuRgb565ToColorRef(UINT16 rgb565)
 	return RGB(r, g, b);
 }
 
+// Строка вида "0x7BEF" — удобно для логов и подсказок.
 CString GuRgb565FormatHex(UINT16 rgb565)
 {
 	CString s;

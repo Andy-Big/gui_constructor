@@ -1,6 +1,4 @@
-﻿
-// gui_construct.cpp : Определяет поведение классов для приложения.
-//
+﻿// gui_construct.cpp : поведение объекта приложения (запуск главного окна, диалог «О программе»).
 
 #include "stdafx.h"
 #include "afxwinappex.h"
@@ -49,6 +47,7 @@ Cgui_constructApp theApp;
 
 // инициализация Cgui_constructApp
 
+// Запуск приложения: общие контролы, главное окно, показ на экране.
 BOOL Cgui_constructApp::InitInstance()
 {
 	// InitCommonControlsEx() требуются для Windows XP, если манифест
@@ -103,6 +102,7 @@ BOOL Cgui_constructApp::InitInstance()
 	return TRUE;
 }
 
+// Завершение приложения: освобождение ресурсов, добавленных вручную.
 int Cgui_constructApp::ExitInstance()
 {
 	//TODO: обработайте дополнительные ресурсы, которые могли быть добавлены
@@ -150,6 +150,5 @@ void Cgui_constructApp::OnAppAbout()
 }
 
 // обработчики сообщений Cgui_constructApp
-
 
 

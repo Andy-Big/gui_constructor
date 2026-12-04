@@ -1,7 +1,10 @@
-﻿#include "stdafx.h"
+﻿// GuDisplaySettingsDlg.cpp : диалог параметров дисплея проекта.
+
+#include "stdafx.h"
 #include "GuDisplaySettingsDlg.h"
 #include "model/GuProject.h"
 
+// Конструктор: сохраняем текущие размеры как начальные значения полей.
 GuDisplaySettingsDlg::GuDisplaySettingsDlg(UINT width, UINT height, CWnd* pParent)
 	: CDialogEx(GuDisplaySettingsDlg::IDD, pParent)
 	, m_width(width)
@@ -9,6 +12,7 @@ GuDisplaySettingsDlg::GuDisplaySettingsDlg(UINT width, UINT height, CWnd* pParen
 {
 }
 
+// Обмен данными с полями ввода: в диалог — строками, из диалога — в числа.
 void GuDisplaySettingsDlg::DoDataExchange(CDataExchange* pDX)
 {
 	CDialogEx::DoDataExchange(pDX);
@@ -33,6 +37,8 @@ BOOL GuDisplaySettingsDlg::OnInitDialog()
 	return TRUE;
 }
 
+// Проверить введённый размер; при выходе за диапазон показываем предупреждение
+// и оставляем диалог открытым (OnOK базового класса не вызываем).
 void GuDisplaySettingsDlg::OnOK()
 {
 	if (!UpdateData(TRUE))

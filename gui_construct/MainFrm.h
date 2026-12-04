@@ -1,6 +1,9 @@
-
-// MainFrm.h : ????????? ?????? CMainFrame
+﻿// MainFrm.h : главное окно приложения CMainFrame.
 //
+// Содержит панель инструментов, строку состояния с тремя панелями
+// (zoom, координаты курсора, геометрия выделения) и область конструктора
+// CDesignHostWnd (список экранов + холст + свойства).
+// Здесь же — команды меню «Файл» и «Вид» и обновление заголовка окна.
 
 #pragma once
 #include "view/DesignHostWnd.h"
@@ -14,10 +17,16 @@ protected:
 	DECLARE_DYNAMIC(CMainFrame)
 
 public:
+	// Обновить панели строки состояния (zoom, курсор, выделение).
 	void UpdateDesignStatusBar();
+	// Полное обновление после смены проекта/экрана/элементов.
 	void RefreshAfterProjectChange();
+	// Спросить о сохранении при закрытии/новом документе.
+	// TRUE — можно продолжать, FALSE — пользователь отменил действие.
 	BOOL PromptSaveIfModified();
+	// Обновить заголовок окна: имя файла + «*» при наличии изменений.
 	void UpdateWindowTitle();
+	// Перестроить панель свойств по текущему выделению.
 	void RefreshPropertiesPane();
 
 	CChildView& DesignView() { return m_wndDesignHost.GetChildView(); }
@@ -35,9 +44,9 @@ public:
 #endif
 
 protected:
-	CToolBar        m_wndToolBar;
-	CStatusBar      m_wndStatusBar;
-	CDesignHostWnd m_wndDesignHost;
+	CToolBar        m_wndToolBar;		// панель инструментов (IDR_MAINFRAME)
+	CStatusBar      m_wndStatusBar;		// строка состояния с тремя панелями
+	CDesignHostWnd m_wndDesignHost;		// клиентская область конструктора
 
 protected:
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
@@ -57,6 +66,7 @@ protected:
 	afx_msg void OnClose();
 	DECLARE_MESSAGE_MAP()
 
+	// Фильтр диалогов открытия/сохранения для файлов .guip.
 	static LPCTSTR GuipFileFilter();
 
 };

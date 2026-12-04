@@ -1,4 +1,12 @@
-﻿#include "stdafx.h"
+﻿// GuPropertiesPane.cpp : панель свойств элемента на базе CMFCPropertyGridCtrl.
+//
+// Схема работы:
+//   RebuildGrid()        — построить строки свойств по выделенному элементу;
+//   OnPropertyChanged()  — пользователь изменил значение;
+//   ApplyPropertyChange()— записать значение в модель и пометить проект изменённым;
+//   затем холст и статусбар перерисовываются через CMainFrame.
+
+#include "stdafx.h"
 #include "GuPropertiesPane.h"
 #include "GuPropertyUiStrings.h"
 #include "../Resource.h"
@@ -7,6 +15,7 @@
 #include "../model/GuRgb565.h"
 #include "../MainFrm.h"
 
+// Конструктор панели: property grid создаётся позже, в OnCreate.
 CGuPropertiesPane::CGuPropertiesPane()
 	: m_refreshing(FALSE)
 {
@@ -16,13 +25,18 @@ BEGIN_MESSAGE_MAP(CGuPropertiesPane, CWnd)
 	ON_WM_CREATE()
 	ON_WM_SIZE()
 	ON_REGISTERED_MESSAGE(AFX_WM_PROPERTY_CHANGED, &CGuPropertiesPane::OnPropertyChanged)
+	ON_MESSAGE(WM_APP + 1, &CGuPropertiesPane::OnDeferredRebuild)
 END_MESSAGE_MAP()
 
+// Создать окно панели без заголовка; внутрь в OnCreate вложится property grid.
 BOOL CGuPropertiesPane::Create(DWORD dwStyle, const RECT& rect, CWnd* pParentWnd, UINT nID)
 {
 	return CWnd::Create(NULL, _T(""), dwStyle, rect, pParentWnd, nID);
 }
 
+// Привести значение свойства к строке.
+// Поддерживаются поля ввода (VT_BSTR), целые (VT_I4) и дробные (VT_R8 —
+// MFC иногда отдаёт числа так); всё остальное даёт пустую строку.
 static CString VariantToString(const COleVariant& var)
 {
 	if (var.vt == VT_BSTR && var.bstrVal != NULL)
@@ -42,6 +56,8 @@ static CString VariantToString(const COleVariant& var)
 	return CString();
 }
 
+// Привести значение свойства к int.
+// fallback — что вернуть, если значение пустое или не число.
 static int VariantToInt(const COleVariant& var, int fallback)
 {
 	if (var.vt == VT_I4)
@@ -54,6 +70,8 @@ static int VariantToInt(const COleVariant& var, int fallback)
 	return _ttoi(s);
 }
 
+// Создать целочисленное свойство (редактируется как строка, чтобы
+// избежать ограничений спиннера MFC); id сохраняется в данных свойства.
 CMFCPropertyGridProperty* CGuPropertiesPane::AddIntProp(LPCTSTR name, int value, GuPropId id)
 {
 	CString s;
@@ -63,6 +81,7 @@ CMFCPropertyGridProperty* CGuPropertiesPane::AddIntProp(LPCTSTR name, int value,
 	return p;
 }
 
+// Создать свойство-цвет: RGB565 модели показывается в диалоге как COLORREF.
 CMFCPropertyGridProperty* CGuPropertiesPane::AddColorProp(LPCTSTR name, UINT16 rgb565, GuPropId id)
 {
 	CMFCPropertyGridColorProperty* p = new CMFCPropertyGridColorProperty(
@@ -70,12 +89,14 @@ CMFCPropertyGridProperty* CGuPropertiesPane::AddColorProp(LPCTSTR name, UINT16 r
 	return p;
 }
 
+// Добавить вариант в выпадающий список свойства; NULL безопасен.
 void CGuPropertiesPane::AddComboOption(CMFCPropertyGridProperty* p, LPCTSTR option)
 {
 	if (p != NULL)
 		p->AddOption(option);
 }
 
+// Создание панели: создаём property grid и строим свойства по текущему выделению.
 int CGuPropertiesPane::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
 	if (CWnd::OnCreate(lpCreateStruct) == -1)
@@ -86,6 +107,7 @@ int CGuPropertiesPane::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	if (!m_wndPropGrid.Create(dwStyle, rectDummy, this, IDW_GU_PROPERTIES_GRID))
 		return -1;
 
+	// Внешний вид как в VS (название слева, значение справа).
 	m_wndPropGrid.EnableHeaderCtrl(TRUE);
 	m_wndPropGrid.EnableDescriptionArea(FALSE);
 	m_wndPropGrid.SetVSDotNetLook(TRUE);
@@ -95,6 +117,7 @@ int CGuPropertiesPane::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	return 0;
 }
 
+// Растянуть property grid на всю клиентскую область панели.
 void CGuPropertiesPane::OnSize(UINT nType, int cx, int cy)
 {
 	CWnd::OnSize(nType, cx, cy);
@@ -102,12 +125,15 @@ void CGuPropertiesPane::OnSize(UINT nType, int cx, int cy)
 		m_wndPropGrid.SetWindowPos(NULL, 0, 0, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// Внешний запрос на обновление (после выбора элемента, загрузки файла и т.п.).
 void CGuPropertiesPane::RefreshFromSelection()
 {
 	if (m_wndPropGrid.GetSafeHwnd())
 		RebuildGrid();
 }
 
+// Построить все группы свойств по выделенному элементу активного экрана.
+// m_refreshing подавляет обработку уведомлений при программном заполнении.
 void CGuPropertiesPane::RebuildGrid()
 {
 	m_refreshing = TRUE;
@@ -116,6 +142,7 @@ void CGuPropertiesPane::RebuildGrid()
 	const GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
+	// Ничего не выделено — единственная строка-подсказка.
 	if (sel < 0 || scr == NULL)
 	{
 		CMFCPropertyGridProperty* pInfo = new CMFCPropertyGridProperty(
@@ -134,15 +161,16 @@ void CGuPropertiesPane::RebuildGrid()
 		return;
 	}
 
+	// Группа «Позиция»: X, Y, ширина и высота элемента.
 	CMFCPropertyGridProperty* pPos = new CMFCPropertyGridProperty(
 		GU_PROP_STR_POSITION);
-	const GuRect& pos = elem->GetPosition();
-	pPos->AddSubItem(AddIntProp(_T("left"), (int)pos.left, PropPosLeft));
-	pPos->AddSubItem(AddIntProp(_T("top"), (int)pos.top, PropPosTop));
-	pPos->AddSubItem(AddIntProp(_T("right"), (int)pos.right, PropPosRight));
-	pPos->AddSubItem(AddIntProp(_T("bottom"), (int)pos.bottom, PropPosBottom));
+	pPos->AddSubItem(AddIntProp(_T("X"), elem->GetX(), PropPosX));
+	pPos->AddSubItem(AddIntProp(_T("Y"), elem->GetY(), PropPosY));
+	pPos->AddSubItem(AddIntProp(GU_PROP_STR_WIDTH, elem->GetWidth(), PropPosW));
+	pPos->AddSubItem(AddIntProp(GU_PROP_STR_HEIGHT, elem->GetHeight(), PropPosH));
 	m_wndPropGrid.AddProperty(pPos);
 
+	// Текст элемента (строка addparameter на МК, UTF-8).
 	CMFCPropertyGridProperty* pText = new CMFCPropertyGridProperty(
 		GU_PROP_STR_TEXT,
 		(_variant_t)elem->GetTextUtf8(),
@@ -150,15 +178,36 @@ void CGuPropertiesPane::RebuildGrid()
 	pText->SetData((DWORD_PTR)PropTextUtf8);
 	m_wndPropGrid.AddProperty(pText);
 
+	// Группа «Положение текста»: флаг «Весь элемент» + относительные X/Y/Ш/В.
 	CMFCPropertyGridProperty* pTextPos = new CMFCPropertyGridProperty(
 		GU_PROP_STR_TEXT_POSITION);
-	const GuRect& tpos = elem->GetTextPosition();
-	pTextPos->AddSubItem(AddIntProp(_T("left"), (int)tpos.left, PropTextPosLeft));
-	pTextPos->AddSubItem(AddIntProp(_T("top"), (int)tpos.top, PropTextPosTop));
-	pTextPos->AddSubItem(AddIntProp(_T("right"), (int)tpos.right, PropTextPosRight));
-	pTextPos->AddSubItem(AddIntProp(_T("bottom"), (int)tpos.bottom, PropTextPosBottom));
+	const BOOL fullElem = elem->GetTextFullElement();
+	CMFCPropertyGridProperty* pTextFull = new CMFCPropertyGridProperty(
+		GU_PROP_STR_TEXT_FULL_ELEMENT,
+		(_variant_t)(bool)(fullElem != FALSE),
+		GU_PROP_STR_TEXT_FULL_DESC);
+	pTextFull->SetData((DWORD_PTR)PropTextFullElement);
+	pTextPos->AddSubItem(pTextFull);
+
+	CMFCPropertyGridProperty* pTextX = AddIntProp(_T("X"), elem->GetTextX(), PropTextX);
+	CMFCPropertyGridProperty* pTextY = AddIntProp(_T("Y"), elem->GetTextY(), PropTextY);
+	CMFCPropertyGridProperty* pTextW = AddIntProp(GU_PROP_STR_WIDTH, elem->GetTextWidth(), PropTextW);
+	CMFCPropertyGridProperty* pTextH = AddIntProp(GU_PROP_STR_HEIGHT, elem->GetTextHeight(), PropTextH);
+	// При «Весь элемент» область текста вычисляется из элемента — правка запрещена.
+	if (fullElem)
+	{
+		pTextX->Enable(FALSE);
+		pTextY->Enable(FALSE);
+		pTextW->Enable(FALSE);
+		pTextH->Enable(FALSE);
+	}
+	pTextPos->AddSubItem(pTextX);
+	pTextPos->AddSubItem(pTextY);
+	pTextPos->AddSubItem(pTextW);
+	pTextPos->AddSubItem(pTextH);
 	m_wndPropGrid.AddProperty(pTextPos);
 
+	// Шрифт: выпадающий список всех GuFont с их отображаемыми именами.
 	CMFCPropertyGridProperty* pFont = new CMFCPropertyGridProperty(
 		GU_PROP_STR_FONT,
 		(_variant_t)GuFontDisplayName(elem->GetFont()),
@@ -168,6 +217,7 @@ void CGuPropertiesPane::RebuildGrid()
 		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
 	m_wndPropGrid.AddProperty(pFont);
 
+	// Способ заливки фона (имена совпадают с BGPAINT_TYPE прошивки).
 	static const LPCTSTR kBgPaint[] = {
 		_T("None"),
 		_T("Screen"),
@@ -183,6 +233,7 @@ void CGuPropertiesPane::RebuildGrid()
 		AddComboOption(pBg, kBgPaint[i]);
 	m_wndPropGrid.AddProperty(pBg);
 
+	// Выравнивание текста по горизонтали и вертикали.
 	static const LPCTSTR kAlignH[] = { _T("Left"), _T("Center"), _T("Right") };
 	static const LPCTSTR kAlignV[] = { _T("Top"), _T("Center"), _T("Bottom") };
 	CMFCPropertyGridProperty* pAh = new CMFCPropertyGridProperty(
@@ -203,12 +254,14 @@ void CGuPropertiesPane::RebuildGrid()
 		AddComboOption(pAv, kAlignV[i]);
 	m_wndPropGrid.AddProperty(pAv);
 
+	// Идентификаторы tgui: кнопка и радиогруппа.
 	CMFCPropertyGridProperty* pId = new CMFCPropertyGridProperty(
 		_T("ID / group"));
 	pId->AddSubItem(AddIntProp(_T("button_id"), (int)elem->GetButtonId(), PropButtonId));
 	pId->AddSubItem(AddIntProp(_T("group_id"), (int)elem->GetGroupId(), PropGroupId));
 	m_wndPropGrid.AddProperty(pId);
 
+	// Цвета текста по четырём состояниям (RGB565 в модели, COLORREF в диалоге).
 	CMFCPropertyGridProperty* pTc = new CMFCPropertyGridProperty(
 		GU_PROP_STR_TEXT_COLORS);
 	pTc->AddSubItem(AddColorProp(_T("en"), elem->GetTextColorEn(), PropTextColorEn));
@@ -217,6 +270,7 @@ void CGuPropertiesPane::RebuildGrid()
 	pTc->AddSubItem(AddColorProp(_T("act"), elem->GetTextColorAct(), PropTextColorAct));
 	m_wndPropGrid.AddProperty(pTc);
 
+	// Цвета фона по четырём состояниям.
 	CMFCPropertyGridProperty* pBc = new CMFCPropertyGridProperty(
 		GU_PROP_STR_BACK_COLORS);
 	pBc->AddSubItem(AddColorProp(_T("en"), elem->GetBackColorEn(), PropBackColorEn));
@@ -225,6 +279,7 @@ void CGuPropertiesPane::RebuildGrid()
 	pBc->AddSubItem(AddColorProp(_T("act"), elem->GetBackColorAct(), PropBackColorAct));
 	m_wndPropGrid.AddProperty(pBc);
 
+	// BMP-фоны по состояниям: выбор файла через стандартный диалог.
 	CMFCPropertyGridProperty* pBmp = new CMFCPropertyGridProperty(
 		GU_PROP_STR_BMP_GROUP);
 	CMFCPropertyGridFileProperty* pBmpEn = new CMFCPropertyGridFileProperty(
@@ -248,11 +303,14 @@ void CGuPropertiesPane::RebuildGrid()
 	m_refreshing = FALSE;
 }
 
+// Записать изменившееся значение свойства в выделенный элемент.
+// Возвращает TRUE, если изменение принято (нужно обновить холст и статусбар).
 BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 {
 	if (pProp == NULL)
 		return FALSE;
 
+	// Свойство без нашего id (например, строка-подсказка) не обрабатываем.
 	const GuPropId id = (GuPropId)pProp->GetData();
 	if (id == 0)
 		return FALSE;
@@ -269,41 +327,77 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	const COleVariant var = pProp->GetValue();
 	CString str = VariantToString(var);
 
+	// Текущая геометрия элемента: свойства X/Y/Ш/В правят её по одному полю.
 	GuRect rc = elem->GetPosition();
-	GuRect trc = elem->GetTextPosition();
 
 	switch (id)
 	{
-	case PropPosLeft:
+	case PropPosX:
+	{
+		// Сдвиг по X: правую границу пересчитываем от ширины.
+		const int w = elem->GetWidth();
 		rc.left = (INT16)VariantToInt(var, rc.left);
+		rc.right = (INT16)((int)rc.left + w - 1);
 		break;
-	case PropPosTop:
+	}
+	case PropPosY:
+	{
+		const int h = elem->GetHeight();
 		rc.top = (INT16)VariantToInt(var, rc.top);
+		rc.bottom = (INT16)((int)rc.top + h - 1);
 		break;
-	case PropPosRight:
-		rc.right = (INT16)VariantToInt(var, rc.right);
+	}
+	case PropPosW:
+	{
+		int w = VariantToInt(var, elem->GetWidth());
+		if (w < 1)
+			w = 1;
+		rc.right = (INT16)((int)rc.left + w - 1);
 		break;
-	case PropPosBottom:
-		rc.bottom = (INT16)VariantToInt(var, rc.bottom);
+	}
+	case PropPosH:
+	{
+		int h = VariantToInt(var, elem->GetHeight());
+		if (h < 1)
+			h = 1;
+		rc.bottom = (INT16)((int)rc.top + h - 1);
 		break;
+	}
 	case PropTextUtf8:
+		// Текст в UTF-16; в файл/на МК уйдёт как UTF-8.
 		elem->SetTextUtf8(str);
 		project.SetModified(TRUE);
 		return TRUE;
-	case PropTextPosLeft:
-		trc.left = (INT16)VariantToInt(var, trc.left);
+	case PropTextFullElement:
+	{
+		// Флаг может прийти как VT_BOOL либо строкой "0"/"1".
+		bool on = false;
+		if (var.vt == VT_BOOL)
+			on = (var.boolVal != VARIANT_FALSE);
+		else
+			on = (VariantToInt(var, 0) != 0);
+		elem->SetTextFullElement(on ? TRUE : FALSE);
+		project.SetModified(TRUE);
+		// Перестроить панель отложенно: нельзя удалять свойство внутри его уведомления.
+		PostMessage(WM_APP + 1);
+		return TRUE;
+	}
+	case PropTextX:
+		// Ручная правка области текста снимает «Весь элемент» (см. GuElement).
+		elem->SetTextX(VariantToInt(var, elem->GetTextX()));
 		break;
-	case PropTextPosTop:
-		trc.top = (INT16)VariantToInt(var, trc.top);
+	case PropTextY:
+		elem->SetTextY(VariantToInt(var, elem->GetTextY()));
 		break;
-	case PropTextPosRight:
-		trc.right = (INT16)VariantToInt(var, trc.right);
+	case PropTextW:
+		elem->SetTextWidth(VariantToInt(var, elem->GetTextWidth()));
 		break;
-	case PropTextPosBottom:
-		trc.bottom = (INT16)VariantToInt(var, trc.bottom);
+	case PropTextH:
+		elem->SetTextHeight(VariantToInt(var, elem->GetTextHeight()));
 		break;
 	case PropFont:
 	{
+		// Имя шрифта → enum; нераспознанное имя игнорируется.
 		GuFont font;
 		if (GuParseFontName(str, font))
 			elem->SetFont(font);
@@ -311,6 +405,7 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return TRUE;
 	}
 	case PropBgPaint:
+		// Строка из выпадающего списка → GuBgPaint (по умолчанию None).
 		if (str == _T("Screen"))
 			elem->SetBgPaint(GuBgPaint_Screen);
 		else if (str == _T("Fill"))
@@ -356,11 +451,13 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	case PropBackColorDis:
 	case PropBackColorAct:
 	{
+		// Цвет берём из свойства-цвета, иначе из значения как COLORREF.
 		COLORREF cr = RGB(0, 0, 0);
 		if (pProp->IsKindOf(RUNTIME_CLASS(CMFCPropertyGridColorProperty)))
 			cr = ((CMFCPropertyGridColorProperty*)pProp)->GetColor();
 		else
 			cr = (COLORREF)VariantToInt(var, 0);
+		// COLORREF → 0x00RRGGBB → RGB565 модели.
 		const UINT32 rgb24 = ((UINT32)GetRValue(cr) << 16) | ((UINT32)GetGValue(cr) << 8) | (UINT32)GetBValue(cr);
 		const UINT16 rgb565 = GuRgb565FromColor24(rgb24);
 		switch (id)
@@ -398,24 +495,33 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return FALSE;
 	}
 
-	if (id >= PropPosLeft && id <= PropPosBottom)
+	// Сюда попадают только свойства геометрии: нормализуем, ограничиваем дисплеем
+	// и записываем целиком (позиция + размер).
+	if (id >= PropPosX && id <= PropPosH)
 	{
 		GuRectNormalize(rc);
 		GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
 		elem->SetPosition(rc);
-	}
-	else if (id >= PropTextPosLeft && id <= PropTextPosBottom)
-	{
-		GuRectNormalize(trc);
-		elem->SetTextPosition(trc);
 	}
 
 	project.SetModified(TRUE);
 	return TRUE;
 }
 
+// WM_APP+1: перестроить панель после изменения флага «Весь элемент»
+// (свойство нельзя удалять изнутри его собственного уведомления).
+LRESULT CGuPropertiesPane::OnDeferredRebuild(WPARAM /*wParam*/, LPARAM /*lParam*/)
+{
+	m_refreshing = TRUE;
+	RebuildGrid();
+	m_refreshing = FALSE;
+	return 0;
+}
+
+// Уведомление property grid: применить изменение и обновить холст, статусбар и заголовок.
 LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 {
+	// Программное перестроение панели не должно менять модель.
 	if (m_refreshing)
 		return 0;
 

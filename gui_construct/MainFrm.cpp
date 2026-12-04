@@ -1,6 +1,4 @@
-
-// MainFrm.cpp : реализация класса CMainFrame
-//
+﻿// MainFrm.cpp : реализация класса CMainFrame — главного окна конструктора.
 
 #include "stdafx.h"
 #include "gui_construct.h"
@@ -39,6 +37,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_APP_EXIT, &CMainFrame::OnAppExit)
 END_MESSAGE_MAP()
 
+// Панели строки состояния: масштаб, координаты курсора, геометрия выделения.
 static UINT indicators[] =
 {
 	ID_INDICATOR_GU_ZOOM,
@@ -57,6 +56,7 @@ CMainFrame::~CMainFrame()
 {
 }
 
+// Создание окна: панель инструментов, строка состояния и область конструктора.
 int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
 	if (CFrameWnd::OnCreate(lpCreateStruct) == -1)
@@ -75,6 +75,7 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		return -1;      // не удалось создать
 	}
 	m_wndStatusBar.SetIndicators(indicators, sizeof(indicators)/sizeof(UINT));
+	// Ширины панелей: zoom и курсор фиксированные, выделение — растягивается.
 	m_wndStatusBar.SetPaneInfo(0, ID_INDICATOR_GU_ZOOM, SBPS_NORMAL, 110);
 	m_wndStatusBar.SetPaneInfo(1, ID_INDICATOR_GU_CURSOR, SBPS_NORMAL, 120);
 	m_wndStatusBar.SetPaneInfo(2, ID_INDICATOR_GU_SELECTION, SBPS_STRETCH, 160);
@@ -125,6 +126,8 @@ void CMainFrame::Dump(CDumpContext& dc) const
 
 // обработчики сообщений CMainFrame
 
+// Пересчитать текст трёх панелей строки состояния:
+// «Zoom: N%», «X:… Y:…» и «X:… Y:… ШxВ» выделенного элемента.
 void CMainFrame::UpdateDesignStatusBar()
 {
 	const GuProject& project = GuGetProject();
@@ -133,6 +136,7 @@ void CMainFrame::UpdateDesignStatusBar()
 	zoom.Format(_T("Zoom: %d%%"), DesignView().GetZoomPercent());
 	m_wndStatusBar.SetPaneText(0, zoom);
 
+	// Координаты курсора в логических пикселях дисплея.
 	int cursorX = 0;
 	int cursorY = 0;
 	CString cursor;
@@ -142,6 +146,7 @@ void CMainFrame::UpdateDesignStatusBar()
 		cursor = _T("X:— Y:—");
 	m_wndStatusBar.SetPaneText(1, cursor);
 
+	// Геометрия выделенного элемента (ширина/высота = разница границ + 1).
 	CString selection;
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
@@ -161,6 +166,8 @@ void CMainFrame::UpdateDesignStatusBar()
 	m_wndStatusBar.SetPaneText(2, selection);
 }
 
+// При смене текста сообщения в строке состояния MFC перерисовывает её —
+// после этого восстанавливаем наши панели.
 LRESULT CMainFrame::OnSetMessageString(WPARAM wParam, LPARAM lParam)
 {
 	const LRESULT lr = CFrameWnd::OnSetMessageString(wParam, lParam);
@@ -168,6 +175,7 @@ LRESULT CMainFrame::OnSetMessageString(WPARAM wParam, LPARAM lParam)
 	return lr;
 }
 
+// Активация окна: обновляем строку состояния и заголовок.
 void CMainFrame::ActivateFrame(int nCmdShow)
 {
 	CFrameWnd::ActivateFrame(nCmdShow);
@@ -175,11 +183,13 @@ void CMainFrame::ActivateFrame(int nCmdShow)
 	UpdateWindowTitle();
 }
 
+// Фильтр диалогов «Файл → Открыть/Сохранить как».
 LPCTSTR CMainFrame::GuipFileFilter()
 {
 	return _T("Проект gui_construct (*.guip)|*.guip|Все файлы (*.*)|*.*||");
 }
 
+// Заголовок: "GUI_Constructor - <имя файла>" + «*», если есть несохранённые изменения.
 void CMainFrame::UpdateWindowTitle()
 {
 	const GuProject& project = GuGetProject();
@@ -188,6 +198,7 @@ void CMainFrame::UpdateWindowTitle()
 		docName = _T("Без названия");
 	else
 	{
+		// Показываем только имя файла без каталога.
 		docName = project.GetPath();
 		int slash = max(docName.ReverseFind(_T('\\')), docName.ReverseFind(_T('/')));
 		if (slash >= 0)
@@ -200,6 +211,7 @@ void CMainFrame::UpdateWindowTitle()
 	SetWindowText(title);
 }
 
+// Полное обновление интерфейса после изменения проекта или набора экранов.
 void CMainFrame::RefreshAfterProjectChange()
 {
 	m_wndDesignHost.RefreshScreenList();
@@ -209,11 +221,14 @@ void CMainFrame::RefreshAfterProjectChange()
 	UpdateWindowTitle();
 }
 
+// Проброс запроса к панели свойств (панель живёт внутри области конструктора).
 void CMainFrame::RefreshPropertiesPane()
 {
 	m_wndDesignHost.RefreshPropertiesPane();
 }
 
+// Спросить «Сохранить изменения?» при закрытии/новом документе.
+// Возвращает TRUE, если можно продолжать (сохранено или не нужно), FALSE — отмена.
 BOOL CMainFrame::PromptSaveIfModified()
 {
 	GuProject& project = GuGetProject();
@@ -227,6 +242,7 @@ BOOL CMainFrame::PromptSaveIfModified()
 		return FALSE;
 	if (answer == IDYES)
 	{
+		// Новый документ без файла — сначала спрашиваем имя файла.
 		if (project.GetPath().IsEmpty())
 		{
 			OnFileSaveAs();
@@ -243,6 +259,7 @@ BOOL CMainFrame::PromptSaveIfModified()
 	return TRUE;
 }
 
+// «Файл → Создать»: новый пустой документ.
 void CMainFrame::OnFileNew()
 {
 	if (!PromptSaveIfModified())
@@ -251,6 +268,7 @@ void CMainFrame::OnFileNew()
 	RefreshAfterProjectChange();
 }
 
+// «Файл → Открыть...»: диалог выбора .guip и загрузка проекта.
 void CMainFrame::OnFileOpen()
 {
 	if (!PromptSaveIfModified())
@@ -270,6 +288,7 @@ void CMainFrame::OnFileOpen()
 	RefreshAfterProjectChange();
 }
 
+// «Файл → Сохранить»: если пути нет — переходим к «Сохранить как».
 void CMainFrame::OnFileSave()
 {
 	GuProject& project = GuGetProject();
@@ -286,6 +305,7 @@ void CMainFrame::OnFileSave()
 	RefreshAfterProjectChange();
 }
 
+// «Файл → Сохранить как...»: спросить путь и записать проект.
 void CMainFrame::OnFileSaveAs()
 {
 	CFileDialog dlg(FALSE, _T("guip"), NULL,
@@ -302,19 +322,37 @@ void CMainFrame::OnFileSaveAs()
 	RefreshAfterProjectChange();
 }
 
-void CMainFrame::OnProjectGridSnap()
+// «Вид → Сетка → Показать»: переключить отрисовку сетки (сохраняется в .guip v4+).
+void CMainFrame::OnViewGridShow()
+{
+	GuProject& project = GuGetProject();
+	project.SetGridVisible(!project.IsGridVisible());
+	project.SetModified(TRUE);
+	DesignView().Invalidate(FALSE);
+}
+
+// Галочка пункта «Показать» соответствует флагу проекта.
+void CMainFrame::OnUpdateViewGridShow(CCmdUI* pCmdUI)
+{
+	pCmdUI->SetCheck(GuGetProject().IsGridVisible());
+}
+
+// «Вид → Сетка → Привязка»: включить/выключить привязку элементов к сетке.
+void CMainFrame::OnViewGridSnap()
 {
 	GuProject& project = GuGetProject();
 	project.SetGridSnapEnabled(!project.IsGridSnapEnabled());
 	project.SetModified(TRUE);
 }
 
-void CMainFrame::OnUpdateProjectGridSnap(CCmdUI* pCmdUI)
+// Галочка пункта «Привязка».
+void CMainFrame::OnUpdateViewGridSnap(CCmdUI* pCmdUI)
 {
 	pCmdUI->SetCheck(GuGetProject().IsGridSnapEnabled());
 }
 
-void CMainFrame::OnProjectGridSize()
+// «Вид → Сетка → Размер...»: диалог шага сетки.
+void CMainFrame::OnViewGridSize()
 {
 	GuProject& project = GuGetProject();
 	GuGridSizeDlg dlg(project.GetGridSize(), this);
@@ -326,6 +364,7 @@ void CMainFrame::OnProjectGridSize()
 	RefreshAfterProjectChange();
 }
 
+// «Файл → Параметры дисплея...»: размер экрана проекта (элементы подгоняются).
 void CMainFrame::OnFileDisplaySettings()
 {
 	GuProject& project = GuGetProject();
@@ -338,6 +377,7 @@ void CMainFrame::OnFileDisplaySettings()
 	RefreshAfterProjectChange();
 }
 
+// «Файл → Выход»: спросить о сохранении и закрыть окно.
 void CMainFrame::OnAppExit()
 {
 	if (!PromptSaveIfModified())
@@ -345,6 +385,7 @@ void CMainFrame::OnAppExit()
 	PostMessage(WM_CLOSE);
 }
 
+// Закрытие окна: без подтверждения сохранения закрытие отменяется.
 void CMainFrame::OnClose()
 {
 	if (!PromptSaveIfModified())
@@ -352,12 +393,14 @@ void CMainFrame::OnClose()
 	CFrameWnd::OnClose();
 }
 
+// При получении фокуса рамкой передаём его холсту, чтобы работал Delete.
 void CMainFrame::OnSetFocus(CWnd* /*pOldWnd*/)
 {
 	// передача фокуса окну представления
 	DesignView().SetFocus();
 }
 
+// Сначала команды обрабатывает холст (меню «Проект»), затем — рамка по умолчанию.
 BOOL CMainFrame::OnCmdMsg(UINT nID, int nCode, void* pExtra, AFX_CMDHANDLERINFO* pHandlerInfo)
 {
 	// разрешить ошибки в представлении при выполнении команды
@@ -367,4 +410,3 @@ BOOL CMainFrame::OnCmdMsg(UINT nID, int nCode, void* pExtra, AFX_CMDHANDLERINFO*
 	// в противном случае выполняется обработка по умолчанию
 	return CFrameWnd::OnCmdMsg(nID, nCode, pExtra, pHandlerInfo);
 }
-

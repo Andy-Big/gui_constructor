@@ -1,5 +1,4 @@
-﻿
-// gui_construct.h : главный файл заголовка для приложения gui_construct
+﻿// gui_construct.h : главный файл заголовка для приложения gui_construct
 //
 #pragma once
 
@@ -11,7 +10,8 @@
 
 
 // Cgui_constructApp:
-// О реализации данного класса см. gui_construct.cpp
+// Класс приложения (наследник CWinApp). Создаёт главное окно CMainFrame
+// и управляет временем жизни процесса. Реализация — gui_construct.cpp.
 //
 
 class Cgui_constructApp : public CWinApp
@@ -22,14 +22,14 @@ public:
 
 // Переопределение
 public:
-	virtual BOOL InitInstance();
-	virtual int ExitInstance();
+	virtual BOOL InitInstance();	// создать главное окно и показать его
+	virtual int ExitInstance();		// освободить ресурсы при выходе
 
 // Реализация
 
 public:
-	afx_msg void OnAppAbout();
+	afx_msg void OnAppAbout();		// пункт меню «Справка → О программе»
 	DECLARE_MESSAGE_MAP()
 };
 
-extern Cgui_constructApp theApp;
+extern Cgui_constructApp theApp;	// единственный экземпляр приложения

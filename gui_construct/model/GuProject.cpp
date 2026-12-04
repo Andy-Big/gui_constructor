@@ -1,15 +1,20 @@
+﻿// GuProject.cpp : реализация состояния проекта и работы с файлом .guip.
+
 #include "stdafx.h"
 #include "GuProject.h"
 #include "GuipFile.h"
 #include "GuTypes.h"
 
+// Единственный проект приложения (синглтон на уровне модуля).
 static GuProject g_guProject;
 
+// Доступ к глобальному проекту.
 GuProject& GuGetProject()
 {
 	return g_guProject;
 }
 
+// Конструктор: значения по умолчанию, документ считается несохранённым и чистым.
 GuProject::GuProject()
 {
 	SetDefaults();
@@ -18,6 +23,7 @@ GuProject::GuProject()
 	m_selectedElementIndex = -1;
 }
 
+// Сброс в исходное состояние: 320×240, сетка 10 с привязкой, один экран, ничего не выделено.
 void GuProject::SetDefaults()
 {
 	m_displayWidth = kDefaultDisplayWidth;
@@ -31,13 +37,17 @@ void GuProject::SetDefaults()
 	EnsureDefaultScreen();
 }
 
-void GuProject::SetEditorSettings(UINT gridSize, BOOL gridSnap)
+// Применить настройки редактора из файла: шаг сетки проверяется,
+// флаги привязки/показа выставляются как есть.
+void GuProject::SetEditorSettings(UINT gridSize, BOOL gridSnap, BOOL gridVisible)
 {
 	if (gridSize >= kGridSizeMin && gridSize <= kGridSizeMax)
 		m_gridSize = gridSize;
 	m_gridSnapEnabled = gridSnap;
+	m_gridVisible = gridVisible;
 }
 
+// Задать шаг сетки; FALSE — значение вне допустимого диапазона.
 BOOL GuProject::SetGridSize(UINT size)
 {
 	if (size < kGridSizeMin || size > kGridSizeMax)
@@ -46,15 +56,23 @@ BOOL GuProject::SetGridSize(UINT size)
 	return TRUE;
 }
 
+// Включить/выключить привязку к сетке (вызывается из меню «Вид → Сетка»).
 void GuProject::SetGridSnapEnabled(BOOL enabled)
 {
 	m_gridSnapEnabled = enabled;
 }
 
+// Включить/выключить показ линий сетки на холсте.
+void GuProject::SetGridVisible(BOOL visible)
+{
+	m_gridVisible = visible;
+}
+
+// Найти минимальное свободное имя "Screen_N" (перебор до 10000 — практический предел).
 CString GuProject::MakeDefaultScreenName() const
 {
 	for (UINT n = 1; n < 10000; ++n)
-	m_gridVisible = visible;
+	{
 		CString candidate;
 		candidate.Format(_T("Screen_%u"), n);
 		BOOL used = FALSE;
@@ -72,6 +90,7 @@ CString GuProject::MakeDefaultScreenName() const
 	return _T("Screen_1");
 }
 
+// Переименовать экран: пустое имя и несуществующий индекс отклоняются.
 BOOL GuProject::SetScreenName(size_t index, const CString& name)
 {
 	GuScreen* scr = GetScreen(index);
@@ -82,6 +101,7 @@ BOOL GuProject::SetScreenName(size_t index, const CString& name)
 	return TRUE;
 }
 
+// Инвариант проекта: хотя бы один экран и валидный активный индекс.
 void GuProject::EnsureDefaultScreen()
 {
 	if (m_screens.empty())
@@ -93,6 +113,7 @@ void GuProject::EnsureDefaultScreen()
 		m_activeScreenIndex = m_screens.size() - 1;
 }
 
+// Новый документ: значения по умолчанию, путь очищен, изменений нет.
 void GuProject::NewDocument()
 {
 	SetDefaults();
@@ -100,16 +121,19 @@ void GuProject::NewDocument()
 	m_modified = FALSE;
 }
 
+// Пометить документ изменённым/чистым (влияет на заголовок окна и запрос сохранения).
 void GuProject::SetModified(BOOL modified)
 {
 	m_modified = modified;
 }
 
+// Запомнить путь к файлу проекта.
 void GuProject::SetPath(const CString& path)
 {
 	m_path = path;
 }
 
+// Экран по индексу для изменения; NULL — индекс вне диапазона.
 GuScreen* GuProject::GetScreen(size_t index)
 {
 	if (index >= m_screens.size())
@@ -117,6 +141,7 @@ GuScreen* GuProject::GetScreen(size_t index)
 	return &m_screens[index];
 }
 
+// Экран по индексу только для чтения; NULL — индекс вне диапазона.
 const GuScreen* GuProject::GetScreen(size_t index) const
 {
 	if (index >= m_screens.size())
@@ -124,6 +149,8 @@ const GuScreen* GuProject::GetScreen(size_t index) const
 	return &m_screens[index];
 }
 
+// Сделать экран активным; недопустимый индекс игнорируется.
+// При смене экрана выделение элементов сбрасывается (индексы принадлежат другому экрану).
 void GuProject::SetActiveScreenIndex(size_t index)
 {
 	if (index >= m_screens.size())
@@ -132,12 +159,14 @@ void GuProject::SetActiveScreenIndex(size_t index)
 	m_selectedElementIndex = -1;
 }
 
+// Активный экран для изменения; при необходимости создаёт экран по умолчанию.
 GuScreen* GuProject::GetActiveScreen()
 {
 	EnsureDefaultScreen();
 	return &m_screens[m_activeScreenIndex];
 }
 
+// Активный экран только для чтения; NULL, если экранов нет или индекс испорчен.
 const GuScreen* GuProject::GetActiveScreen() const
 {
 	if (m_screens.empty())
@@ -147,6 +176,7 @@ const GuScreen* GuProject::GetActiveScreen() const
 	return &m_screens[m_activeScreenIndex];
 }
 
+// Добавить экран с уникальным именем и переключиться на него.
 size_t GuProject::AddScreen()
 {
 	GuScreen scr;
@@ -158,6 +188,7 @@ size_t GuProject::AddScreen()
 	return m_activeScreenIndex;
 }
 
+// Перейти к предыдущему экрану; FALSE — уже первый.
 BOOL GuProject::SelectPrevScreen()
 {
 	if (m_activeScreenIndex == 0)
@@ -167,6 +198,7 @@ BOOL GuProject::SelectPrevScreen()
 	return TRUE;
 }
 
+// Перейти к следующему экрану; FALSE — уже последний.
 BOOL GuProject::SelectNextScreen()
 {
 	if (m_activeScreenIndex + 1 >= m_screens.size())
@@ -176,6 +208,9 @@ BOOL GuProject::SelectNextScreen()
 	return TRUE;
 }
 
+// Создать элемент 20×20 с центром в указанной логической точке активного экрана.
+// Центр может выйти за границы дисплея — прямоугольник затем клэмпится.
+// Возвращает индекс нового элемента или (size_t)-1, если активного экрана нет.
 size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogicalY)
 {
 	GuScreen* scr = GetActiveScreen();
@@ -185,6 +220,7 @@ size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogical
 	GuElement* elem = scr->GetElement(index);
 	if (elem != NULL)
 	{
+		// Строим квадрат kNewElementSize вокруг точки вставки.
 		const int sz = kNewElementSize;
 		const int half = sz / 2;
 		GuRect rc;
@@ -194,6 +230,7 @@ size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogical
 		rc.bottom = (INT16)(rc.top + sz - 1);
 		GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
 		elem->SetPosition(rc);
+		// У нового элемента текст занимает весь элемент, стиль — по умолчанию.
 		elem->SyncAfterNewPlacement();
 	}
 	m_selectedElementIndex = (int)index;
@@ -201,6 +238,8 @@ size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogical
 	return index;
 }
 
+// Удалить выделенный элемент активного экрана.
+// После удаления выделение остаётся на той же позиции (или на последнем элементе).
 BOOL GuProject::DeleteSelectedElement()
 {
 	if (m_selectedElementIndex < 0)
@@ -211,6 +250,7 @@ BOOL GuProject::DeleteSelectedElement()
 	const size_t idx = (size_t)m_selectedElementIndex;
 	if (!scr->RemoveElement(idx))
 		return FALSE;
+	// Индекс выделения не должен выйти за новый размер списка.
 	if (scr->GetElementCount() == 0)
 		m_selectedElementIndex = -1;
 	else if ((size_t)m_selectedElementIndex >= scr->GetElementCount())
@@ -219,6 +259,7 @@ BOOL GuProject::DeleteSelectedElement()
 	return TRUE;
 }
 
+// Выделить элемент активного экрана; недопустимый индекс трактуется как «нет выделения».
 void GuProject::SetSelectedElementIndex(int index)
 {
 	const GuScreen* scr = GetActiveScreen();
@@ -233,11 +274,14 @@ void GuProject::SetSelectedElementIndex(int index)
 		m_selectedElementIndex = index;
 }
 
+// Снять выделение с элемента.
 void GuProject::ClearSelection()
 {
 	m_selectedElementIndex = -1;
 }
 
+// Заменить весь набор экранов (после загрузки .guip) и проверить активный индекс.
+// Предыдущее выделение сбрасывается, элементы прижимаются к границам дисплея.
 void GuProject::AssignScreens(const std::vector<GuScreen>& screens, size_t activeScreenIndex)
 {
 	m_screens = screens;
@@ -250,6 +294,8 @@ void GuProject::AssignScreens(const std::vector<GuScreen>& screens, size_t activ
 	ClampElementsToDisplay();
 }
 
+// Пройти по всем экранам и прижать прямоугольники элементов к дисплею
+// (актуально после уменьшения разрешения или загрузки «чужих» файлов).
 void GuProject::ClampElementsToDisplay()
 {
 	for (size_t s = 0; s < m_screens.size(); ++s)
@@ -269,6 +315,8 @@ void GuProject::ClampElementsToDisplay()
 	}
 }
 
+// Задать размер дисплея проекта: проверяем диапазон, затем подгоняем элементы.
+// Возвращает FALSE, если размер недопустим (состояние не меняется).
 BOOL GuProject::SetDisplaySize(UINT width, UINT height)
 {
 	if (width < kDisplaySizeMin || width > kDisplaySizeMax)
@@ -281,6 +329,7 @@ BOOL GuProject::SetDisplaySize(UINT width, UINT height)
 	return TRUE;
 }
 
+// Сохранить проект в файл; при успехе запоминаем путь и снимаем флаг «изменён».
 BOOL GuProject::SaveToFile(LPCTSTR path)
 {
 	if (!GuipSaveFile(*this, path))
@@ -290,6 +339,7 @@ BOOL GuProject::SaveToFile(LPCTSTR path)
 	return TRUE;
 }
 
+// «Сохранить» без выбора файла: FALSE, если документ ещё не имеет пути.
 BOOL GuProject::Save()
 {
 	if (m_path.IsEmpty())
@@ -297,6 +347,8 @@ BOOL GuProject::Save()
 	return SaveToFile(m_path);
 }
 
+// Загрузить проект из файла: сначала обнуляем состояние,
+// чтобы при ошибке не осталось смеси старого и нового.
 BOOL GuProject::LoadFromFile(LPCTSTR path)
 {
 	m_path.Empty();
@@ -310,6 +362,7 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 	m_activeScreenIndex = 0;
 	m_selectedElementIndex = -1;
 
+	// Ошибка чтения — состояние откатывается в значения по умолчанию.
 	if (!GuipLoadFile(*this, path))
 	{
 		SetDefaults();

@@ -1,11 +1,11 @@
-//РћРїРёСЃР°РЅРёРµ СЂРµСЃСѓСЂСЃРѕРІ, СЃРѕР·РґР°РЅРЅРѕРµ РІ Microsoft Visual C++.
+//Описание ресурсов, созданное в Microsoft Visual C++.
 //
 #include "resource.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 /////////////////////////////////////////////////////////////////////////////
 //
-// РЎРѕР·РґР°РЅРѕ РёР· СЂРµСЃСѓСЂСЃР° TEXTINCLUDE 2.
+// Создано из ресурса TEXTINCLUDE 2.
 //
 #ifndef APSTUDIO_INVOKED
 #include "targetver.h"
@@ -46,8 +46,8 @@ BEGIN
     "\r\n"
     "#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)\r\n"
     "LANGUAGE 25, 1\r\n"
-    "#include ""res\\gui_construct.rc2""  // СЂРµСЃСѓСЂСЃС‹, РЅРµ СЂРµРґР°РєС‚РёСЂСѓРµРјС‹Рµ РІ Microsoft Visual C++\r\n"
-    "#include ""l.RUS\\afxres.rc""      // РЎС‚Р°РЅРґР°СЂС‚РЅС‹Рµ РєРѕРјРїРѕРЅРµРЅС‚С‹\r\n"
+    "#include ""res\\gui_construct.rc2""  // ресурсы, не редактируемые в Microsoft Visual C++\r\n"
+    "#include ""l.RUS\\afxres.rc""      // Стандартные компоненты\r\n"
     "#endif\r\n"
     "\0"
 END
@@ -57,11 +57,11 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Р—РЅР°С‡РѕРє
+// Значок
 //
 
-// Р—РЅР°С‡РѕРє СЃ РЅР°РёРјРµРЅСЊС€РёРј Р·РЅР°С‡РµРЅРёРµРј РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂР° РїРѕРјРµС‰Р°РµС‚СЃСЏ РїРµСЂРІС‹Рј, С‡С‚РѕР±С‹ РіР°СЂР°РЅС‚РёСЂРѕРІР°С‚СЊ РёСЃРїРѕР»СЊР·РѕРІР°РЅРёРµ
-// РёРґРµРЅС‚РёС‡РЅРѕРіРѕ Р·РЅР°С‡РєР° РїСЂРёР»РѕР¶РµРЅРёСЏ РґР»СЏ РІСЃРµС… СЃРёСЃС‚РµРј.
+// Значок с наименьшим значением идентификатора помещается первым, чтобы гарантировать использование
+// идентичного значка приложения для всех систем.
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
 LANGUAGE 25, 1
@@ -70,14 +70,14 @@ IDR_MAINFRAME           ICON         "res\\gui_construct.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// РўРѕС‡РµС‡РЅС‹Р№ СЂРёСЃСѓРЅРѕРє
+// Точечный рисунок
 //
 
 IDR_MAINFRAME           BITMAP                  "res\\Toolbar.bmp"
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// РџР°РЅРµР»СЊ РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ
+// Панель инструментов
 //
 
 IDR_MAINFRAME TOOLBAR 16, 15
@@ -95,46 +95,54 @@ LANGUAGE 25, 1
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// РњРµРЅСЋ
+// Меню
 //
 
 IDR_MAINFRAME MENU
 BEGIN
-    POPUP "&Р¤Р°Р№Р»"
+    POPUP "&Файл"
     BEGIN
-        MENUITEM "&РЎРѕР·РґР°С‚СЊ\tCtrl+N",            ID_FILE_NEW
-        MENUITEM "&РћС‚РєСЂС‹С‚СЊ...\tCtrl+O",         ID_FILE_OPEN
-        MENUITEM "&РЎРѕС…СЂР°РЅРёС‚СЊ\tCtrl+S",          ID_FILE_SAVE
-        MENUITEM "РЎРѕС…СЂР°РЅРёС‚СЊ &РєР°Рє...",           ID_FILE_SAVE_AS
+        MENUITEM "&Создать\tCtrl+N",            ID_FILE_NEW
+        MENUITEM "&Открыть...\tCtrl+O",         ID_FILE_OPEN
+        MENUITEM "&Сохранить\tCtrl+S",          ID_FILE_SAVE
+        MENUITEM "Сохранить &как...",           ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
-        MENUITEM "РџР°СЂР°РјРµС‚СЂС‹ &РґРёСЃРїР»РµСЏ...",       ID_FILE_DISPLAY_SETTINGS
+        MENUITEM "Параметры &дисплея...",       ID_FILE_DISPLAY_SETTINGS
         MENUITEM SEPARATOR
-        MENUITEM "Р’&С‹С…РѕРґ",                       ID_APP_EXIT
+        MENUITEM "В&ыход",                       ID_APP_EXIT
     END
-    POPUP "&РџСЂРѕРµРєС‚"
+    POPUP "&Проект"
     BEGIN
-        MENUITEM "&РџСЂРµРґС‹РґСѓС‰РёР№ СЌРєСЂР°РЅ",                   ID_PROJECT_PREV_SCREEN
-        MENUITEM "&РЎР»РµРґСѓСЋС‰РёР№ СЌРєСЂР°РЅ",                   ID_PROJECT_NEXT_SCREEN
+        MENUITEM "&Предыдущий экран",                   ID_PROJECT_PREV_SCREEN
+        MENUITEM "&Следующий экран",                   ID_PROJECT_NEXT_SCREEN
         MENUITEM SEPARATOR
-        MENUITEM "Р”РѕР±Р°РІРёС‚СЊ &СЌР»РµРјРµРЅС‚\tIns",            ID_PROJECT_ADD_ELEMENT
-        MENUITEM "&РЈРґР°Р»РёС‚СЊ СЌР»РµРјРµРЅС‚\tDel",             ID_PROJECT_DELETE_ELEMENT
+        MENUITEM "Добавить &элемент\tIns",            ID_PROJECT_ADD_ELEMENT
+        MENUITEM "&Удалить элемент\tDel",             ID_PROJECT_DELETE_ELEMENT
     END
-    POPUP "&РџСЂР°РІРєР°"
+    POPUP "&Правка"
     BEGIN
-        MENUITEM "&РћС‚РјРµРЅРёС‚СЊ\tCtrl+Z",               ID_EDIT_UNDO
+        MENUITEM "&Отменить\tCtrl+Z",               ID_EDIT_UNDO
         MENUITEM SEPARATOR
-        MENUITEM "&Р’С‹СЂРµР·Р°С‚СЊ\tCtrl+X",                ID_EDIT_CUT
-        MENUITEM "&РљРѕРїРёСЂРѕРІР°С‚СЊ\tCtrl+C",               ID_EDIT_COPY
-        MENUITEM "Р’СЃС‚&Р°РІРёС‚СЊ\tCtrl+V",              ID_EDIT_PASTE
+        MENUITEM "&Вырезать\tCtrl+X",                ID_EDIT_CUT
+        MENUITEM "&Копировать\tCtrl+C",               ID_EDIT_COPY
+        MENUITEM "Вст&авить\tCtrl+V",              ID_EDIT_PASTE
     END
-    POPUP "&Р’РёРґ"
+    POPUP "&Вид"
     BEGIN
-        MENUITEM "&РџР°РЅРµР»СЊ РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ",                    ID_VIEW_TOOLBAR
-        MENUITEM "&РЎС‚СЂРѕРєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ",                 ID_VIEW_STATUS_BAR
+        MENUITEM "&Панель инструментов",                    ID_VIEW_TOOLBAR
+        MENUITEM "&Строка состояния",                 ID_VIEW_STATUS_BAR
+        MENUITEM SEPARATOR
+        POPUP "&Сетка"
+        BEGIN
+            MENUITEM "&Показать",                      ID_VIEW_GRID_SHOW
+            MENUITEM SEPARATOR
+            MENUITEM "&Привязка",                      ID_VIEW_GRID_SNAP
+            MENUITEM "&Размер...",                     ID_VIEW_GRID_SIZE
+        END
     END
-    POPUP "&РЎРїСЂР°РІРєР°"
+    POPUP "&Справка"
     BEGIN
-        MENUITEM "&Рћ РїСЂРѕРµРєС‚Рµ gui_construct...",          ID_APP_ABOUT
+        MENUITEM "&О проекте gui_construct...",          ID_APP_ABOUT
     END
 END
 
@@ -142,7 +150,7 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// РЎРѕС‡РµС‚Р°РЅРёРµ РєР»Р°РІРёС€
+// Сочетание клавиш
 //
 
 IDR_MAINFRAME ACCELERATORS
@@ -169,49 +177,49 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Р”РёР°Р»РѕРіРѕРІРѕРµ РѕРєРЅРѕ
+// Диалоговое окно
 //
 
 IDD_ABOUTBOX DIALOGEX 0, 0, 170, 62
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Рћ РїСЂРѕРµРєС‚Рµ gui_construct"
+CAPTION "О проекте gui_construct"
 FONT 8, "MS Shell Dlg"
 BEGIN
     ICON            IDR_MAINFRAME,IDC_STATIC,14,14,21,20
-    LTEXT           "gui_construct, РІРµСЂСЃРёСЏ 1.0",IDC_STATIC,42,14,114,8,SS_NOPREFIX
+    LTEXT           "gui_construct, версия 1.0",IDC_STATIC,42,14,114,8,SS_NOPREFIX
     LTEXT           "Copyright (C) 2026",IDC_STATIC,42,26,114,8
-    DEFPUSHBUTTON   "РћРљ",IDOK,113,41,50,14,WS_GROUP
+    DEFPUSHBUTTON   "ОК",IDOK,113,41,50,14,WS_GROUP
 END
 
 IDD_GU_GRID_SIZE DIALOGEX 0, 0, 200, 70
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Р Р°Р·РјРµСЂ СЃРµС‚РєРё"
+CAPTION "Размер сетки"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
-    LTEXT           "РЁР°Рі (px):",IDC_STATIC,14,18,45,8
+    LTEXT           "Шаг (px):",IDC_STATIC,14,18,45,8
     EDITTEXT        IDC_GU_EDIT_GRID_SIZE,65,15,42,14,ES_AUTOHSCROLL | ES_NUMBER
-    DEFPUSHBUTTON   "РћРљ",IDOK,40,45,50,14
-    PUSHBUTTON      "РћС‚РјРµРЅР°",IDCANCEL,105,45,50,14
+    DEFPUSHBUTTON   "ОК",IDOK,40,45,50,14
+    PUSHBUTTON      "Отмена",IDCANCEL,105,45,50,14
 END
 
 IDD_GU_DISPLAY_SETTINGS DIALOGEX 0, 0, 220, 90
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "РџР°СЂР°РјРµС‚СЂС‹ РґРёСЃРїР»РµСЏ"
+CAPTION "Параметры дисплея"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
-    LTEXT           "РЁРёСЂРёРЅР° (px):",IDC_STATIC,14,18,55,8
+    LTEXT           "Ширина (px):",IDC_STATIC,14,18,55,8
     EDITTEXT        IDC_GU_EDIT_WIDTH,78,15,42,14,ES_AUTOHSCROLL | ES_NUMBER
-    LTEXT           "Р’С‹СЃРѕС‚Р° (px):",IDC_STATIC,14,40,55,8
+    LTEXT           "Высота (px):",IDC_STATIC,14,40,55,8
     EDITTEXT        IDC_GU_EDIT_HEIGHT,78,37,42,14,ES_AUTOHSCROLL | ES_NUMBER
-    DEFPUSHBUTTON   "РћРљ",IDOK,50,65,50,14
-    PUSHBUTTON      "РћС‚РјРµРЅР°",IDCANCEL,115,65,50,14
+    DEFPUSHBUTTON   "ОК",IDOK,50,65,50,14
+    PUSHBUTTON      "Отмена",IDCANCEL,115,65,50,14
 END
 
 
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Р’РµСЂСЃРёСЏ
+// Версия
 //
 
 VS_VERSION_INFO     VERSIONINFO
@@ -231,13 +239,13 @@ BEGIN
     BEGIN
         BLOCK "041904B0"
         BEGIN
-            VALUE "CompanyName", "TODO: <РќР°Р·РІР°РЅРёРµ РѕСЂРіР°РЅРёР·Р°С†РёРё>"
+            VALUE "CompanyName", "TODO: <Название организации>"
             VALUE "FileDescription", "gui_construct"
             VALUE "FileVersion",     "1.0.0.1"
             VALUE "InternalName",    "gui_construct.exe"
-            VALUE "LegalCopyright", "TODO: (c) <РќР°Р·РІР°РЅРёРµ РѕСЂРіР°РЅРёР·Р°С†РёРё>. Р’СЃРµ РїСЂР°РІР° Р·Р°С‰РёС‰РµРЅС‹."
+            VALUE "LegalCopyright", "TODO: (c) <Название организации>. Все права защищены."
             VALUE "OriginalFilename","gui_construct.exe"
-            VALUE "ProductName", "TODO: <РќР°Р·РІР°РЅРёРµ РїСЂРѕРґСѓРєС‚Р°>"
+            VALUE "ProductName", "TODO: <Название продукта>"
             VALUE "ProductVersion",  "1.0.0.1"
         END
     END
@@ -267,18 +275,18 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// РўР°Р±Р»РёС†Р° СЃС‚СЂРѕРє
+// Таблица строк
 //
 
 STRINGTABLE
 BEGIN
-// Р’ РїСЂРёР»РѕР¶РµРЅРёСЏС…, РїСЂРµРґРЅР°Р·РЅР°С‡РµРЅРЅС‹С… РЅРµ РґР»СЏ Mac, РґРІРµ РґРѕРїРѕР»РЅРёС‚РµР»СЊРЅС‹Рµ РїРѕРґСЃС‚СЂРѕРєРё СѓРґР°Р»СЏСЋС‚СЃСЏ
+// В приложениях, предназначенных не для Mac, две дополнительные подстроки удаляются
     IDR_MAINFRAME           "gui_construct"
 END
 STRINGTABLE
 BEGIN
     AFX_IDS_APP_TITLE       "gui_construct"
-    AFX_IDS_IDLEMESSAGE     "Р“РѕС‚РѕРІРѕ"
+    AFX_IDS_IDLEMESSAGE     "Готово"
 END
 STRINGTABLE
 BEGIN
@@ -294,37 +302,37 @@ BEGIN
 END
 STRINGTABLE
 BEGIN
-    ID_APP_ABOUT            "Р’С‹РІРѕРґ СЃРІРµРґРµРЅРёР№ Рѕ РїСЂРѕРіСЂР°РјРјРµ, РµРµ РІРµСЂСЃРёРё Рё Р°РІС‚РѕСЂСЃРєРёС… РїСЂР°РІР°С…\nРћ РїСЂРѕРіСЂР°РјРјРµ"
-    ID_APP_EXIT             "Р—Р°РІРµСЂС€РµРЅРёРµ СЂР°Р±РѕС‚С‹ РїСЂРёР»РѕР¶РµРЅРёСЏ СЃ Р·Р°РїСЂРѕСЃРѕРј РЅР° СЃРѕС…СЂР°РЅРµРЅРёРµ РґРѕРєСѓРјРµРЅС‚РѕРІ\nР’С‹С…РѕРґ"
-    ID_NEXT_PANE            "РџРµСЂРµС…РѕРґ Рє СЃР»РµРґСѓСЋС‰РµР№ РѕР±Р»Р°СЃС‚Рё РѕРєРЅР°\nРЎР»РµРґСѓСЋС‰Р°СЏ РѕР±Р»Р°СЃС‚СЊ"
-    ID_PREV_PANE            "Р’РѕР·РІСЂР°С‚ Рє РїСЂРµРґС‹РґСѓС‰РµР№ РѕР±Р»Р°СЃС‚Рё РѕРєРЅР°\nРџСЂРµРґС‹РґСѓС‰Р°СЏ РѕР±Р»Р°СЃС‚СЊ"
-    ID_WINDOW_SPLIT         "Р Р°Р·РґРµР»РµРЅРёРµ Р°РєС‚РёРІРЅРѕРіРѕ РѕРєРЅР° РЅР° РѕР±Р»Р°СЃС‚Рё\nР Р°Р·РґРµР»РёС‚СЊ"
-    ID_EDIT_CLEAR           "РЈРґР°Р»РµРЅРёРµ РІС‹РґРµР»РµРЅРЅРѕРіРѕ С„СЂР°РіРјРµРЅС‚Р°\nРЈРґР°Р»РёС‚СЊ"
-    ID_EDIT_CLEAR_ALL       "РџРѕР»РЅРѕРµ СѓРґР°Р»РµРЅРёРµ СЃРѕРґРµСЂР¶РёРјРѕРіРѕ РґРѕРєСѓРјРµРЅС‚Р°\nРЈРґР°Р»РёС‚СЊ РІСЃРµ"
-    ID_EDIT_COPY            "РљРѕРїРёСЂРѕРІР°РЅРёРµ РІС‹РґРµР»РµРЅРЅРѕРіРѕ С„СЂР°РіРјРµРЅС‚Р° РІ Р±СѓС„РµСЂ РѕР±РјРµРЅР°\nРљРѕРїРёСЂРѕРІР°С‚СЊ"
-    ID_EDIT_CUT             "РЈРґР°Р»РµРЅРёРµ РІС‹РґРµР»РµРЅРЅРѕРіРѕ С„СЂР°РіРјРµРЅС‚Р° РІ Р±СѓС„РµСЂ РѕР±РјРµРЅР°\nР’С‹СЂРµР·Р°С‚СЊ"
-    ID_EDIT_FIND            "РџРѕРёСЃРє СѓРєР°Р·Р°РЅРЅРѕРіРѕ С‚РµРєСЃС‚Р°\nРќР°Р№С‚Рё"
-    ID_EDIT_PASTE           "Р’СЃС‚Р°РІРєР° СЃРѕРґРµСЂР¶РёРјРѕРіРѕ Р±СѓС„РµСЂР° РѕР±РјРµРЅР°\nР’СЃС‚Р°РІРёС‚СЊ"
-    ID_EDIT_REPEAT          "РџРѕРІС‚РѕСЂРµРЅРёРµ РїРѕСЃР»РµРґРЅРµРіРѕ РґРµР№СЃС‚РІРёСЏ\nРџРѕРІС‚РѕСЂРёС‚СЊ"
-    ID_EDIT_REPLACE         "Р—Р°РјРµРЅР° Р·Р°РґР°РЅРЅРѕРіРѕ С‚РµРєСЃС‚Р° РґСЂСѓРіРёРј С‚РµРєСЃС‚РѕРј\nР—Р°РјРµРЅРёС‚СЊ"
-    ID_EDIT_SELECT_ALL      "Р’С‹РґРµР»РµРЅРёРµ РІСЃРµРіРѕ РґРѕРєСѓРјРµРЅС‚Р°\nР’С‹РґРµР»РёС‚СЊ РІСЃРµ"
-    ID_EDIT_UNDO            "РћС‚РјРµРЅР° РїРѕСЃР»РµРґРЅРµРіРѕ РґРµР№СЃС‚РІРёСЏ\nРћС‚РјРµРЅРёС‚СЊ"
-    ID_EDIT_REDO            "РџРѕРІС‚РѕСЂРЅРѕРµ РІС‹РїРѕР»РЅРµРЅРёРµ РїРѕСЃР»РµРґРЅРµРіРѕ РѕС‚РјРµРЅРµРЅРЅРѕРіРѕ РґРµР№СЃС‚РІРёСЏ\nР’РµСЂРЅСѓС‚СЊ"
-    ID_VIEW_TOOLBAR         "РћС‚РѕР±СЂР°Р¶РµРЅРёРµ РёР»Рё СЃРєСЂС‹С‚РёРµ РїР°РЅРµР»Рё РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ\nРџР°РЅРµР»СЊ РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ"
-    ID_VIEW_STATUS_BAR      "РџРѕРєР°Р·Р°С‚СЊ РёР»Рё СЃРєСЂС‹С‚СЊ СЃС‚СЂРѕРєСѓ СЃРѕСЃС‚РѕСЏРЅРёСЏ\n РџРµСЂРµРєР»СЋС‡РµРЅРёРµ СЃС‚СЂРѕРєРё СЃРѕСЃС‚РѕСЏРЅРёСЏ"
+    ID_APP_ABOUT            "Вывод сведений о программе, ее версии и авторских правах\nО программе"
+    ID_APP_EXIT             "Завершение работы приложения с запросом на сохранение документов\nВыход"
+    ID_NEXT_PANE            "Переход к следующей области окна\nСледующая область"
+    ID_PREV_PANE            "Возврат к предыдущей области окна\nПредыдущая область"
+    ID_WINDOW_SPLIT         "Разделение активного окна на области\nРазделить"
+    ID_EDIT_CLEAR           "Удаление выделенного фрагмента\nУдалить"
+    ID_EDIT_CLEAR_ALL       "Полное удаление содержимого документа\nУдалить все"
+    ID_EDIT_COPY            "Копирование выделенного фрагмента в буфер обмена\nКопировать"
+    ID_EDIT_CUT             "Удаление выделенного фрагмента в буфер обмена\nВырезать"
+    ID_EDIT_FIND            "Поиск указанного текста\nНайти"
+    ID_EDIT_PASTE           "Вставка содержимого буфера обмена\nВставить"
+    ID_EDIT_REPEAT          "Повторение последнего действия\nПовторить"
+    ID_EDIT_REPLACE         "Замена заданного текста другим текстом\nЗаменить"
+    ID_EDIT_SELECT_ALL      "Выделение всего документа\nВыделить все"
+    ID_EDIT_UNDO            "Отмена последнего действия\nОтменить"
+    ID_EDIT_REDO            "Повторное выполнение последнего отмененного действия\nВернуть"
+    ID_VIEW_TOOLBAR         "Отображение или скрытие панели инструментов\nПанель инструментов"
+    ID_VIEW_STATUS_BAR      "Показать или скрыть строку состояния\n Переключение строки состояния"
 END
 
 STRINGTABLE
 BEGIN
-    AFX_IDS_SCSIZE          "РР·РјРµРЅРµРЅРёРµ СЂР°Р·РјРµСЂР° РѕРєРЅР°"
-    AFX_IDS_SCMOVE          "РР·РјРµРЅРµРЅРёРµ РїРѕР»РѕР¶РµРЅРёСЏ РѕРєРЅР°"
-    AFX_IDS_SCMINIMIZE      "РЎРІРµСЂС‚С‹РІР°РЅРёРµ РѕРєРЅР° РІ Р·РЅР°С‡РѕРє"
-    AFX_IDS_SCMAXIMIZE      "Р Р°Р·РІРµСЂС‚С‹РІР°РЅРёРµ РѕРєРЅР° РґРѕ РїРѕР»РЅРѕРіРѕ СЂР°Р·РјРµСЂР°"
-    AFX_IDS_SCNEXTWINDOW    "РџРµСЂРµС…РѕРґ Рє СЃР»РµРґСѓСЋС‰РµРјСѓ РѕРєРЅСѓ РґРѕРєСѓРјРµРЅС‚Р°"
-    AFX_IDS_SCPREVWINDOW    "РџРµСЂРµС…РѕРґ Рє РїСЂРµРґС‹РґСѓС‰РµРјСѓ РѕРєРЅСѓ РґРѕРєСѓРјРµРЅС‚Р°"
-    AFX_IDS_SCCLOSE         "Р—Р°РєСЂС‹С‚РёРµ Р°РєС‚РёРІРЅРѕРіРѕ РѕРєРЅР° СЃ Р·Р°РїСЂРѕСЃРѕРј РЅР° СЃРѕС…СЂР°РЅРµРЅРёРµ РґРѕРєСѓРјРµРЅС‚РѕРІ"
-    AFX_IDS_SCRESTORE       "Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРµ РёСЃС…РѕРґРЅС‹С… СЂР°Р·РјРµСЂРѕРІ РѕРєРЅР°"
-    AFX_IDS_SCTASKLIST      "РџРµСЂРµС…РѕРґ Рє СЃРїРёСЃРєСѓ Р·Р°РґР°С‡"
+    AFX_IDS_SCSIZE          "Изменение размера окна"
+    AFX_IDS_SCMOVE          "Изменение положения окна"
+    AFX_IDS_SCMINIMIZE      "Свертывание окна в значок"
+    AFX_IDS_SCMAXIMIZE      "Развертывание окна до полного размера"
+    AFX_IDS_SCNEXTWINDOW    "Переход к следующему окну документа"
+    AFX_IDS_SCPREVWINDOW    "Переход к предыдущему окну документа"
+    AFX_IDS_SCCLOSE         "Закрытие активного окна с запросом на сохранение документов"
+    AFX_IDS_SCRESTORE       "Восстановление исходных размеров окна"
+    AFX_IDS_SCTASKLIST      "Переход к списку задач"
 END
 
 
@@ -333,7 +341,7 @@ END
 #ifndef APSTUDIO_INVOKED
 /////////////////////////////////////////////////////////////////////////////
 //
-// РЎРѕР·РґР°РЅРѕ РёР· СЂРµСЃСѓСЂСЃР° TEXTINCLUDE 3.
+// Создано из ресурса TEXTINCLUDE 3.
 //
 
 #define _AFX_NO_OLE_RESOURCES
@@ -342,7 +350,7 @@ END
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
 LANGUAGE 25, 1
-#include "res\\gui_construct.rc2"  // СЂРµСЃСѓСЂСЃС‹, РЅРµ СЂРµРґР°РєС‚РёСЂСѓРµРјС‹Рµ РІ Microsoft Visual C++
-#include "l.RUS\\afxres.rc"      // РЎС‚Р°РЅРґР°СЂС‚РЅС‹Рµ РєРѕРјРїРѕРЅРµРЅС‚С‹
+#include "res\\gui_construct.rc2"  // ресурсы, не редактируемые в Microsoft Visual C++
+#include "l.RUS\\afxres.rc"      // Стандартные компоненты
 #endif
-#endif    // РЅРµ APSTUDIO_INVOKED
+#endif    // не APSTUDIO_INVOKED

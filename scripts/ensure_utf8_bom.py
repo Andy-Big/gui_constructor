@@ -8,7 +8,8 @@ ROOTS = [
     os.path.join(os.path.dirname(__file__), '..'),
 ]
 SKIP_NAMES = {'gui_construct.rc', 'gui_construct.rc2'}
-EXTS = {'.cpp', '.h', '.hpp', '.c'}
+# .json/.mdc — текстовые файлы VS Code, тоже держим в UTF-8 (BOM допустим).
+EXTS = {'.cpp', '.h', '.hpp', '.c', '.json', '.mdc'}
 DOCS = {'.md'}
 
 def decode_bytes(raw):

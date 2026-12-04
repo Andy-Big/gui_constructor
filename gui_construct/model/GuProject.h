@@ -1,90 +1,123 @@
+﻿// GuProject.h : состояние редактируемого проекта (экраны, дисплей, сетка, файл .guip).
+
 #pragma once
 
 #include <vector>
 #include "GuScreen.h"
 
 // Параметры текущего проекта; сериализация .guip (E2+).
-
+//
+// Один экземпляр-синглтон на приложение (см. GuGetProject()); панели и холст
+// берут проект оттуда, а не хранят копию.
 class GuProject
 {
 public:
+	// Создать проект со значениями по умолчанию (320×240, сетка 10, один экран).
 	GuProject();
 
+	// Допустимые размеры дисплея, px (кламп при вводе и загрузке).
 	static const UINT kDisplaySizeMin = 1;
 	static const UINT kDisplaySizeMax = 2048;
-	static const UINT kDefaultDisplayWidth = 320;
+	static const UINT kDefaultDisplayWidth = 320;	// как у эталонного МК
 	static const UINT kDefaultDisplayHeight = 240;
 
+	// Допустимый шаг сетки, px.
 	static const UINT kGridSizeMin = 1;
 	static const UINT kGridSizeMax = 256;
 	static const UINT kDefaultGridSize = 10;
+	// Размер вновь создаваемого элемента по каждой стороне, px.
 	static const int kNewElementSize = 20;
 
-	UINT GetDisplayWidth() const { return m_displayWidth; }
-	UINT GetDisplayHeight() const { return m_displayHeight; }
+	UINT GetDisplayWidth() const { return m_displayWidth; }		// ширина дисплея, px
+	UINT GetDisplayHeight() const { return m_displayHeight; }	// высота дисплея, px
 
+	// Задать размер дисплея с проверкой диапазона; элементы прижимаются к новым границам.
+	// Возвращает FALSE, если размер недопустим.
 	BOOL SetDisplaySize(UINT width, UINT height);
 
-	UINT GetGridSize() const { return m_gridSize; }
+	UINT GetGridSize() const { return m_gridSize; }				// шаг сетки, px
+	// Задать шаг сетки; FALSE, если вне kGridSizeMin..kGridSizeMax.
 	BOOL SetGridSize(UINT size);
-	BOOL IsGridSnapEnabled() const { return m_gridSnapEnabled; }
+	BOOL IsGridSnapEnabled() const { return m_gridSnapEnabled; }	// привязка к сетке при drag
 	void SetGridSnapEnabled(BOOL enabled);
-	BOOL IsGridVisible() const { return m_gridVisible; }
+	BOOL IsGridVisible() const { return m_gridVisible; }			// рисовать линии сетки
 	void SetGridVisible(BOOL visible);
 
+	// Сбросить параметры к значениям по умолчанию и создать один экран.
 	void SetDefaults();
+	// Новый документ: значения по умолчанию, пустой путь, флаг «изменён» снят.
 	void NewDocument();
 
-	BOOL IsModified() const { return m_modified; }
+	BOOL IsModified() const { return m_modified; }	// есть несохранённые изменения
 	void SetModified(BOOL modified = TRUE);
 
-	const CString& GetPath() const { return m_path; }
+	const CString& GetPath() const { return m_path; }	// полный путь к .guip (пусто — новый)
 	void SetPath(const CString& path);
 
 	size_t GetScreenCount() const { return m_screens.size(); }
+	// Экран по индексу; NULL, если индекс вне диапазона.
 	GuScreen* GetScreen(size_t index);
 	const GuScreen* GetScreen(size_t index) const;
 
 	size_t GetActiveScreenIndex() const { return m_activeScreenIndex; }
+	// Сделать экран активным; сбрасывает выделение элементов.
 	void SetActiveScreenIndex(size_t index);
 
+	// Активный экран (для изменения); при пустом списке создаёт экран по умолчанию.
 	GuScreen* GetActiveScreen();
 	const GuScreen* GetActiveScreen() const;
 
+	// Подобрать свободное имя вида "Screen_N" (N — минимальное неиспользуемое).
 	CString MakeDefaultScreenName() const;
+	// Переименовать экран по индексу; FALSE — нет экрана или пустое имя.
 	BOOL SetScreenName(size_t index, const CString& name);
 
+	// Добавить экран и сделать его активным; возвращает индекс нового экрана.
 	size_t AddScreen();
+	// Перейти к предыдущему/следующему экрану; FALSE — уже крайний.
 	BOOL SelectPrevScreen();
 	BOOL SelectNextScreen();
+	// Добавить элемент 20×20 с центром (centerLogicalX, centerLogicalY) на активном экране
+	// и выделить его. Возвращает индекс элемента или (size_t)-1 при ошибке.
 	size_t AddElementOnActiveScreen(int centerLogicalX, int centerLogicalY);
+	// Удалить выделенный элемент; FALSE — выделения нет.
 	BOOL DeleteSelectedElement();
 
-	int GetSelectedElementIndex() const { return m_selectedElementIndex; }
+	int GetSelectedElementIndex() const { return m_selectedElementIndex; }	// -1 — нет выделения
+	// Выделить элемент по индексу; недопустимый индекс снимает выделение.
 	void SetSelectedElementIndex(int index);
 	void ClearSelection();
 
+	// Сохранить проект по указанному пути; при успехе обновляет путь и снимает «изменён».
 	BOOL SaveToFile(LPCTSTR path);
+	// Сохранить по текущему пути; FALSE, если путь пуст или запись не удалась.
 	BOOL Save();
+	// Загрузить проект из файла; при ошибке состояние сбрасывается в значения по умолчанию.
 	BOOL LoadFromFile(LPCTSTR path);
 
+	// Прижать все элементы всех экранов к текущим размерам дисплея.
 	void ClampElementsToDisplay();
 
+	// Заменить все экраны (после загрузки файла); активный индекс проверяется и правится.
 	void AssignScreens(const std::vector<GuScreen>& screens, size_t activeScreenIndex);
-	void SetEditorSettings(UINT gridSize, BOOL gridSnap);
+	// Задать настройки редактора (сетка) при загрузке; gridSize вне диапазона игнорируется.
+	void SetEditorSettings(UINT gridSize, BOOL gridSnap, BOOL gridVisible = TRUE);
 
 private:
+	// Гарантировать наличие хотя бы одного экрана и корректный активный индекс.
 	void EnsureDefaultScreen();
 
-	UINT    m_displayWidth;
-	UINT    m_displayHeight;
-	UINT    m_gridSize;
-	BOOL    m_gridSnapEnabled;
-	BOOL    m_modified;
-	CString m_path;
-	std::vector<GuScreen> m_screens;
-	size_t  m_activeScreenIndex;
-	int     m_selectedElementIndex;
+	UINT    m_displayWidth;			// ширина дисплея проекта, px
+	UINT    m_displayHeight;		// высота дисплея проекта, px
+	UINT    m_gridSize;				// шаг сетки, px
+	BOOL    m_gridSnapEnabled;		// привязка элементов к узлам сетки
+	BOOL    m_gridVisible;			// показ линий сетки на холсте
+	BOOL    m_modified;				// документ изменён с момента сохранения
+	CString m_path;					// путь к файлу .guip (пусто — документ не сохранён)
+	std::vector<GuScreen> m_screens;	// экраны проекта (индекс = номер в списке слева)
+	size_t  m_activeScreenIndex;	// индекс активного экрана
+	int     m_selectedElementIndex;	// индекс выделенного элемента активного экрана (-1 — нет)
 };
 
+// Глобальный (на приложение) экземпляр проекта.
 GuProject& GuGetProject();

@@ -1,4 +1,4 @@
-{
+п»ї{
   "version": "0.2.0",
   "configurations": [
     {
@@ -14,7 +14,7 @@
       "preLaunchTask": "build Debug x64"
     },
     {
-      "name": "gui_construct (Debug x64, без сборки)",
+      "name": "gui_construct (Debug x64, Р±РµР· СЃР±РѕСЂРєРё)",
       "type": "cppvsdbg",
       "request": "launch",
       "program": "${workspaceFolder}/x64/Debug/gui_construct.exe",

@@ -1,13 +1,17 @@
-﻿#include "stdafx.h"
+﻿// GuGridSizeDlg.cpp : диалог шага сетки.
+
+#include "stdafx.h"
 #include "GuGridSizeDlg.h"
 #include "model/GuProject.h"
 
+// Конструктор: текущий шаг сетки как начальное значение поля.
 GuGridSizeDlg::GuGridSizeDlg(UINT gridSize, CWnd* pParent)
 	: CDialogEx(GuGridSizeDlg::IDD, pParent)
 	, m_gridSize(gridSize)
 {
 }
 
+// Обмен данными с полем ввода: в диалог — строка, из диалога — число.
 void GuGridSizeDlg::DoDataExchange(CDataExchange* pDX)
 {
 	CDialogEx::DoDataExchange(pDX);
@@ -19,6 +23,8 @@ void GuGridSizeDlg::DoDataExchange(CDataExchange* pDX)
 		m_gridSize = (UINT)_ttoi(text);
 }
 
+// Проверить шаг сетки; при выходе за диапазон показываем предупреждение
+// и оставляем диалог открытым.
 void GuGridSizeDlg::OnOK()
 {
 	if (!UpdateData(TRUE))
