@@ -121,6 +121,17 @@ enum GuTextAlignV
 	GuAlignV_Bottom = 2		// по нижнему краю
 };
 
+// Визуальное состояние виджета tgui (пары textcolor_* / backcolor_* / BMP).
+// Используется на холсте для предпросмотра; не сериализуется в .guip и не экспортируется.
+enum GuVisualState
+{
+	GuVisualState_En = 0,	// Enabled (en)
+	GuVisualState_Press,	// Pressed (press)
+	GuVisualState_Dis,		// Disabled (dis)
+	GuVisualState_Act,		// Active (act)
+	GuVisualState_Count
+};
+
 // Отображаемое имя шрифта для панели свойств (например, "H14 Bold").
 // Для недопустимого индекса возвращает "H14".
 LPCTSTR GuFontDisplayName(GuFont font);
@@ -129,3 +140,9 @@ LPCTSTR GuFontDisplayName(GuFont font);
 // outFont — результат разбора при успехе (не меняется при ошибке).
 // Возвращает TRUE, если имя распознано.
 BOOL GuParseFontName(LPCTSTR name, GuFont& outFont);
+
+// Имя состояния для комбобокса «Состояние отображения» (группа «Дизайн»).
+LPCTSTR GuVisualStateDisplayName(GuVisualState state);
+
+// Разобрать имя состояния из панели свойств; при успехе заполняет outState.
+BOOL GuParseVisualStateName(LPCTSTR name, GuVisualState& outState);

@@ -7,13 +7,13 @@
 // Конструктор: элемент 20×20 в (0,0), флаг «Весь элемент» включён,
 // затем стиль по умолчанию (шрифт H14, выравнивание по центру, цвета tgui).
 GuElement::GuElement()
+	: m_textFullElement(TRUE)
 {
 	m_position = GuRect(0, 0, 19, 19);
 	m_textOffsetX = 0;
 	m_textOffsetY = 0;
 	m_textWidth = 20;
 	m_textHeight = 20;
-	m_textFullElement = TRUE;
 	ApplyDefaultStyle();
 }
 
@@ -234,4 +234,43 @@ void GuElement::SyncAfterNewPlacement()
 	m_textFullElement = TRUE;
 	SyncFullTextRect();
 	ApplyDefaultStyle();
+}
+
+// Цвет текста для выбранного визуального состояния (RGB565).
+UINT16 GuElement::GetTextColorForVisualState(GuVisualState state) const
+{
+	switch (state)
+	{
+	case GuVisualState_Press: return m_textColorPress;
+	case GuVisualState_Dis:   return m_textColorDis;
+	case GuVisualState_Act:   return m_textColorAct;
+	case GuVisualState_En:
+	default:                  return m_textColorEn;
+	}
+}
+
+// Цвет фона для выбранного визуального состояния (RGB565).
+UINT16 GuElement::GetBackColorForVisualState(GuVisualState state) const
+{
+	switch (state)
+	{
+	case GuVisualState_Press: return m_backColorPress;
+	case GuVisualState_Dis:   return m_backColorDis;
+	case GuVisualState_Act:   return m_backColorAct;
+	case GuVisualState_En:
+	default:                  return m_backColorEn;
+	}
+}
+
+// Путь BMP-фона для состояния (отрисовка BMP на холсте — позже).
+const CString& GuElement::GetBgImageForVisualState(GuVisualState state) const
+{
+	switch (state)
+	{
+	case GuVisualState_Press: return m_bgImagePress;
+	case GuVisualState_Dis:   return m_bgImageDis;
+	case GuVisualState_Act:   return m_bgImageAct;
+	case GuVisualState_En:
+	default:                  return m_bgImageEn;
+	}
 }

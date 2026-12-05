@@ -62,6 +62,8 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_WM_GETDLGCODE()
 	ON_COMMAND(ID_PROJECT_ADD_ELEMENT, &CChildView::OnProjectAddElement)
 	ON_COMMAND(ID_PROJECT_ADD_SCREEN, &CChildView::OnProjectAddScreen)
+	ON_COMMAND(ID_PROJECT_DELETE_SCREEN, &CChildView::OnProjectDeleteScreen)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_DELETE_SCREEN, &CChildView::OnUpdateProjectDeleteScreen)
 	ON_COMMAND(ID_PROJECT_PREV_SCREEN, &CChildView::OnProjectPrevScreen)
 	ON_COMMAND(ID_PROJECT_NEXT_SCREEN, &CChildView::OnProjectNextScreen)
 	ON_COMMAND(ID_PROJECT_DELETE_ELEMENT, &CChildView::OnProjectDeleteElement)
@@ -153,7 +155,7 @@ void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 		if (sel >= 0 && scr != NULL)
 		{
 			const GuElement* elem = scr->GetElement((size_t)sel);
-			if (elem != NULL)
+			if (elem != NULL && !scr->GetElementDesignLocked((size_t)sel))
 				hot = HitTestResizeHandle(clientPt, elem->GetPosition());
 		}
 	}
@@ -372,23 +374,20 @@ int CChildView::HitTestResizeHandle(const CPoint& clientPt, const GuRect& logica
 	return -1;
 }
 
-// Нарисовать одну квадратную ручку с центром (cx, cy) синим цветом.
-void CChildView::DrawHandle(CDC& dc, int cx, int cy) const
+// Нарисовать одну квадратную ручку с центром (cx, cy) и заданным цветом заливки.
+void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 {
 	const int half = kHandleSizePx / 2;
-	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, RGB(0, 0, 200));
+	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, color);
 }
 
-// Нарисовать элементы активного экрана: фон (цвет или белый при bgpaint=None),
-// рамка и текст с учётом выравнивания. Выделенный элемент обводится пунктиром.
+// Нарисовать элементы активного экрана с учётом designPreviewState каждого;
+// выделенный элемент дополнительно обводится пунктиром.
 void CChildView::DrawElements(CDC& dc, const CRect& device)
 {
 	const GuScreen* scr = GuGetProject().GetActiveScreen();
 	if (scr == NULL)
 		return;
-
-	CPen penElem(PS_SOLID, 1, RGB(30, 90, 200));
-	CPen* pOldPen = dc.SelectObject(&penElem);
 
 	const int sel = GuGetProject().GetSelectedElementIndex();
 
@@ -397,16 +396,19 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		const GuElement* elem = scr->GetElement(i);
 		if (elem == NULL)
 			continue;
-		// Заливка + рамка элемента.
+		// Состояние предпросмотра из группы «Дизайн» хранится у каждого элемента.
+		const GuVisualState vis = scr->GetElementDesignPreviewState(i);
+		// Заливка без обводки (рамка только у выделенного — DrawSelection).
 		CRect rc;
 		LogicalToDevice(elem->GetPosition(), rc);
-		COLORREF fill = GuRgb565ToColorRef(elem->GetBackColorEn());
-		if (elem->GetBgPaint() == GuBgPaint_None)
-			fill = RGB(255, 255, 255);
-		CBrush brush(fill);
-		CBrush* pOldBrush = dc.SelectObject(&brush);
-		dc.Rectangle(&rc);
-		dc.SelectObject(pOldBrush);
+		const GuBgPaint bgPaint = elem->GetBgPaint();
+		if (bgPaint != GuBgPaint_None)
+		{
+			COLORREF fill = RGB(255, 255, 255);
+			if (bgPaint == GuBgPaint_Fill || bgPaint == GuBgPaint_Image)
+				fill = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
+			dc.FillSolidRect(&rc, fill);
+		}
 
 		// Текст рисуется в области GetTextPosition() — она может совпадать
 		// с элементом («Весь элемент») или быть задана отдельно.
@@ -415,7 +417,7 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		{
 			CRect trc;
 			LogicalToDevice(elem->GetTextPosition(), trc);
-			COLORREF tx = GuRgb565ToColorRef(elem->GetTextColorEn());
+			COLORREF tx = GuRgb565ToColorRef(elem->GetTextColorForVisualState(vis));
 			const int oldBk = dc.SetBkMode(TRANSPARENT);
 			COLORREF oldTx = dc.SetTextColor(tx);
 			UINT dt = DT_NOPREFIX | DT_END_ELLIPSIS | DT_WORD_ELLIPSIS;
@@ -437,25 +439,24 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		}
 	}
 
-	dc.SelectObject(pOldPen);
-
 	// Выделение рисуем последним, поверх всех элементов.
 	if (sel >= 0)
 	{
 		const GuElement* elem = scr->GetElement((size_t)sel);
 		if (elem != NULL)
-			DrawSelection(dc, elem->GetPosition());
+			DrawSelection(dc, elem->GetPosition(), scr->GetElementDesignLocked((size_t)sel));
 	}
 }
 
 // Пунктирная рамка выделения и четыре ручки по углам.
-void CChildView::DrawSelection(CDC& dc, const GuRect& logical)
+void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed)
 {
 	CRect rc;
 	LogicalToDevice(logical, rc);
 
 	// Пунктирная рамка без заливки (NULL_BRUSH), чтобы не закрывать элемент.
-	CPen penSel(PS_DOT, 1, RGB(0, 0, 200));
+	const COLORREF selColor = (lockedFixed != FALSE) ? RGB(110, 110, 110) : RGB(0, 0, 200);
+	CPen penSel(PS_DOT, 1, selColor);
 	CPen* pOldPen = dc.SelectObject(&penSel);
 	CBrush* pNullBrush = CBrush::FromHandle((HBRUSH)GetStockObject(NULL_BRUSH));
 	CBrush* pOldBrush = dc.SelectObject(pNullBrush);
@@ -466,7 +467,7 @@ void CChildView::DrawSelection(CDC& dc, const GuRect& logical)
 	int corners[4][2];
 	LogicalToDeviceCornerPoints(logical, corners);
 	for (int i = 0; i < 4; ++i)
-		DrawHandle(dc, corners[i][0], corners[i][1]);
+		DrawHandle(dc, corners[i][0], corners[i][1], selColor);
 }
 
 // Полная отрисовка холста: серый фон, белый дисплей, сетка, элементы, рамка.
@@ -606,7 +607,7 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 	if (scr == NULL)
 		return;
 	GuElement* elem = scr->GetElement((size_t)elementIndex);
-	if (elem == NULL)
+	if (elem == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
 		return;
 	m_dragStartRect = elem->GetPosition();
 	SetCapture();
@@ -754,7 +755,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	if (sel >= 0 && activeScr != NULL)
 	{
 		const GuElement* selElem = activeScr->GetElement((size_t)sel);
-		if (selElem != NULL)
+		if (selElem != NULL && !activeScr->GetElementDesignLocked((size_t)sel))
 		{
 			const int corner = HitTestResizeHandle(point, selElem->GetPosition());
 			if (corner >= 0)
@@ -767,9 +768,11 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 
 	if (hit >= 0)
 	{
-		// Выбрали элемент: выделяем и сразу начинаем перемещение.
+		// Выбрали элемент: выделяем; перемещение — только если не зафиксирован.
 		project.SetSelectedElementIndex(hit);
-		BeginDrag(DragMove, hit, -1, point);
+		const GuElement* hitElem = activeScr->GetElement((size_t)hit);
+		if (hitElem != NULL && !activeScr->GetElementDesignLocked((size_t)hit))
+			BeginDrag(DragMove, hit, -1, point);
 		Invalidate(FALSE);
 		RefreshDesignStatusBar();
 		CMainFrame* pFrameSel = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
@@ -883,10 +886,10 @@ void CChildView::OnMouseLeave()
 	CWnd::OnMouseLeave();
 }
 
-// Delete на холсте удаляет выделенный элемент.
+// Delete на холсте удаляет выделенный элемент (только если фокус на холсте).
 void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 {
-	if (nKey == VK_DELETE)
+	if (nKey == VK_DELETE && GetFocus() == this)
 	{
 		OnProjectDeleteElement();
 		return;
@@ -932,6 +935,23 @@ void CChildView::OnProjectAddScreen()
 		pFrame->RefreshAfterProjectChange();
 }
 
+// «Проект → Удалить экран».
+void CChildView::OnProjectDeleteScreen()
+{
+	if (!GuGetProject().DeleteActiveScreen())
+		return;
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterProjectChange();
+}
+
+// Серый «Удалить экран», если в проекте единственный экран.
+void CChildView::OnUpdateProjectDeleteScreen(CCmdUI* pCmdUI)
+{
+	pCmdUI->Enable(GuGetProject().GetScreenCount() > 1);
+}
+
 // «Проект → Предыдущий экран».
 void CChildView::OnProjectPrevScreen()
 {
@@ -955,6 +975,15 @@ void CChildView::OnProjectNextScreen()
 // «Проект → Удалить элемент» (и Delete на холсте).
 void CChildView::OnProjectDeleteElement()
 {
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (sel >= 0 && scr != NULL)
+	{
+		const GuElement* elem = scr->GetElement((size_t)sel);
+		if (elem != NULL && scr->GetElementDesignLocked((size_t)sel))
+			return;
+	}
 	if (!GuGetProject().DeleteSelectedElement())
 		return;
 	Invalidate(FALSE);
@@ -966,7 +995,17 @@ void CChildView::OnProjectDeleteElement()
 // Пункт меню «Удалить элемент» доступен только при наличии выделения.
 void CChildView::OnUpdateProjectDeleteElement(CCmdUI* pCmdUI)
 {
-	pCmdUI->Enable(GuGetProject().GetSelectedElementIndex() >= 0);
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	BOOL canDelete = (sel >= 0);
+	if (canDelete)
+	{
+		const GuScreen* scr = project.GetActiveScreen();
+		const GuElement* elem = (scr != NULL) ? scr->GetElement((size_t)sel) : NULL;
+		if (elem != NULL && scr->GetElementDesignLocked((size_t)sel))
+			canDelete = FALSE;
+	}
+	pCmdUI->Enable(canDelete);
 }
 
 // «Предыдущий экран» доступен, если активный экран не первый.

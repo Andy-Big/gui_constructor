@@ -188,6 +188,21 @@ size_t GuProject::AddScreen()
 	return m_activeScreenIndex;
 }
 
+// Удалить активный экран; при необходимости сдвигает активный индекс на соседний.
+// FALSE — нельзя удалить последний экран (инвариант «хотя бы один экран»).
+BOOL GuProject::DeleteActiveScreen()
+{
+	if (m_screens.size() <= 1)
+		return FALSE;
+	const size_t idx = m_activeScreenIndex;
+	m_screens.erase(m_screens.begin() + (ptrdiff_t)idx);
+	if (m_activeScreenIndex >= m_screens.size())
+		m_activeScreenIndex = m_screens.size() - 1;
+	m_selectedElementIndex = -1;
+	SetModified(TRUE);
+	return TRUE;
+}
+
 // Перейти к предыдущему экрану; FALSE — уже первый.
 BOOL GuProject::SelectPrevScreen()
 {
@@ -232,6 +247,9 @@ size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogical
 		elem->SetPosition(rc);
 		// У нового элемента текст занимает весь элемент, стиль — по умолчанию.
 		elem->SyncAfterNewPlacement();
+		elem->SetElementName(scr->AllocateDefaultElementName());
+		// «Дизайн» хранится на экране отдельно; у нового элемента — явные дефолты.
+		scr->ResetElementDesignDefaults(index);
 	}
 	m_selectedElementIndex = (int)index;
 	SetModified(TRUE);

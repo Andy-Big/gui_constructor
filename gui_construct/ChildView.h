@@ -46,6 +46,8 @@ protected:
 	afx_msg UINT OnGetDlgCode();
 	afx_msg void OnProjectAddElement();
 	afx_msg void OnProjectAddScreen();
+	afx_msg void OnProjectDeleteScreen();
+	afx_msg void OnUpdateProjectDeleteScreen(CCmdUI* pCmdUI);
 	afx_msg void OnProjectPrevScreen();
 	afx_msg void OnProjectNextScreen();
 	afx_msg void OnProjectDeleteElement();
@@ -81,10 +83,10 @@ private:
 	void DrawDesignCanvas(CDC& dc);
 	// Нарисовать элементы активного экрана и выделение выбранного.
 	void DrawElements(CDC& dc, const CRect& device);
-	// Пунктирная рамка выделения + четыре ручки по углам.
-	void DrawSelection(CDC& dc, const GuRect& logical);
-	// Одна квадратная ручка изменения размера с центром (cx, cy).
-	void DrawHandle(CDC& dc, int cx, int cy) const;
+	// Пунктирная рамка выделения + четыре ручки (lockedFixed — серый стиль).
+	void DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed);
+	// Одна квадратная ручка изменения размера с центром (cx, cy) и цветом заливки.
+	void DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const;
 
 	// Индекс элемента под логической точкой (-1 — нет); перебор сверху вниз.
 	int HitTestElement(int lx, int ly) const;

@@ -1,13 +1,14 @@
 ﻿// GuipFile.cpp : сериализация проекта в бинарный .guip и обратно.
 //
 // Порядок байт фиксирован (см. GuipFormat.h): заголовок, затем тело с экранами
-// и элементами. Чтение поддерживает все версии v1..v5, запись — только v5.
+// и элементами. Чтение поддерживает все версии v1..v7, запись — только v7.
 
 #include "stdafx.h"
 #include "GuipFile.h"
 #include "GuipFormat.h"
 #include "GuProject.h"
 #include "GuElement.h"
+#include "GuScreen.h"
 #include "GuTypes.h"
 #include <vector>
 
@@ -83,7 +84,7 @@ static void ApplyAttrsToElement(const GuipElementAttrsV3& attrs, GuElement& elem
 // Записать один элемент в формате v3+ (это же тело пишет актуальная v5).
 // Формат: GuipElementRecord, GuipElementAttrsV3, затем 5 UTF-8 строк.
 // Возвращает FALSE при ошибке записи строки.
-static BOOL WriteElementV3(CFile& file, const GuElement& elem)
+static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDesignData& design)
 {
 	// 1) Геометрия элемента.
 	const GuRect& rc = elem.GetPosition();
@@ -98,6 +99,18 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem)
 	GuipElementAttrsV3 attrs;
 	FillAttrsFromElement(elem, attrs);
 	file.Write(&attrs, sizeof(attrs));
+
+	// 2b) v6: группа «Дизайн» (предпросмотр и фиксация).
+	GuipElementDesignV6 designV6;
+	memset(&designV6, 0, sizeof(designV6));
+	designV6.previewState = (UINT8)design.previewState;
+	if (design.locked != 0)
+		designV6.flags |= kGuipDesignFlagLocked;
+	file.Write(&designV6, sizeof(designV6));
+
+	// 2c) v7: имя элемента (UTF-8).
+	if (!WriteUtf8String(file, elem.GetElementName()))
+		return FALSE;
 
 	// 3) Строки: текст и BMP-фоны по состояниям (порядок важен при чтении).
 	if (!WriteUtf8String(file, elem.GetTextUtf8()))
@@ -116,7 +129,7 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem)
 // Прочитать один элемент. formatVersion определяет, есть ли атрибуты (v3+)
 // и как трактовать флаг «Весь элемент».
 // Возвращает FALSE при нехватке данных или ошибке чтения.
-static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem)
+static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, GuElementDesignData& design)
 {
 	// 1) Геометрия элемента.
 	GuipElementRecord rec;
@@ -131,6 +144,8 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem)
 	{
 		elem.SetTextPositionAbs(rc);
 		elem.SetTextFullElement(TRUE);
+		design.previewState = GuVisualState_En;
+		design.locked = 0;
 		return TRUE;
 	}
 
@@ -139,6 +154,33 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem)
 	if (file.Read(&attrs, sizeof(attrs)) != sizeof(attrs))
 		return FALSE;
 	ApplyAttrsToElement(attrs, elem, formatVersion);
+
+	// 2b) v6+: поля группы «Дизайн»; в v5 и ниже — значения по умолчанию.
+	if (formatVersion >= 6)
+	{
+		GuipElementDesignV6 designV6;
+		if (file.Read(&designV6, sizeof(designV6)) != sizeof(designV6))
+			return FALSE;
+		if (designV6.previewState < GuVisualState_Count)
+			design.previewState = (GuVisualState)designV6.previewState;
+		else
+			design.previewState = GuVisualState_En;
+		design.locked = (designV6.flags & kGuipDesignFlagLocked) != 0 ? 1 : 0;
+	}
+	else
+	{
+		design.previewState = GuVisualState_En;
+		design.locked = 0;
+	}
+
+	// 2c) v7+: имя элемента; в v6 и ниже задаётся при загрузке (element_N).
+	if (formatVersion >= 7)
+	{
+		CString elemName;
+		if (!ReadUtf8String(file, elemName))
+			return FALSE;
+		elem.SetElementName(elemName);
+	}
 
 	// 3) Строки в том же порядке, в каком их пишет WriteElementV3.
 	CString text;
@@ -271,7 +313,7 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 				const GuElement* elem = scr->GetElement(e);
 				if (elem == NULL)
 					return FALSE;
-				if (!WriteElementV3(file, *elem))
+				if (!WriteElementV3(file, *elem, scr->GetElementDesignData(e)))
 					return FALSE;
 			}
 		}
@@ -281,7 +323,7 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 	return TRUE;
 }
 
-// Загрузить проект из файла .guip. Понимает v1..v5.
+// Загрузить проект из файла .guip. Понимает v1..v7.
 // Возвращает TRUE при успехе; при любой ошибке — FALSE (проект может быть частично изменён).
 BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 {
@@ -377,8 +419,12 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 			GuElement* elem = scr.GetElement(idx);
 			if (elem == NULL)
 				return FALSE;
-			if (!ReadElementBody(file, header.formatVersion, *elem))
+			if (!ReadElementBody(file, header.formatVersion, *elem, scr.GetElementDesignData(idx)))
 				return FALSE;
+			if (header.formatVersion < 7 || elem->GetElementName().IsEmpty())
+				elem->SetElementName(scr.AllocateDefaultElementName());
+			else
+				elem->SetElementName(scr.MakeUniqueElementName(elem->GetElementName(), idx));
 		}
 		screens.push_back(scr);
 	}

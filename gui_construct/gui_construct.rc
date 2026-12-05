@@ -113,8 +113,11 @@ BEGIN
     END
     POPUP "&Проект"
     BEGIN
-        MENUITEM "&Предыдущий экран",                   ID_PROJECT_PREV_SCREEN
-        MENUITEM "&Следующий экран",                   ID_PROJECT_NEXT_SCREEN
+        MENUITEM "Добавить &экран",                   ID_PROJECT_ADD_SCREEN
+        MENUITEM "&Удалить экран",                    ID_PROJECT_DELETE_SCREEN
+        MENUITEM SEPARATOR
+        MENUITEM "&Предыдущий экран",                 ID_PROJECT_PREV_SCREEN
+        MENUITEM "&Следующий экран",                  ID_PROJECT_NEXT_SCREEN
         MENUITEM SEPARATOR
         MENUITEM "Добавить &элемент\tIns",            ID_PROJECT_ADD_ELEMENT
         MENUITEM "&Удалить элемент\tDel",             ID_PROJECT_DELETE_ELEMENT

@@ -309,3 +309,15 @@ BOOL CDesignHostWnd::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
 	}
 	return CWnd::OnSetCursor(pWnd, nHitTest, message);
 }
+
+// Фокус в окне панели свойств или в любом его дочернем (Edit для in-place редактирования).
+BOOL CDesignHostWnd::IsFocusInPropertiesSubtree() const
+{
+	const HWND hFocus = ::GetFocus();
+	if (hFocus == NULL || !m_wndProperties.GetSafeHwnd())
+		return FALSE;
+	const HWND hPropRoot = m_wndProperties.GetSafeHwnd();
+	if (hFocus == hPropRoot)
+		return TRUE;
+	return ::IsChild(hPropRoot, hFocus) != FALSE;
+}

@@ -189,6 +189,7 @@
     <ClInclude Include="view\DesignHostWnd.h" />
     <ClInclude Include="view\GuScreenListBox.h" />
     <ClInclude Include="view\GuPropertiesPane.h" />
+    <ClInclude Include="view\GuPropertyGridListProperty.h" />
     <ClInclude Include="view\GuPropertyUiStrings.h" />
     <ClInclude Include="model\GuRgb565.h" />
     <ClInclude Include="GuGridSizeDlg.h" />
@@ -209,6 +210,7 @@
     <ClCompile Include="view\DesignHostWnd.cpp" />
     <ClCompile Include="view\GuScreenListBox.cpp" />
     <ClCompile Include="view\GuPropertiesPane.cpp" />
+    <ClCompile Include="view\GuPropertyGridListProperty.cpp" />
     <ClCompile Include="view\GuPropertyUiStrings.cpp" />
     <ClCompile Include="model\GuRgb565.cpp" />
     <ClCompile Include="GuGridSizeDlg.cpp" />

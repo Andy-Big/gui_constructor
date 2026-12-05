@@ -97,6 +97,18 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	return 0;
 }
 
+// В поле property grid Del должен удалять символ, а не элемент с холста
+// (акселератор VK_DELETE → ID_PROJECT_DELETE_ELEMENT в .rc).
+BOOL CMainFrame::PreTranslateMessage(MSG* pMsg)
+{
+	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_DELETE)
+	{
+		if (m_wndDesignHost.IsFocusInPropertiesSubtree())
+			return CWnd::PreTranslateMessage(pMsg);
+	}
+	return CFrameWnd::PreTranslateMessage(pMsg);
+}
+
 BOOL CMainFrame::PreCreateWindow(CREATESTRUCT& cs)
 {
 	if( !CFrameWnd::PreCreateWindow(cs) )
@@ -403,6 +415,10 @@ void CMainFrame::OnSetFocus(CWnd* /*pOldWnd*/)
 // Сначала команды обрабатывает холст (меню «Проект»), затем — рамка по умолчанию.
 BOOL CMainFrame::OnCmdMsg(UINT nID, int nCode, void* pExtra, AFX_CMDHANDLERINFO* pHandlerInfo)
 {
+	if (nID == ID_PROJECT_DELETE_ELEMENT && nCode == CN_COMMAND
+		&& m_wndDesignHost.IsFocusInPropertiesSubtree())
+		return FALSE;
+
 	// разрешить ошибки в представлении при выполнении команды
 	if (DesignView().OnCmdMsg(nID, nCode, pExtra, pHandlerInfo))
 		return TRUE;

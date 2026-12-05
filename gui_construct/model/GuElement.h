@@ -125,6 +125,15 @@ public:
 	// Вызывается при создании элемента пользователем (не при загрузке файла).
 	void SyncAfterNewPlacement();
 
+	// Имя элемента в редакторе (уникально на экране); для export в идентификаторы C.
+	const CString& GetElementName() const { return m_elementName; }
+	void SetElementName(const CString& name) { m_elementName = name; }
+
+	// Цвета и BMP для заданного визуального состояния (маппинг на поля tgui en/press/dis/act).
+	UINT16 GetTextColorForVisualState(GuVisualState state) const;
+	UINT16 GetBackColorForVisualState(GuVisualState state) const;
+	const CString& GetBgImageForVisualState(GuVisualState state) const;
+
 private:
 	// Сбросить текст, шрифт, выравнивание и цвета в значения по умолчанию (стиль tgui).
 	void ApplyDefaultStyle();
@@ -160,4 +169,6 @@ private:
 	CString m_bgImagePress;		// BMP-фон, состояние Pressed
 	CString m_bgImageDis;		// BMP-фон, состояние Disabled
 	CString m_bgImageAct;		// BMP-фон, состояние Active
+
+	CString m_elementName;		// имя элемента на экране (UTF-8 в .guip v7+)
 };

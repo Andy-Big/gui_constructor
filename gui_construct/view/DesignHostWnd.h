@@ -27,6 +27,10 @@ public:
 	// (в это время холст не перерисовывается, чтобы не мерцал).
 	BOOL IsPropSplitterDragging() const { return m_propSplitterDrag; }
 
+	// TRUE — клавиатурный фокус в панели свойств (в т.ч. встроенный Edit property grid).
+	// Нужно, чтобы Del в поле свойства не вызывал «Удалить элемент» с акселератора.
+	BOOL IsFocusInPropertiesSubtree() const;
+
 	static const int kScreenListPaneWidth = 200;		// ширина списка экранов, px
 	static const int kPropertiesPaneWidthDefault = 260;	// ширина панели свойств по умолчанию
 	static const int kPropertiesPaneWidthMin = 260;		// минимальная ширина панели свойств

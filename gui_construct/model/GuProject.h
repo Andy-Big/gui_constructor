@@ -74,6 +74,8 @@ public:
 
 	// Добавить экран и сделать его активным; возвращает индекс нового экрана.
 	size_t AddScreen();
+	// Удалить активный экран; FALSE — в проекте остался единственный экран.
+	BOOL DeleteActiveScreen();
 	// Перейти к предыдущему/следующему экрану; FALSE — уже крайний.
 	BOOL SelectPrevScreen();
 	BOOL SelectNextScreen();

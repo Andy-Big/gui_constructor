@@ -75,6 +75,9 @@
     <ClInclude Include="view\GuPropertiesPane.h">
       <Filter>Заголовочные файлы</Filter>
     </ClInclude>
+    <ClInclude Include="view\GuPropertyGridListProperty.h">
+      <Filter>view</Filter>
+    </ClInclude>
     <ClInclude Include="view\GuPropertyUiStrings.h">
       <Filter>Заголовочные файлы</Filter>
     </ClInclude>
@@ -124,6 +127,9 @@
     </ClCompile>
     <ClCompile Include="view\GuPropertiesPane.cpp">
       <Filter>Файлы исходного кода</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuPropertyGridListProperty.cpp">
+      <Filter>view</Filter>
     </ClCompile>
     <ClCompile Include="view\GuPropertyUiStrings.cpp">
       <Filter>Файлы исходного кода</Filter>

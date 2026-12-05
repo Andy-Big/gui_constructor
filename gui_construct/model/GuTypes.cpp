@@ -167,3 +167,33 @@ BOOL GuParseFontName(LPCTSTR name, GuFont& outFont)
 	}
 	return FALSE;
 }
+
+// Таблица подписей состояний предпросмотра (порядок = GuVisualState).
+LPCTSTR GuVisualStateDisplayName(GuVisualState state)
+{
+	static const LPCTSTR kNames[] = {
+		_T("Enabled"),
+		_T("Pressed"),
+		_T("Disabled"),
+		_T("Active"),
+	};
+	if (state < 0 || state >= GuVisualState_Count)
+		return kNames[GuVisualState_En];
+	return kNames[state];
+}
+
+// Разбор выбора в группе «Дизайн» → GuVisualState.
+BOOL GuParseVisualStateName(LPCTSTR name, GuVisualState& outState)
+{
+	if (name == NULL)
+		return FALSE;
+	for (int i = 0; i < GuVisualState_Count; ++i)
+	{
+		if (_tcscmp(name, GuVisualStateDisplayName((GuVisualState)i)) == 0)
+		{
+			outState = (GuVisualState)i;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}

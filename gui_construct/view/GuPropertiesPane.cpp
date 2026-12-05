@@ -8,12 +8,23 @@
 
 #include "stdafx.h"
 #include "GuPropertiesPane.h"
+#include "GuPropertyGridListProperty.h"
 #include "GuPropertyUiStrings.h"
 #include "../Resource.h"
 #include "../model/GuProject.h"
 #include "../model/GuElement.h"
+#include "../model/GuScreen.h"
 #include "../model/GuRgb565.h"
 #include "../MainFrm.h"
+
+// BOOL для чекбоксов property grid (MFC ожидает VT_BOOL, не C++ bool в variant).
+static COleVariant VariantFromBool(BOOL value)
+{
+	COleVariant v;
+	v.vt = VT_BOOL;
+	v.boolVal = (value != FALSE) ? VARIANT_TRUE : VARIANT_FALSE;
+	return v;
+}
 
 // Конструктор панели: property grid создаётся позже, в OnCreate.
 CGuPropertiesPane::CGuPropertiesPane()
@@ -96,6 +107,41 @@ void CGuPropertiesPane::AddComboOption(CMFCPropertyGridProperty* p, LPCTSTR opti
 		p->AddOption(option);
 }
 
+// Запретить редактирование текста в значении свойства (CMFCPropertyGridProperty::AllowEdit).
+void CGuPropertiesPane::SetListOnlyProperty(CMFCPropertyGridProperty* p)
+{
+	if (p != NULL)
+		p->AllowEdit(FALSE);
+}
+
+// Рекурсивно включает/отключает свойство и все дочерние строки property grid.
+void CGuPropertiesPane::SetPropertyTreeEnabled(CMFCPropertyGridProperty* p, BOOL enable)
+{
+	if (p == NULL)
+		return;
+	p->Enable(enable);
+	for (int i = 0; i < p->GetSubItemsCount(); ++i)
+		SetPropertyTreeEnabled(p->GetSubItem(i), enable);
+}
+
+// Свойства группы «Дизайн» остаются редактируемыми при зафиксированном элементе.
+BOOL CGuPropertiesPane::IsDesignGroupPropertyId(GuPropId id)
+{
+	return id == PropDesignPreviewState || id == PropDesignLocked
+		|| id == PropDesignElementName;
+}
+
+CGuPropertyGridListProperty* CGuPropertiesPane::NewListProperty(
+	LPCTSTR name,
+	const COleVariant& value,
+	LPCTSTR desc,
+	GuPropId id)
+{
+	CGuPropertyGridListProperty* p = new CGuPropertyGridListProperty(name, value, desc);
+	p->SetData((DWORD_PTR)id);
+	return p;
+}
+
 // Создание панели: создаём property grid и строим свойства по текущему выделению.
 int CGuPropertiesPane::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
@@ -161,6 +207,32 @@ void CGuPropertiesPane::RebuildGrid()
 		return;
 	}
 
+	// Группа «Дизайн»: имя, предпросмотр, фиксация (имя пойдёт в export).
+	CMFCPropertyGridProperty* pDesign = new CMFCPropertyGridProperty(
+		GU_PROP_STR_DESIGN_GROUP);
+	CMFCPropertyGridProperty* pElemName = new CMFCPropertyGridProperty(
+		GU_PROP_STR_DESIGN_ELEMENT_NAME,
+		(_variant_t)elem->GetElementName(),
+		GU_PROP_STR_DESIGN_ELEMENT_NAME_DESC);
+	pElemName->SetData((DWORD_PTR)PropDesignElementName);
+	pDesign->AddSubItem(pElemName);
+	CMFCPropertyGridProperty* pPreview = CGuPropertiesPane::NewListProperty(
+		GU_PROP_STR_DESIGN_PREVIEW_STATE,
+		(_variant_t)GuVisualStateDisplayName(scr->GetElementDesignPreviewState((size_t)sel)),
+		GU_PROP_STR_DESIGN_PREVIEW_DESC,
+		PropDesignPreviewState);
+	for (int vs = 0; vs < GuVisualState_Count; ++vs)
+		AddComboOption(pPreview, GuVisualStateDisplayName((GuVisualState)vs));
+	SetListOnlyProperty(pPreview);
+	pDesign->AddSubItem(pPreview);
+	CMFCPropertyGridProperty* pLocked = NewListProperty(
+		GU_PROP_STR_DESIGN_LOCKED,
+		VariantFromBool(scr->GetElementDesignLocked((size_t)sel)),
+		GU_PROP_STR_DESIGN_LOCKED_DESC,
+		PropDesignLocked);
+	pDesign->AddSubItem(pLocked);
+	m_wndPropGrid.AddProperty(pDesign);
+
 	// Группа «Позиция»: X, Y, ширина и высота элемента.
 	CMFCPropertyGridProperty* pPos = new CMFCPropertyGridProperty(
 		GU_PROP_STR_POSITION);
@@ -170,30 +242,66 @@ void CGuPropertiesPane::RebuildGrid()
 	pPos->AddSubItem(AddIntProp(GU_PROP_STR_HEIGHT, elem->GetHeight(), PropPosH));
 	m_wndPropGrid.AddProperty(pPos);
 
-	// Текст элемента (строка addparameter на МК, UTF-8).
-	CMFCPropertyGridProperty* pText = new CMFCPropertyGridProperty(
+	// Группа «Текст»: значение, шрифт, выравнивание, цвета, область на элементе.
+	CMFCPropertyGridProperty* pTextGroup = new CMFCPropertyGridProperty(
+		GU_PROP_STR_TEXT_POSITION);
+
+	CMFCPropertyGridProperty* pTextValue = new CMFCPropertyGridProperty(
 		GU_PROP_STR_TEXT,
 		(_variant_t)elem->GetTextUtf8(),
 		GU_PROP_STR_TEXT_DESC);
-	pText->SetData((DWORD_PTR)PropTextUtf8);
-	m_wndPropGrid.AddProperty(pText);
+	pTextValue->SetData((DWORD_PTR)PropTextUtf8);
+	pTextGroup->AddSubItem(pTextValue);
 
-	// Группа «Положение текста»: флаг «Весь элемент» + относительные X/Y/Ш/В.
-	CMFCPropertyGridProperty* pTextPos = new CMFCPropertyGridProperty(
-		GU_PROP_STR_TEXT_POSITION);
+	CMFCPropertyGridProperty* pFont = NewListProperty(
+		GU_PROP_STR_FONT,
+		(_variant_t)GuFontDisplayName(elem->GetFont()),
+		_T(""),
+		PropFont);
+	for (int f = 0; f < GuFont_Count; ++f)
+		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
+	SetListOnlyProperty(pFont);
+	pTextGroup->AddSubItem(pFont);
+
+	static const LPCTSTR kAlignH[] = { _T("Left"), _T("Center"), _T("Right") };
+	static const LPCTSTR kAlignV[] = { _T("Top"), _T("Center"), _T("Bottom") };
+	CMFCPropertyGridProperty* pAh = NewListProperty(
+		GU_PROP_STR_ALIGN_H,
+		(_variant_t)kAlignH[elem->GetTextAlignH()],
+		_T(""),
+		PropAlignH);
+	for (int i = 0; i < 3; ++i)
+		AddComboOption(pAh, kAlignH[i]);
+	SetListOnlyProperty(pAh);
+	pTextGroup->AddSubItem(pAh);
+
+	CMFCPropertyGridProperty* pAv = NewListProperty(
+		GU_PROP_STR_ALIGN_V,
+		(_variant_t)kAlignV[elem->GetTextAlignV()],
+		_T(""),
+		PropAlignV);
+	for (int i = 0; i < 3; ++i)
+		AddComboOption(pAv, kAlignV[i]);
+	SetListOnlyProperty(pAv);
+	pTextGroup->AddSubItem(pAv);
+
+	pTextGroup->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_EN, elem->GetTextColorEn(), PropTextColorEn));
+	pTextGroup->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_PRESS, elem->GetTextColorPress(), PropTextColorPress));
+	pTextGroup->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_DIS, elem->GetTextColorDis(), PropTextColorDis));
+	pTextGroup->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_ACT, elem->GetTextColorAct(), PropTextColorAct));
+
 	const BOOL fullElem = elem->GetTextFullElement();
-	CMFCPropertyGridProperty* pTextFull = new CMFCPropertyGridProperty(
+	CMFCPropertyGridProperty* pTextFull = NewListProperty(
 		GU_PROP_STR_TEXT_FULL_ELEMENT,
-		(_variant_t)(bool)(fullElem != FALSE),
-		GU_PROP_STR_TEXT_FULL_DESC);
-	pTextFull->SetData((DWORD_PTR)PropTextFullElement);
-	pTextPos->AddSubItem(pTextFull);
+		VariantFromBool(fullElem),
+		GU_PROP_STR_TEXT_FULL_DESC,
+		PropTextFullElement);
+	pTextGroup->AddSubItem(pTextFull);
 
 	CMFCPropertyGridProperty* pTextX = AddIntProp(_T("X"), elem->GetTextX(), PropTextX);
 	CMFCPropertyGridProperty* pTextY = AddIntProp(_T("Y"), elem->GetTextY(), PropTextY);
 	CMFCPropertyGridProperty* pTextW = AddIntProp(GU_PROP_STR_WIDTH, elem->GetTextWidth(), PropTextW);
 	CMFCPropertyGridProperty* pTextH = AddIntProp(GU_PROP_STR_HEIGHT, elem->GetTextHeight(), PropTextH);
-	// При «Весь элемент» область текста вычисляется из элемента — правка запрещена.
 	if (fullElem)
 	{
 		pTextX->Enable(FALSE);
@@ -201,58 +309,52 @@ void CGuPropertiesPane::RebuildGrid()
 		pTextW->Enable(FALSE);
 		pTextH->Enable(FALSE);
 	}
-	pTextPos->AddSubItem(pTextX);
-	pTextPos->AddSubItem(pTextY);
-	pTextPos->AddSubItem(pTextW);
-	pTextPos->AddSubItem(pTextH);
-	m_wndPropGrid.AddProperty(pTextPos);
+	pTextGroup->AddSubItem(pTextX);
+	pTextGroup->AddSubItem(pTextY);
+	pTextGroup->AddSubItem(pTextW);
+	pTextGroup->AddSubItem(pTextH);
+	m_wndPropGrid.AddProperty(pTextGroup);
 
-	// Шрифт: выпадающий список всех GuFont с их отображаемыми именами.
-	CMFCPropertyGridProperty* pFont = new CMFCPropertyGridProperty(
-		GU_PROP_STR_FONT,
-		(_variant_t)GuFontDisplayName(elem->GetFont()),
-		_T(""));
-	pFont->SetData((DWORD_PTR)PropFont);
-	for (int f = 0; f < GuFont_Count; ++f)
-		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
-	m_wndPropGrid.AddProperty(pFont);
-
-	// Способ заливки фона (имена совпадают с BGPAINT_TYPE прошивки).
+	// Группа «Фон»: тип, цвета и BMP по состояниям.
 	static const LPCTSTR kBgPaint[] = {
 		_T("None"),
 		_T("Screen"),
 		_T("Fill"),
 		_T("Image"),
 	};
-	CMFCPropertyGridProperty* pBg = new CMFCPropertyGridProperty(
+	CMFCPropertyGridProperty* pBgGroup = new CMFCPropertyGridProperty(GU_PROP_STR_BACK_GROUP);
+	CMFCPropertyGridProperty* pBgPaint = NewListProperty(
 		GU_PROP_STR_BG_PAINT,
 		(_variant_t)kBgPaint[elem->GetBgPaint()],
-		_T(""));
-	pBg->SetData((DWORD_PTR)PropBgPaint);
+		_T(""),
+		PropBgPaint);
 	for (int i = 0; i < 4; ++i)
-		AddComboOption(pBg, kBgPaint[i]);
-	m_wndPropGrid.AddProperty(pBg);
+		AddComboOption(pBgPaint, kBgPaint[i]);
+	SetListOnlyProperty(pBgPaint);
+	pBgGroup->AddSubItem(pBgPaint);
 
-	// Выравнивание текста по горизонтали и вертикали.
-	static const LPCTSTR kAlignH[] = { _T("Left"), _T("Center"), _T("Right") };
-	static const LPCTSTR kAlignV[] = { _T("Top"), _T("Center"), _T("Bottom") };
-	CMFCPropertyGridProperty* pAh = new CMFCPropertyGridProperty(
-		GU_PROP_STR_ALIGN_H,
-		(_variant_t)kAlignH[elem->GetTextAlignH()],
-		_T(""));
-	pAh->SetData((DWORD_PTR)PropAlignH);
-	for (int i = 0; i < 3; ++i)
-		AddComboOption(pAh, kAlignH[i]);
-	m_wndPropGrid.AddProperty(pAh);
+	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_EN, elem->GetBackColorEn(), PropBackColorEn));
+	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, elem->GetBackColorPress(), PropBackColorPress));
+	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, elem->GetBackColorDis(), PropBackColorDis));
+	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, elem->GetBackColorAct(), PropBackColorAct));
 
-	CMFCPropertyGridProperty* pAv = new CMFCPropertyGridProperty(
-		GU_PROP_STR_ALIGN_V,
-		(_variant_t)kAlignV[elem->GetTextAlignV()],
-		_T(""));
-	pAv->SetData((DWORD_PTR)PropAlignV);
-	for (int i = 0; i < 3; ++i)
-		AddComboOption(pAv, kAlignV[i]);
-	m_wndPropGrid.AddProperty(pAv);
+	CMFCPropertyGridFileProperty* pBmpEn = new CMFCPropertyGridFileProperty(
+		GU_PROP_STR_BMP_IMAGE_EN, elem->GetBgImageEn(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
+	pBmpEn->SetData((DWORD_PTR)PropBgImageEn);
+	CMFCPropertyGridFileProperty* pBmpPress = new CMFCPropertyGridFileProperty(
+		GU_PROP_STR_BMP_IMAGE_PRESS, elem->GetBgImagePress(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
+	pBmpPress->SetData((DWORD_PTR)PropBgImagePress);
+	CMFCPropertyGridFileProperty* pBmpDis = new CMFCPropertyGridFileProperty(
+		GU_PROP_STR_BMP_IMAGE_DIS, elem->GetBgImageDis(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
+	pBmpDis->SetData((DWORD_PTR)PropBgImageDis);
+	CMFCPropertyGridFileProperty* pBmpAct = new CMFCPropertyGridFileProperty(
+		GU_PROP_STR_BMP_IMAGE_ACT, elem->GetBgImageAct(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
+	pBmpAct->SetData((DWORD_PTR)PropBgImageAct);
+	pBgGroup->AddSubItem(pBmpEn);
+	pBgGroup->AddSubItem(pBmpPress);
+	pBgGroup->AddSubItem(pBmpDis);
+	pBgGroup->AddSubItem(pBmpAct);
+	m_wndPropGrid.AddProperty(pBgGroup);
 
 	// Идентификаторы tgui: кнопка и радиогруппа.
 	CMFCPropertyGridProperty* pId = new CMFCPropertyGridProperty(
@@ -261,44 +363,16 @@ void CGuPropertiesPane::RebuildGrid()
 	pId->AddSubItem(AddIntProp(_T("group_id"), (int)elem->GetGroupId(), PropGroupId));
 	m_wndPropGrid.AddProperty(pId);
 
-	// Цвета текста по четырём состояниям (RGB565 в модели, COLORREF в диалоге).
-	CMFCPropertyGridProperty* pTc = new CMFCPropertyGridProperty(
-		GU_PROP_STR_TEXT_COLORS);
-	pTc->AddSubItem(AddColorProp(_T("en"), elem->GetTextColorEn(), PropTextColorEn));
-	pTc->AddSubItem(AddColorProp(_T("press"), elem->GetTextColorPress(), PropTextColorPress));
-	pTc->AddSubItem(AddColorProp(_T("dis"), elem->GetTextColorDis(), PropTextColorDis));
-	pTc->AddSubItem(AddColorProp(_T("act"), elem->GetTextColorAct(), PropTextColorAct));
-	m_wndPropGrid.AddProperty(pTc);
-
-	// Цвета фона по четырём состояниям.
-	CMFCPropertyGridProperty* pBc = new CMFCPropertyGridProperty(
-		GU_PROP_STR_BACK_COLORS);
-	pBc->AddSubItem(AddColorProp(_T("en"), elem->GetBackColorEn(), PropBackColorEn));
-	pBc->AddSubItem(AddColorProp(_T("press"), elem->GetBackColorPress(), PropBackColorPress));
-	pBc->AddSubItem(AddColorProp(_T("dis"), elem->GetBackColorDis(), PropBackColorDis));
-	pBc->AddSubItem(AddColorProp(_T("act"), elem->GetBackColorAct(), PropBackColorAct));
-	m_wndPropGrid.AddProperty(pBc);
-
-	// BMP-фоны по состояниям: выбор файла через стандартный диалог.
-	CMFCPropertyGridProperty* pBmp = new CMFCPropertyGridProperty(
-		GU_PROP_STR_BMP_GROUP);
-	CMFCPropertyGridFileProperty* pBmpEn = new CMFCPropertyGridFileProperty(
-		_T("en"), elem->GetBgImageEn(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpEn->SetData((DWORD_PTR)PropBgImageEn);
-	CMFCPropertyGridFileProperty* pBmpPress = new CMFCPropertyGridFileProperty(
-		_T("press"), elem->GetBgImagePress(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpPress->SetData((DWORD_PTR)PropBgImagePress);
-	CMFCPropertyGridFileProperty* pBmpDis = new CMFCPropertyGridFileProperty(
-		_T("dis"), elem->GetBgImageDis(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpDis->SetData((DWORD_PTR)PropBgImageDis);
-	CMFCPropertyGridFileProperty* pBmpAct = new CMFCPropertyGridFileProperty(
-		_T("act"), elem->GetBgImageAct(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpAct->SetData((DWORD_PTR)PropBgImageAct);
-	pBmp->AddSubItem(pBmpEn);
-	pBmp->AddSubItem(pBmpPress);
-	pBmp->AddSubItem(pBmpDis);
-	pBmp->AddSubItem(pBmpAct);
-	m_wndPropGrid.AddProperty(pBmp);
+	// Зафиксированный элемент: все свойства кроме группы «Дизайн» только для чтения.
+	if (scr->GetElementDesignLocked((size_t)sel))
+	{
+		for (int pi = 0; pi < m_wndPropGrid.GetPropertyCount(); ++pi)
+		{
+			CMFCPropertyGridProperty* pTop = m_wndPropGrid.GetProperty(pi);
+			if (pTop != pDesign)
+				SetPropertyTreeEnabled(pTop, FALSE);
+		}
+	}
 
 	m_refreshing = FALSE;
 }
@@ -310,8 +384,8 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	if (pProp == NULL)
 		return FALSE;
 
-	// Свойство без нашего id (например, строка-подсказка) не обрабатываем.
 	const GuPropId id = (GuPropId)pProp->GetData();
+	// Свойство без нашего id (например, строка-подсказка) не обрабатываем.
 	if (id == 0)
 		return FALSE;
 
@@ -322,6 +396,9 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return FALSE;
 	GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
+		return FALSE;
+
+	if (scr->GetElementDesignLocked((size_t)sel) && !IsDesignGroupPropertyId(id))
 		return FALSE;
 
 	const COleVariant var = pProp->GetValue();
@@ -362,6 +439,40 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 			h = 1;
 		rc.bottom = (INT16)((int)rc.top + h - 1);
 		break;
+	}
+	case PropDesignElementName:
+	{
+		const CString before = elem->GetElementName();
+		const CString applied = scr->SetElementNameUnique((size_t)sel, str);
+		if (applied != before)
+			project.SetModified(TRUE);
+		CString typed = str;
+		typed.Trim();
+		if (applied != typed)
+			PostMessage(WM_APP + 1);
+		return TRUE;
+	}
+	case PropDesignPreviewState:
+	{
+		GuVisualState vs;
+		if (GuParseVisualStateName(str, vs))
+		{
+			scr->SetElementDesignPreviewState((size_t)sel, vs);
+			project.SetModified(TRUE);
+		}
+		return TRUE;
+	}
+	case PropDesignLocked:
+	{
+		BOOL on = FALSE;
+		if (var.vt == VT_BOOL)
+			on = (var.boolVal != VARIANT_FALSE);
+		else
+			on = (VariantToInt(var, 0) != 0);
+		scr->SetElementDesignLocked((size_t)sel, on);
+		project.SetModified(TRUE);
+		PostMessage(WM_APP + 1);
+		return TRUE;
 	}
 	case PropTextUtf8:
 		// Текст в UTF-16; в файл/на МК уйдёт как UTF-8.
