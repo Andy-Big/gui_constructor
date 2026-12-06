@@ -187,6 +187,7 @@
     <ClInclude Include="model\GuipFile.h" />
     <ClInclude Include="model\GuProject.h" />
     <ClInclude Include="model\GuProjectPath.h" />
+    <ClInclude Include="model\GuFontCatalog.h" />
     <ClInclude Include="view\DesignHostWnd.h" />
     <ClInclude Include="model\GuTguiConfig.h" />
     <ClInclude Include="view\GuProjectTreeCtrl.h" />
@@ -211,6 +212,7 @@
     <ClCompile Include="model\GuipFile.cpp" />
     <ClCompile Include="model\GuProject.cpp" />
     <ClCompile Include="model\GuProjectPath.cpp" />
+    <ClCompile Include="model\GuFontCatalog.cpp" />
     <ClCompile Include="view\DesignHostWnd.cpp" />
     <ClCompile Include="model\GuTguiConfig.cpp" />
     <ClCompile Include="view\GuProjectTreeCtrl.cpp" />

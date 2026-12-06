@@ -22,7 +22,7 @@ GuElement::GuElement()
 void GuElement::ApplyDefaultStyle()
 {
 	m_textUtf8.Empty();
-	m_font = GuFont_H14;
+	m_font = kGuFontUnset;
 	m_bgPaint = GuBgPaint_Fill;
 	m_alignH = GuAlignH_Center;
 	m_alignV = GuAlignV_Center;
@@ -237,7 +237,7 @@ void GuElement::SetTextUtf8(const CString& text)
 // Установить шрифт с проверкой диапазона enum GuFont (защита от мусора из файла).
 void GuElement::SetFont(GuFont font)
 {
-	if (font >= 0 && font < GuFont_Count)
+	if (GuFontIsUnset(font) || font <= 254)
 		m_font = font;
 }
 

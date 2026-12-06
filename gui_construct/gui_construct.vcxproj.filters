@@ -57,6 +57,9 @@
     <ClInclude Include="model\GuProjectPath.h">
       <Filter>model</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuFontCatalog.h">
+      <Filter>model</Filter>
+    </ClInclude>
     <ClInclude Include="view\DesignHostWnd.h">
       <Filter>view</Filter>
     </ClInclude>
@@ -120,6 +123,9 @@
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="model\GuProjectPath.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuFontCatalog.cpp">
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="view\DesignHostWnd.cpp">

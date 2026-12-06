@@ -15,7 +15,7 @@ alwaysApply: true
 
 ## Продукт
 
-Визуальный конструктор GUI; **ширина/высота экрана — настройка проекта** (в `.guip`), цвет **RGB565**. Проект — один файл **`.guip`** (бинарный, BMP внутри, UTF-8, один язык). **Пути к внешним BMP/подложкам** — относительно каталога `.guip` (`model/GuProjectPath.*`, `GuProject::NormalizeAssetPathForStorage` / `ResolveAssetPath`; см. plan.md §7.1). Export: **tgui**-совместимый C/C++ + **cimg** (encoder в приложении, порт из `bmp2image/bmp2cimg_conversion`).
+Визуальный конструктор GUI; **ширина/высота экрана — настройка проекта** (в `.guip`), цвет **RGB565**. Проект — один файл **`.guip`** (бинарный, BMP внутри, UTF-8, один язык). **Пути к внешним BMP/подложкам/шрифтам** — в сохранённом `.guip` относительно каталога проекта; до первого Save — относительно exe (`GuPathGetExecutableDirectory`); при Save/Save As — rebase (`model/GuProjectPath.*`, plan.md §7.1). **Шрифты:** каталог lcd_ui в настройках проекта; список в UI — по файлам `fnt*` в каталоге (в т.ч. если макрос в `lcd_ui_fonts.h` закомментирован); export E5 — `export/fonts/` с копией используемых исходников и новым `lcd_ui_fonts.h` (plan.md §7.3, §10.1). Export: **tgui**-совместимый C/C++ + **cimg** (encoder в приложении, порт из `bmp2image/bmp2cimg_conversion`).
 
 Полное ТЗ и этапы: **`docs/plan.md`**. Реализуй только текущий этап из §11, если пользователь не просит иначе.
 

@@ -5,6 +5,7 @@
 #include <vector>
 #include "GuScreen.h"
 #include "GuTguiConfig.h"
+#include "GuFontCatalog.h"
 
 // Параметры текущего проекта; сериализация .guip (E2+).
 //
@@ -111,11 +112,28 @@ public:
 	void ClampElementsToDisplay();
 
 	// Нормализовать путь из диалога файла: относительно каталога .guip (или CWD, если путь проекта пуст).
+	// Относительный путь для модели: к каталогу .guip или к exe, если m_path пуст (§7.1).
 	CString NormalizeAssetPathForStorage(const CString& pathFromUi) const;
-	// Абсолютный путь для GDI+/BMP по строке из модели и текущему m_path.
+	// Абсолютный путь для GDI+/BMP: resolve по m_path или exe (§7.1).
 	CString ResolveAssetPath(const CString& storedPath) const;
 	// Пройти экраны/элементы: resolve по m_path и записать относительные пути (после Open).
 	void RelativizeAllAssetPaths();
+
+	// --- Каталог шрифтов lcd_ui (§7.3 plan.md) ---
+	const CString& GetFontsCatalogPath() const { return m_fontsCatalogPath; }
+	// Только запись пути при Load .guip (без перезагрузки каталога).
+	void SetFontsCatalogStoragePath(const CString& relativePath);
+	// Задать каталог (путь из UI нормализуется); перезагрузка каталога и remap id.
+	BOOL SetFontsCatalogPath(const CString& pathFromUi);
+	const GuFontCatalog& GetFontCatalog() const { return m_fontCatalog; }
+	// TRUE — каталог задан и успешно загружен с диска.
+	BOOL IsFontSelectionEnabled() const { return m_fontCatalogLoaded; }
+	// После Open: каталог задан, но не найден — один раз показать предупреждение.
+	BOOL ConsumeFontCatalogMissingWarning();
+	// Полный путь к каталогу шрифтов, вычисленный при последней неудачной загрузке (для диагностики).
+	CString GetFontsCatalogResolvedAbsolutePath() const;
+	CString GetFontDisplayName(GuFont fontId) const;
+	BOOL ParseFontDisplayName(LPCTSTR name, GuFont& outFontId) const;
 
 	// Заменить все экраны (после загрузки файла); активный индекс проверяется и правится.
 	void AssignScreens(const std::vector<GuScreen>& screens, size_t activeScreenIndex);
@@ -142,6 +160,15 @@ private:
 	int     m_selectedElementIndex;	// индекс выделенного элемента активного экрана (-1 — нет)
 	BOOL    m_projectConfigSelected;// TRUE — в property grid свойства GuTguiConfig
 	GuTguiConfig m_tguiConfig;		// глобальные настройки GUI (TG_CONFIG)
+	CString m_fontsCatalogPath;		// путь к каталогу lcd_ui fonts, относительно .guip (v16+)
+	GuFontCatalog m_fontCatalog;	// разобранный каталог с диска
+	BOOL m_fontCatalogLoaded;		// каталог загружен, combobox шрифтов активен
+	BOOL m_fontCatalogMissingWarn;	// показать сообщение об отсутствии каталога
+	CString m_fontsCatalogResolvedAbs;	// abs-путь при сбое ReloadFontCatalogFromDisk (сообщение пользователю)
+
+	BOOL ReloadFontCatalogFromDisk(BOOL remapFontIds);
+	void RemapAllFontIdsAfterCatalogChange();
+	static void RemapOneFontId(GuFont& fontId, const GuFontCatalog& catalog);
 };
 
 // Глобальный (на приложение) экземпляр проекта.

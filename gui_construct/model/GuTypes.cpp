@@ -128,8 +128,8 @@ void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 	GuRectNormalize(rc);
 }
 
-// Таблица отображаемых имён шрифтов; индексы обязаны совпадать с enum GuFont.
-LPCTSTR GuFontDisplayName(GuFont font)
+// Таблица отображаемых имён по устаревшему enum GuFontLegacyIndex.
+CString GuFontDisplayNameLegacy(GuFont font)
 {
 	static const LPCTSTR kNames[] = {
 		_T("H11"),
@@ -146,20 +146,23 @@ LPCTSTR GuFontDisplayName(GuFont font)
 		_T("H36 Num"),
 		_T("H170 Num LCD"),
 	};
-	if (font < 0 || font >= GuFont_Count)
-		return _T("H14");	// безопасное значение по умолчанию
-	return kNames[font];
+	if (GuFontIsUnset(font))
+		return CString(_T("(не задан)"));
+	if (font < GuFont_Count)
+		return CString(kNames[font]);
+	CString s;
+	s.Format(_T("id %u"), (unsigned)font);
+	return s;
 }
 
-// Обратный разбор: имя из панели свойств → индекс шрифта.
-// Возвращает TRUE при успехе; outFont заполняется только при успехе.
-BOOL GuParseFontName(LPCTSTR name, GuFont& outFont)
+BOOL GuParseFontNameLegacy(LPCTSTR name, GuFont& outFont)
 {
 	if (name == NULL)
 		return FALSE;
 	for (int i = 0; i < GuFont_Count; ++i)
 	{
-		if (_tcscmp(name, GuFontDisplayName((GuFont)i)) == 0)
+		CString legacyName = GuFontDisplayNameLegacy((GuFont)i);
+		if (legacyName == name)
 		{
 			outFont = (GuFont)i;
 			return TRUE;

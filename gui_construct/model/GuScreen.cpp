@@ -23,7 +23,7 @@ void GuScreen::ApplyDefaultScreenStyle()
 {
 	m_backColor = GuRgb565FromColor24(0x648E62);
 	m_textColor = GuRgb565FromColor24(0x00272E);
-	m_font = GuFont_H14;
+	m_font = kGuFontUnset;
 	m_bgImage.Empty();
 	m_callPaintKind = GuScreenFunc_Default;
 	m_callProcessKind = GuScreenFunc_Default;

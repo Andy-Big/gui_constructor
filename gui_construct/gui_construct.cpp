@@ -6,6 +6,7 @@
 #include "gui_construct.h"
 #include "MainFrm.h"
 #include "view/GuDesignUnderlayDraw.h"
+#include <afxshellmanager.h>
 
 
 #ifdef _DEBUG
@@ -63,6 +64,9 @@ BOOL Cgui_constructApp::InitInstance()
 
 	CWinApp::InitInstance();
 
+	if (afxShellManager == NULL)
+		afxShellManager = new CShellManager;
+
 	GuDesignUnderlayInitGdiplus();
 
 	EnableTaskbarInteraction(FALSE);
@@ -110,6 +114,11 @@ BOOL Cgui_constructApp::InitInstance()
 int Cgui_constructApp::ExitInstance()
 {
 	GuDesignUnderlayShutdownGdiplus();
+	if (afxShellManager != NULL)
+	{
+		delete afxShellManager;
+		afxShellManager = NULL;
+	}
 	SaveStdProfileSettings();
 	return CWinApp::ExitInstance();
 }

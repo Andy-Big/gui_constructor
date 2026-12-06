@@ -49,6 +49,16 @@ static CMFCPropertyGridFileProperty* NewOpenFileProperty(
 		propId);
 }
 
+// Свойство выбора каталога (перегрузка «папка», не «файл»).
+static CMFCPropertyGridFileProperty* NewFolderProperty(
+	LPCTSTR pszName,
+	const CString& currentFolder,
+	DWORD_PTR propId,
+	LPCTSTR pszDescr)
+{
+	return new CMFCPropertyGridFileProperty(pszName, currentFolder, propId, pszDescr);
+}
+
 // Конструктор панели: property grid создаётся позже, в OnCreate.
 CGuPropertiesPane::CGuPropertiesPane()
 	: m_refreshing(FALSE)
@@ -252,6 +262,7 @@ BEGIN_MESSAGE_MAP(CGuPropertiesPane, CWnd)
 	ON_WM_CREATE()
 	ON_WM_SIZE()
 	ON_REGISTERED_MESSAGE(AFX_WM_PROPERTY_CHANGED, &CGuPropertiesPane::OnPropertyChanged)
+	ON_MESSAGE(WM_GU_DEFER_REBUILD_PROPERTIES, &CGuPropertiesPane::OnDeferRebuildProperties)
 END_MESSAGE_MAP()
 
 // Создать окно панели без заголовка; внутрь в OnCreate вложится property grid.
@@ -481,20 +492,50 @@ void CGuPropertiesPane::SyncGridGeometryFromElement()
 	SyncGridTextRectFields(elem);
 }
 
+CMFCPropertyGridProperty* CGuPropertiesPane::CreateFontListProperty(
+	LPCTSTR label,
+	GuFont currentId,
+	GuPropId propId,
+	const GuProject& project)
+{
+	CMFCPropertyGridProperty* p = NewListProperty(
+		label,
+		(_variant_t)project.GetFontDisplayName(currentId),
+		_T(""),
+		propId);
+	if (project.IsFontSelectionEnabled())
+	{
+		for (size_t fi = 0; fi < project.GetFontCatalog().GetEntryCount(); ++fi)
+		{
+			const GuFontCatalogEntry* entry = project.GetFontCatalog().GetEntry(fi);
+			if (entry != NULL)
+				AddComboOption(p, entry->m_displayName);
+		}
+		SetListOnlyProperty(p);
+		p->Enable(TRUE);
+	}
+	else
+		p->Enable(FALSE);
+	return p;
+}
+
 // Построить свойства активного экрана (элемент не выделен).
 // Свойства TG_CONFIG (корень дерева «Настройки GUI»).
-void CGuPropertiesPane::RebuildProjectConfigGrid(const GuTguiConfig& cfg)
+void CGuPropertiesPane::RebuildProjectConfigGrid(const GuProject& project)
 {
+	const GuTguiConfig& cfg = project.GetTguiConfig();
+
+	CMFCPropertyGridProperty* pCatalogGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FONTS_CATALOG_GROUP);
+	CMFCPropertyGridFileProperty* pCatalogDir = NewFolderProperty(
+		GU_PROP_STR_FONTS_CATALOG_PATH,
+		project.GetFontsCatalogPath(),
+		(DWORD_PTR)PropCfgFontsCatalogDir,
+		GU_PROP_STR_FONTS_CATALOG_DESC);
+	pCatalogGroup->AddSubItem(pCatalogDir);
+	m_wndPropGrid.AddProperty(pCatalogGroup);
+
 	CMFCPropertyGridProperty* pScr = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_SCREEN_GROUP);
-	CMFCPropertyGridProperty* pScrFont = NewListProperty(
-		GU_PROP_STR_FONT,
-		(_variant_t)GuFontDisplayName(cfg.m_scrFont),
-		_T(""),
-		PropCfgScrFont);
-	for (int f = 0; f < GuFont_Count; ++f)
-		AddComboOption(pScrFont, GuFontDisplayName((GuFont)f));
-	SetListOnlyProperty(pScrFont);
-	pScr->AddSubItem(pScrFont);
+	pScr->AddSubItem(CreateFontListProperty(GU_PROP_STR_FONT, cfg.m_scrFont, PropCfgScrFont, project));
 	pScr->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_TEXT_COLOR, cfg.m_scrTextColor, PropCfgScrTextColor));
 	pScr->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_BACK_COLOR, cfg.m_scrBackColor, PropCfgScrBackColor));
 	m_wndPropGrid.AddProperty(pScr);
@@ -512,41 +553,19 @@ void CGuPropertiesPane::RebuildProjectConfigGrid(const GuTguiConfig& cfg)
 	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, cfg.m_btnBorderColorPress, PropCfgBtnBorderPress));
 	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, cfg.m_btnBorderColorDis, PropCfgBtnBorderDis));
 	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, cfg.m_btnBorderColorAct, PropCfgBtnBorderAct));
-	CMFCPropertyGridProperty* pBtnFont = NewListProperty(
-		GU_PROP_STR_FONT,
-		(_variant_t)GuFontDisplayName(cfg.m_btnFont),
-		_T(""),
-		PropCfgBtnFont);
-	for (int bf = 0; bf < GuFont_Count; ++bf)
-		AddComboOption(pBtnFont, GuFontDisplayName((GuFont)bf));
-	SetListOnlyProperty(pBtnFont);
-	pBtn->AddSubItem(pBtnFont);
+	pBtn->AddSubItem(CreateFontListProperty(GU_PROP_STR_FONT, cfg.m_btnFont, PropCfgBtnFont, project));
 	pBtn->AddSubItem(AddIntProp(GU_PROP_STR_CORNER_RADIUS, (int)cfg.m_btnCornerRadius, PropCfgBtnCornerRadius));
 	pBtn->AddSubItem(AddIntProp(GU_PROP_STR_BORDER_WIDTH, (int)cfg.m_btnBorderWidth, PropCfgBtnBorderWidth));
 	m_wndPropGrid.AddProperty(pBtn);
 
 	CMFCPropertyGridProperty* pMb = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_MSGBOX_GROUP);
-	CMFCPropertyGridProperty* pMbTextFont = NewListProperty(
-		GU_PROP_STR_CONFIG_MB_TEXT_FONT,
-		(_variant_t)GuFontDisplayName(cfg.m_mbTextFont),
-		_T(""),
-		PropCfgMbTextFont);
-	CMFCPropertyGridProperty* pMbCaptFont = NewListProperty(
-		GU_PROP_STR_CONFIG_MB_CAPT_FONT,
-		(_variant_t)GuFontDisplayName(cfg.m_mbCaptFont),
-		_T(""),
-		PropCfgMbCaptFont);
-	for (int mf = 0; mf < GuFont_Count; ++mf)
-	{
-		AddComboOption(pMbTextFont, GuFontDisplayName((GuFont)mf));
-		AddComboOption(pMbCaptFont, GuFontDisplayName((GuFont)mf));
-	}
-	SetListOnlyProperty(pMbTextFont);
-	SetListOnlyProperty(pMbCaptFont);
-	pMb->AddSubItem(pMbTextFont);
+	pMb->AddSubItem(CreateFontListProperty(
+		GU_PROP_STR_CONFIG_MB_TEXT_FONT, cfg.m_mbTextFont, PropCfgMbTextFont, project));
+	CMFCPropertyGridProperty* pMbCaptFont = CreateFontListProperty(
+		GU_PROP_STR_CONFIG_MB_CAPT_FONT, cfg.m_mbCaptFont, PropCfgMbCaptFont, project);
+	pMb->AddSubItem(pMbCaptFont);
 	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_TEXT_COLOR, cfg.m_mbTextColor, PropCfgMbTextColor));
 	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_BOX_BACK, cfg.m_mbBoxBackColor, PropCfgMbBoxBackColor));
-	pMb->AddSubItem(pMbCaptFont);
 	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_CAPT_TEXT, cfg.m_mbCaptTextColor, PropCfgMbCaptTextColor));
 	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_CAPT_BACK, cfg.m_mbCaptBackColor, PropCfgMbCaptBackColor));
 	m_wndPropGrid.AddProperty(pMb);
@@ -586,16 +605,10 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 	pScreen->AddSubItem(pName);
 	m_wndPropGrid.AddProperty(pScreen);
 
+	const GuProject& projectRef = GuGetProject();
 	CMFCPropertyGridProperty* pTextGroup = new CMFCPropertyGridProperty(GU_PROP_STR_TEXT_POSITION);
-	CMFCPropertyGridProperty* pFont = NewListProperty(
-		GU_PROP_STR_FONT,
-		(_variant_t)GuFontDisplayName(scr->GetFont()),
-		_T(""),
-		PropScreenFont);
-	for (int f = 0; f < GuFont_Count; ++f)
-		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
-	SetListOnlyProperty(pFont);
-	pTextGroup->AddSubItem(pFont);
+	pTextGroup->AddSubItem(CreateFontListProperty(
+		GU_PROP_STR_FONT, scr->GetFont(), PropScreenFont, projectRef));
 	pTextGroup->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_TEXT_COLOR, scr->GetTextColor(), PropScreenTextColor));
 	m_wndPropGrid.AddProperty(pTextGroup);
 
@@ -650,12 +663,14 @@ void CGuPropertiesPane::RebuildGrid()
 {
 	m_refreshing = TRUE;
 	SaveGroupExpandState();
+	// Завершить in-place редактор до RemoveAll (иначе MFC может обращаться к удалённым CMFCPropertyGridProperty).
+	m_wndPropGrid.EndEditItem(FALSE);
 	m_wndPropGrid.RemoveAll();
 
 	const GuProject& project = GuGetProject();
 	if (project.IsProjectConfigSelected())
 	{
-		RebuildProjectConfigGrid(project.GetTguiConfig());
+		RebuildProjectConfigGrid(project);
 		RestoreGroupExpandState();
 		m_refreshing = FALSE;
 		return;
@@ -732,15 +747,11 @@ void CGuPropertiesPane::RebuildGrid()
 	pTextValue->SetData((DWORD_PTR)PropTextUtf8);
 	pTextGroup->AddSubItem(pTextValue);
 
-	CMFCPropertyGridProperty* pFont = NewListProperty(
+	pTextGroup->AddSubItem(CreateFontListProperty(
 		GU_PROP_STR_FONT,
-		(_variant_t)GuFontDisplayName(elem->GetFont()),
-		_T(""),
-		PropFont);
-	for (int f = 0; f < GuFont_Count; ++f)
-		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
-	SetListOnlyProperty(pFont);
-	pTextGroup->AddSubItem(pFont);
+		elem->GetFont(),
+		PropFont,
+		GuGetProject()));
 
 	static const LPCTSTR kAlignH[] = { _T("Left"), _T("Center"), _T("Right") };
 	static const LPCTSTR kAlignV[] = { _T("Top"), _T("Center"), _T("Bottom") };
@@ -943,13 +954,26 @@ BOOL CGuPropertiesPane::ApplyProjectConfigPropertyChange(
 
 	switch (id)
 	{
+	case PropCfgFontsCatalogDir:
+	{
+		CString path = str;
+		if (path.IsEmpty() && pProp != NULL)
+			path = pProp->FormatProperty();
+		path.Trim();
+		if (path.IsEmpty())
+			return TRUE;
+		project.SetFontsCatalogPath(path);
+		return TRUE;
+	}
 	case PropCfgScrFont:
 	case PropCfgBtnFont:
 	case PropCfgMbTextFont:
 	case PropCfgMbCaptFont:
 	{
+		if (!project.IsFontSelectionEnabled())
+			return TRUE;
 		GuFont font;
-		if (GuParseFontName(str, font))
+		if (project.ParseFontDisplayName(str, font))
 		{
 			if (id == PropCfgScrFont) cfg.m_scrFont = font;
 			else if (id == PropCfgBtnFont) cfg.m_btnFont = font;
@@ -1027,8 +1051,10 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 	}
 	case PropScreenFont:
 	{
+		if (!project.IsFontSelectionEnabled())
+			return TRUE;
 		GuFont font;
-		if (GuParseFontName(str, font))
+		if (project.ParseFontDisplayName(str, font))
 		{
 			scr->SetFont(font);
 			project.SetModified(TRUE);
@@ -1264,9 +1290,10 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		break;
 	case PropFont:
 	{
-		// Имя шрифта → enum; нераспознанное имя игнорируется.
+		if (!project.IsFontSelectionEnabled())
+			return TRUE;
 		GuFont font;
-		if (GuParseFontName(str, font))
+		if (project.ParseFontDisplayName(str, font))
 			elem->SetFont(font);
 		project.SetModified(TRUE);
 		return TRUE;
@@ -1485,6 +1512,29 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	return TRUE;
 }
 
+// Выполняется после закрытия диалога обзора каталога шрифтов (нельзя RemoveAll внутри OnClickButton).
+LRESULT CGuPropertiesPane::OnDeferRebuildProperties(WPARAM /*wParam*/, LPARAM /*lParam*/)
+{
+	// После BrowseForFolder значение в модели могло не успеть попасть в OnPropertyChanged.
+	CMFCPropertyGridProperty* pCatalogDir = FindPropertyById(PropCfgFontsCatalogDir);
+	if (pCatalogDir != NULL)
+	{
+		CString path = pCatalogDir->FormatProperty();
+		path.Trim();
+		if (!path.IsEmpty())
+			GuGetProject().SetFontsCatalogPath(path);
+	}
+	RebuildGrid();
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->DesignView().Invalidate(FALSE);
+		pFrame->UpdateDesignStatusBar();
+		pFrame->UpdateWindowTitle();
+	}
+	return 0;
+}
+
 // Уведомление property grid: применить изменение и обновить холст, статусбар и заголовок.
 LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 {
@@ -1515,6 +1565,8 @@ LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 			pFrame->GetDesignHost().NotifyElementRenamed(si, (size_t)GuGetProject().GetSelectedElementIndex());
 			pFrame->RefreshAfterSelectionChange();
 		}
+		else if (changedId == PropCfgFontsCatalogDir)
+			PostMessage(WM_GU_DEFER_REBUILD_PROPERTIES, 0, 0);
 	}
 	return 0;
 }

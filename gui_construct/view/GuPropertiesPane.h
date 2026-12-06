@@ -8,7 +8,6 @@
 #include "../model/GuTypes.h"
 
 class GuTguiConfig;
-
 class CGuPropertyGridListProperty;
 class GuScreen;
 class GuProject;
@@ -31,6 +30,8 @@ protected:
 	afx_msg void OnSize(UINT nType, int cx, int cy);
 	// Уведомление property grid об изменении значения — применить к модели.
 	afx_msg LRESULT OnPropertyChanged(WPARAM wParam, LPARAM lParam);
+	// Перестроить grid после возврата из диалога обзора каталога (см. WM_GU_DEFER_REBUILD_PROPERTIES).
+	afx_msg LRESULT OnDeferRebuildProperties(WPARAM wParam, LPARAM lParam);
 	DECLARE_MESSAGE_MAP()
 
 private:
@@ -123,6 +124,7 @@ private:
 		PropCfgMbBoxBackColor,
 		PropCfgMbCaptTextColor,
 		PropCfgMbCaptBackColor,
+		PropCfgFontsCatalogDir,	// каталог lcd_ui fonts (lcd_ui_fonts.h + fnt*)
 	};
 
 	// Полностью пересоздать дерево свойств (смена выделения, загрузка .guip).
@@ -131,7 +133,7 @@ private:
 	// Построить свойства активного экрана (когда элемент не выделен).
 	void RebuildScreenGrid(const GuScreen* scr);
 	// Построить свойства TG_CONFIG (узел «Настройки GUI»).
-	void RebuildProjectConfigGrid(const GuTguiConfig& cfg);
+	void RebuildProjectConfigGrid(const GuProject& project);
 	// Применить изменение свойства активного экрана.
 	BOOL ApplyScreenPropertyChange(CMFCPropertyGridProperty* pProp, GuScreen* scr, GuProject& project);
 	BOOL ApplyProjectConfigPropertyChange(CMFCPropertyGridProperty* pProp, GuProject& project);
@@ -174,6 +176,9 @@ private:
 
 	// Найти существующую строку property grid по GuPropId (без пересоздания дерева).
 	CMFCPropertyGridProperty* FindPropertyById(GuPropId id) const;
+	// Combobox шрифта из каталога проекта (отключён, если каталог не загружен).
+	static CMFCPropertyGridProperty* CreateFontListProperty(
+		LPCTSTR label, GuFont currentId, GuPropId propId, const GuProject& project);
 	// Включить/выключить строки после смены «Зафиксирован», «Весь элемент», «Своя» в «Функции».
 	void SyncGridAfterDesignLockChange(BOOL locked);
 	void SyncGridTextRectFields(const class GuElement* elem);

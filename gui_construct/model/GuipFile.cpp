@@ -1,7 +1,7 @@
 ﻿// GuipFile.cpp : сериализация проекта в бинарный .guip и обратно.
 //
 // Порядок байт фиксирован (см. GuipFormat.h): заголовок, затем тело с экранами
-// и элементами. Чтение поддерживает все версии v1..v15, запись — только v15.
+// и элементами. Чтение поддерживает все версии v1..v16, запись — только v16.
 
 #include "stdafx.h"
 #include "GuipFile.h"
@@ -590,6 +590,9 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 		if (!WriteProjectConfigV14(file, project.GetTguiConfig()))
 			return FALSE;
 
+		if (!WriteUtf8String(file, project.GetFontsCatalogPath()))
+			return FALSE;
+
 		for (UINT32 s = 0; s < header.screenCount; ++s)
 		{
 			const GuScreen* scr = project.GetScreen(s);
@@ -699,6 +702,16 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 	}
 	else
 		project.GetTguiConfig().ApplyFirmwareDefaults();
+
+	if (header.formatVersion >= 16)
+	{
+		CString fontsCatalogPath;
+		if (!ReadUtf8String(file, fontsCatalogPath))
+			return FALSE;
+		project.SetFontsCatalogStoragePath(fontsCatalogPath);
+	}
+	else
+		project.SetFontsCatalogStoragePath(CString());
 
 	// 3) Экраны: имя, количество элементов, сами элементы.
 	std::vector<GuScreen> screens;

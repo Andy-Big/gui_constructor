@@ -304,6 +304,25 @@ BOOL CMainFrame::OpenProjectFile(LPCTSTR path)
 		return FALSE;
 	if (!GuGetProject().LoadFromFile(path))
 		return FALSE;
+	if (GuGetProject().ConsumeFontCatalogMissingWarning())
+	{
+		const GuProject& proj = GuGetProject();
+		CString relativePath = proj.GetFontsCatalogPath();
+		if (relativePath.IsEmpty())
+			relativePath = _T("(не задан)");
+		CString absolutePath = proj.GetFontsCatalogResolvedAbsolutePath();
+		if (absolutePath.IsEmpty())
+			absolutePath = _T("(не удалось восстановить полный путь)");
+		CString msg;
+		msg.Format(
+			_T("Каталог шрифтов lcd_ui не найден или в нём нет lcd_ui_fonts.h и файлов fnt*.\n\n")
+			_T("Относительный путь в проекте:\n%s\n\n")
+			_T("Полный путь (восстановленный из относительного):\n%s\n\n")
+			_T("Выбор шрифтов в свойствах отключён. Номера шрифтов в проекте сохранены."),
+			(LPCTSTR)relativePath,
+			(LPCTSTR)absolutePath);
+		AfxMessageBox(msg, MB_ICONWARNING);
+	}
 	theApp.AddRecentProjectPath(path);
 	RebuildProjectTreeFromModel();
 	return TRUE;
@@ -372,7 +391,7 @@ void CMainFrame::OnOpenRecentFile(UINT nID)
 	if (path.IsEmpty())
 		return;
 
-	if (!GuGetProject().LoadFromFile(path))
+	if (!OpenProjectFile(path))
 	{
 		AfxMessageBox(_T("Не удалось открыть файл.\n") + path, MB_ICONERROR);
 		theApp.RemoveRecentProjectPath(path);
@@ -380,7 +399,6 @@ void CMainFrame::OnOpenRecentFile(UINT nID)
 	}
 
 	theApp.PromoteRecentProjectPath(path);
-	RebuildProjectTreeFromModel();
 }
 
 // «Файл → Сохранить»: если пути нет — переходим к «Сохранить как».

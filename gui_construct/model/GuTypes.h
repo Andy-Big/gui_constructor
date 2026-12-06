@@ -76,25 +76,28 @@ void GuRectSnapMove(GuRect& rc, int gridStep);
 // cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE.
 void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex);
 
-// Соответствует LCDUI_FONT_TYPE (lcd_ui.h) и BGPAINT_TYPE / TEXT_ALIGN_* (tgui.h).
-// Порядок значений обязан совпадать с прошивкой: индексы попадают в .guip и в кодоген.
-enum GuFont
+// Значение поля font в .guip — LCDUI_FONT_TYPE (uint8_t из lcd_ui_fonts.h каталога проекта).
+// Устаревший enum ниже — только для совместимости подписей до загрузки каталога.
+enum GuFontLegacyIndex
 {
-	GuFont_H11 = 0,		// H11
-	GuFont_H11BOLD,		// H11 Bold
-	GuFont_H12,			// H12
-	GuFont_H12BOLD,		// H12 Bold
-	GuFont_H14,			// H14 — шрифт по умолчанию
-	GuFont_H14BOLD,		// H14 Bold
-	GuFont_H18,			// H18
-	GuFont_H18BOLD,		// H18 Bold
-	GuFont_H24,			// H24
-	GuFont_H24BOLD,		// H24 Bold
-	GuFont_H36,			// H36
-	GuFont_H36NUM,		// H36 Num (цифры)
-	GuFont_H170NUM_LCD,	// H170 Num LCD (крупное табло)
-	GuFont_Count		// количество шрифтов (не значение в файле)
+	GuFont_H11 = 0,
+	GuFont_H11BOLD,
+	GuFont_H12,
+	GuFont_H12BOLD,
+	GuFont_H14,
+	GuFont_H14BOLD,
+	GuFont_H18,
+	GuFont_H18BOLD,
+	GuFont_H24,
+	GuFont_H24BOLD,
+	GuFont_H36,
+	GuFont_H36NUM,
+	GuFont_H170NUM_LCD,
+	GuFont_Count
 };
+typedef UINT8 GuFont;
+static const GuFont kGuFontUnset = (GuFont)0xFF;
+inline BOOL GuFontIsUnset(GuFont font) { return font == kGuFontUnset; }
 
 // Способ заливки фона элемента — BGPAINT_TYPE прошивки.
 enum GuBgPaint
@@ -132,14 +135,9 @@ enum GuVisualState
 	GuVisualState_Count
 };
 
-// Отображаемое имя шрифта для панели свойств (например, "H14 Bold").
-// Для недопустимого индекса возвращает "H14".
-LPCTSTR GuFontDisplayName(GuFont font);
-
-// Разобрать отображаемое имя шрифта из панели свойств.
-// outFont — результат разбора при успехе (не меняется при ошибке).
-// Возвращает TRUE, если имя распознано.
-BOOL GuParseFontName(LPCTSTR name, GuFont& outFont);
+// Устаревшие подписи по индексу enum (когда каталог шрифтов не загружен).
+CString GuFontDisplayNameLegacy(GuFont font);
+BOOL GuParseFontNameLegacy(LPCTSTR name, GuFont& outFont);
 
 // Имя состояния для комбобокса «Состояние отображения» (группа «Дизайн»).
 LPCTSTR GuVisualStateDisplayName(GuVisualState state);

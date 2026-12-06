@@ -18,6 +18,8 @@ GuProject& GuGetProject()
 
 // Конструктор: значения по умолчанию, документ считается несохранённым и чистым.
 GuProject::GuProject()
+	: m_fontCatalogLoaded(FALSE)
+	, m_fontCatalogMissingWarn(FALSE)
 {
 	SetDefaults();
 	m_modified = FALSE;
@@ -38,6 +40,11 @@ void GuProject::SetDefaults()
 	m_activeScreenIndex = 0;
 	m_selectedElementIndex = -1;
 	m_projectConfigSelected = FALSE;
+	m_fontsCatalogPath.Empty();
+	m_fontCatalog.Clear();
+	m_fontCatalogLoaded = FALSE;
+	m_fontCatalogMissingWarn = FALSE;
+	m_fontsCatalogResolvedAbs.Empty();
 	m_tguiConfig.ApplyFirmwareDefaults();
 	EnsureDefaultScreen();
 }
@@ -413,8 +420,8 @@ BOOL GuProject::SetDisplaySize(UINT width, UINT height)
 	return TRUE;
 }
 
-// Пересчитать одно поле пути: resolve по resolveBase, затем относительный путь к storeBase.
-// Для уже относительных строк важно сначала resolve (иначе GetFullPathName возьмёт CWD процесса).
+	// Пересчитать одно поле пути: resolve по resolveBase, затем относительный путь к storeBase.
+	// Для относительных строк база resolve — каталог .guip или exe (§7.1), не CWD процесса.
 static void RebaseAssetField(LPCTSTR resolveBaseGuipPath, LPCTSTR storeBaseGuipPath, CString& field)
 {
 	if (field.IsEmpty())
@@ -479,16 +486,27 @@ CString GuProject::ResolveAssetPath(const CString& storedPath) const
 void GuProject::RelativizeAllAssetPaths()
 {
 	RebaseAllAssetPathsInProject(*this, m_path, m_path);
+	CString catalogPath = m_fontsCatalogPath;
+	RebaseAssetField(m_path, m_path, catalogPath);
+	GuPathSanitizeRelativeForStorage(catalogPath);
+	m_fontsCatalogPath = catalogPath;
 }
 
 // Сохранить проект в файл; при успехе запоминаем путь и снимаем флаг «изменён».
 BOOL GuProject::SaveToFile(LPCTSTR path)
 {
 	const CString previousGuipPath = m_path;
-	// Первое сохранение / «Сохранить как»: база resolve — старый .guip (или CWD), store — новый каталог.
+	// Первое сохранение / «Сохранить как»: resolve по старому .guip (или exe), store — каталог нового .guip.
 	RebaseAllAssetPathsInProject(*this, previousGuipPath, path);
-	m_path = path;
-	if (!GuipSaveFile(*this, path))
+	CString catalogPath = m_fontsCatalogPath;
+	RebaseAssetField(previousGuipPath, path, catalogPath);
+	GuPathSanitizeRelativeForStorage(catalogPath);
+	m_fontsCatalogPath = catalogPath;
+	CString fullGuip;
+	if (!GuPathNormalizeGuipFilePath(path, fullGuip))
+		fullGuip = path;
+	m_path = fullGuip;
+	if (!GuipSaveFile(*this, m_path))
 		return FALSE;
 	m_modified = FALSE;
 	return TRUE;
@@ -516,6 +534,11 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 	m_screens.clear();
 	m_activeScreenIndex = 0;
 	m_selectedElementIndex = -1;
+	m_fontsCatalogPath.Empty();
+	m_fontCatalog.Clear();
+	m_fontCatalogLoaded = FALSE;
+	m_fontCatalogMissingWarn = FALSE;
+	m_fontsCatalogResolvedAbs.Empty();
 
 	// Ошибка чтения — состояние откатывается в значения по умолчанию.
 	if (!GuipLoadFile(*this, path))
@@ -523,11 +546,206 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 		SetDefaults();
 		return FALSE;
 	}
-	m_path = path;
+	CString fullGuip;
+	if (!GuPathNormalizeGuipFilePath(path, fullGuip))
+		fullGuip = path;
+	m_path = fullGuip;
 	m_modified = FALSE;
 	m_selectedElementIndex = -1;
 	EnsureDefaultScreen();
 	// Старые файлы могли содержать абсолютные пути — приводим к относительным в памяти.
 	RelativizeAllAssetPaths();
+	m_fontCatalogMissingWarn = FALSE;
+	if (m_fontsCatalogPath.IsEmpty())
+	{
+		m_fontCatalog.Clear();
+		m_fontCatalogLoaded = FALSE;
+	}
+	else if (!ReloadFontCatalogFromDisk(FALSE))
+		m_fontCatalogMissingWarn = TRUE;
 	return TRUE;
+}
+
+void GuProject::RemapOneFontId(GuFont& fontId, const GuFontCatalog& catalog)
+{
+	if (!catalog.IsLoaded())
+		return;
+	const BOOL wasUnset = GuFontIsUnset(fontId);
+	fontId = catalog.RemapFontId(fontId, wasUnset);
+}
+
+void GuProject::SetFontsCatalogStoragePath(const CString& relativePath)
+{
+	m_fontsCatalogPath = relativePath;
+	GuPathSanitizeRelativeForStorage(m_fontsCatalogPath);
+}
+
+void GuProject::RemapAllFontIdsAfterCatalogChange()
+{
+	if (!m_fontCatalog.IsLoaded())
+		return;
+	RemapOneFontId(m_tguiConfig.m_scrFont, m_fontCatalog);
+	RemapOneFontId(m_tguiConfig.m_btnFont, m_fontCatalog);
+	RemapOneFontId(m_tguiConfig.m_mbTextFont, m_fontCatalog);
+	RemapOneFontId(m_tguiConfig.m_mbCaptFont, m_fontCatalog);
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen* scr = GetScreen(si);
+		if (scr == NULL)
+			continue;
+		GuFont scrFont = scr->GetFont();
+		RemapOneFontId(scrFont, m_fontCatalog);
+		scr->SetFont(scrFont);
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			GuFont elemFont = elem->GetFont();
+			RemapOneFontId(elemFont, m_fontCatalog);
+			elem->SetFont(elemFont);
+		}
+	}
+}
+
+BOOL GuProject::ReloadFontCatalogFromDisk(BOOL remapFontIds)
+{
+	m_fontCatalog.Clear();
+	m_fontCatalogLoaded = FALSE;
+	if (m_fontsCatalogPath.IsEmpty())
+		return TRUE;
+
+	CString absDir;
+	if (!GuPathAbsoluteFromProjectDir(m_path, m_fontsCatalogPath, absDir))
+		return FALSE;
+	DWORD attr = GetFileAttributes(absDir);
+	BOOL dirOk = !absDir.IsEmpty() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+	BOOL loaded = dirOk && m_fontCatalog.LoadFromDirectory(absDir);
+
+	// Испорченный путь из старых сборок (resolve через CWD): пробуем «fonts» рядом с .guip.
+	if (!loaded)
+	{
+		m_fontCatalog.Clear();
+		CString fallbackAbs;
+		if (GuPathAbsoluteFromProjectDir(m_path, _T("fonts"), fallbackAbs))
+		{
+			attr = GetFileAttributes(fallbackAbs);
+			if (!fallbackAbs.IsEmpty() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0
+				&& m_fontCatalog.LoadFromDirectory(fallbackAbs))
+			{
+				absDir = fallbackAbs;
+				loaded = TRUE;
+				CString relFonts;
+				if (GuPathMakeRelativeToProjectDir(m_path, fallbackAbs, relFonts))
+					m_fontsCatalogPath = relFonts;
+				else
+					m_fontsCatalogPath = _T("fonts");
+				SetModified(TRUE);
+			}
+		}
+	}
+	if (!loaded)
+	{
+		m_fontsCatalogResolvedAbs = absDir;
+		if (m_fontsCatalogResolvedAbs.IsEmpty())
+			GuPathAbsoluteFromProjectDir(m_path, m_fontsCatalogPath, m_fontsCatalogResolvedAbs);
+		return FALSE;
+	}
+
+	m_fontCatalogLoaded = TRUE;
+	m_fontsCatalogResolvedAbs.Empty();
+	GuPathSanitizeRelativeForStorage(m_fontsCatalogPath);
+	if (remapFontIds)
+		RemapAllFontIdsAfterCatalogChange();
+	return TRUE;
+}
+
+BOOL GuProject::SetFontsCatalogPath(const CString& pathFromUi)
+{
+	CString trimmed = pathFromUi;
+	trimmed.Trim();
+	if (trimmed.IsEmpty())
+	{
+		if (!m_fontsCatalogPath.IsEmpty())
+			return TRUE;
+		m_fontsCatalogPath.Empty();
+		m_fontCatalog.Clear();
+		m_fontCatalogLoaded = FALSE;
+		m_fontCatalogMissingWarn = FALSE;
+		SetModified(TRUE);
+		return TRUE;
+	}
+
+	CString absDir;
+	if (!GuPathAbsoluteFromProjectDir(m_path, trimmed, absDir))
+		return FALSE;
+
+	CString stored;
+	if (!GuPathMakeRelativeToProjectDir(m_path, absDir, stored))
+		stored = absDir;
+
+	if (stored == m_fontsCatalogPath && m_fontCatalogLoaded)
+		return TRUE;
+
+	m_fontsCatalogPath = stored;
+	m_fontCatalogMissingWarn = FALSE;
+	m_fontCatalog.Clear();
+	m_fontCatalogLoaded = FALSE;
+	if (!m_fontCatalog.LoadFromDirectory(absDir))
+	{
+		SetModified(TRUE);
+		return FALSE;
+	}
+	m_fontCatalogLoaded = TRUE;
+	RemapAllFontIdsAfterCatalogChange();
+	SetModified(TRUE);
+	return TRUE;
+}
+
+BOOL GuProject::ConsumeFontCatalogMissingWarning()
+{
+	if (!m_fontCatalogMissingWarn)
+		return FALSE;
+	m_fontCatalogMissingWarn = FALSE;
+	return TRUE;
+}
+
+CString GuProject::GetFontsCatalogResolvedAbsolutePath() const
+{
+	if (!m_fontsCatalogResolvedAbs.IsEmpty())
+		return m_fontsCatalogResolvedAbs;
+	return ResolveAssetPath(m_fontsCatalogPath);
+}
+
+CString GuProject::GetFontDisplayName(GuFont fontId) const
+{
+	if (GuFontIsUnset(fontId))
+		return CString(_T("(не задан)"));
+	if (m_fontCatalogLoaded)
+		return m_fontCatalog.GetDisplayName(fontId);
+	return GuFontDisplayNameLegacy(fontId);
+}
+
+BOOL GuProject::ParseFontDisplayName(LPCTSTR name, GuFont& outFontId) const
+{
+	outFontId = kGuFontUnset;
+	if (name == NULL || name[0] == 0)
+		return FALSE;
+	if (_tcscmp(name, _T("(не задан)")) == 0)
+	{
+		outFontId = kGuFontUnset;
+		return TRUE;
+	}
+	if (!m_fontCatalogLoaded)
+		return GuParseFontNameLegacy(name, outFontId);
+	for (size_t i = 0; i < m_fontCatalog.GetEntryCount(); ++i)
+	{
+		const GuFontCatalogEntry* e = m_fontCatalog.GetEntry(i);
+		if (e != NULL && e->m_displayName == name)
+		{
+			outFontId = e->m_id;
+			return TRUE;
+		}
+	}
+	return FALSE;
 }

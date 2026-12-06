@@ -66,6 +66,9 @@ enum GuPropUiId
 	GuPropUi_ConfigScreenGroup,	// дефолты экрана (TG_CONFIG scr*)
 	GuPropUi_ConfigButtonGroup,	// дефолты элементов (TG_CONFIG btn*)
 	GuPropUi_ConfigMsgBoxGroup,	// message box (TG_CONFIG mb_*)
+	GuPropUi_FontsCatalogGroup,	// каталог шрифтов lcd_ui
+	GuPropUi_FontsCatalogPath,	// путь к каталогу
+	GuPropUi_FontsCatalogDesc,	// описание каталога
 	GuPropUi_ConfigMbTextFont,		// mb_text_font
 	GuPropUi_ConfigMbTextColor,		// mb_text_color
 	GuPropUi_ConfigMbBoxBackColor,	// mb_box_backcolor
@@ -144,6 +147,9 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_CONFIG_SCREEN_GROUP   GuPropUiStr(GuPropUi_ConfigScreenGroup)
 #define GU_PROP_STR_CONFIG_BUTTON_GROUP   GuPropUiStr(GuPropUi_ConfigButtonGroup)
 #define GU_PROP_STR_CONFIG_MSGBOX_GROUP   GuPropUiStr(GuPropUi_ConfigMsgBoxGroup)
+#define GU_PROP_STR_FONTS_CATALOG_GROUP   GuPropUiStr(GuPropUi_FontsCatalogGroup)
+#define GU_PROP_STR_FONTS_CATALOG_PATH    GuPropUiStr(GuPropUi_FontsCatalogPath)
+#define GU_PROP_STR_FONTS_CATALOG_DESC    GuPropUiStr(GuPropUi_FontsCatalogDesc)
 #define GU_PROP_STR_CONFIG_MB_TEXT_FONT   GuPropUiStr(GuPropUi_ConfigMbTextFont)
 #define GU_PROP_STR_CONFIG_MB_TEXT_COLOR  GuPropUiStr(GuPropUi_ConfigMbTextColor)
 #define GU_PROP_STR_CONFIG_MB_BOX_BACK    GuPropUiStr(GuPropUi_ConfigMbBoxBackColor)

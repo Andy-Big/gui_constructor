@@ -13,6 +13,9 @@
 #define IDW_GU_SCREEN_LIST				0xE900
 #define IDW_GU_DESIGN_CANVAS			0xE901
 #define IDW_GU_PROPERTIES_GRID			0xE902
+
+// Отложенное перестроение property grid (после обзора каталога — не во время OnClickButton MFC).
+#define WM_GU_DEFER_REBUILD_PROPERTIES	(WM_USER + 0x7A01)
 #define ID_VIEW_PROPERTIES_PANE			0xE920
 #define ID_FILE_DISPLAY_SETTINGS			32771
 #define ID_PROJECT_ADD_SCREEN				32772
