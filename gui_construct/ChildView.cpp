@@ -126,7 +126,7 @@ void CChildView::NotifyElementGeometryChanged()
 	if (pFrame != NULL)
 	{
 		pFrame->UpdateDesignStatusBar();
-		pFrame->RefreshPropertiesPane();
+		pFrame->SyncPropertiesPaneGeometry();
 	}
 }
 
@@ -382,6 +382,64 @@ void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, color);
 }
 
+// Заливка и граница по внешнему прямоугольнику position (TG_RECT inclusive → device).
+// Граница рисуется внутрь на borderWidth px; углы — RoundRect с cornerRadius (логические px).
+void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& outerDev, int cornerRadiusLogical,
+	int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const
+{
+	int cornerDev = 0;
+	if (cornerRadiusLogical > 0)
+	{
+		cornerDev = MulDiv(cornerRadiusLogical, m_zoomPercent, 100);
+		if (cornerDev < 1)
+			cornerDev = 1;
+	}
+	int borderDev = 0;
+	if (borderWidthLogical > 0)
+	{
+		borderDev = MulDiv(borderWidthLogical, m_zoomPercent, 100);
+		if (borderDev < 1)
+			borderDev = 1;
+	}
+
+	// Вспомогательная заливка: скруглённый или прямоугольный прямоугольник.
+	auto fillArea = [&dc](const CRect& rc, int ellipseDiameter, COLORREF cr)
+	{
+		if (rc.Width() <= 0 || rc.Height() <= 0)
+			return;
+		if (ellipseDiameter <= 0)
+		{
+			dc.FillSolidRect(&rc, cr);
+			return;
+		}
+		CBrush brush(cr);
+		CBrush* pOldBr = dc.SelectObject(&brush);
+		CPen* pNullPen = CPen::FromHandle((HPEN)GetStockObject(NULL_PEN));
+		CPen* pOldPen = dc.SelectObject(pNullPen);
+		dc.RoundRect(&rc, CPoint(ellipseDiameter, ellipseDiameter));
+		dc.SelectObject(pOldPen);
+		dc.SelectObject(pOldBr);
+	};
+
+	if (borderDev > 0)
+	{
+		fillArea(outerDev, cornerDev * 2, borderCr);
+		CRect inner = outerDev;
+		inner.DeflateRect(borderDev, borderDev);
+		if (inner.Width() > 0 && inner.Height() > 0)
+		{
+			int innerEllipse = 0;
+			if (cornerDev > borderDev)
+				innerEllipse = (cornerDev - borderDev) * 2;
+			else if (cornerDev > 0)
+				innerEllipse = 2;
+			fillArea(inner, innerEllipse, fillCr);
+		}
+	}
+	else
+		fillArea(outerDev, cornerDev * 2, fillCr);
+}
+
 // Нарисовать элементы активного экрана с учётом designPreviewState каждого;
 // выделенный элемент дополнительно обводится пунктиром.
 void CChildView::DrawElements(CDC& dc, const CRect& device)
@@ -403,12 +461,16 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		CRect rc;
 		LogicalToDevice(elem->GetPosition(), rc);
 		const GuBgPaint bgPaint = elem->GetBgPaint();
-		if (bgPaint != GuBgPaint_None)
+		if (bgPaint == GuBgPaint_Fill || bgPaint == GuBgPaint_Image)
 		{
-			COLORREF fill = RGB(255, 255, 255);
-			if (bgPaint == GuBgPaint_Fill || bgPaint == GuBgPaint_Image)
-				fill = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
-			dc.FillSolidRect(&rc, fill);
+			const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
+			const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
+			DrawElementFillAndBorder(dc, rc, (int)elem->GetCornerRadius(), (int)elem->GetBorderWidth(),
+				fillCr, borderCr);
+		}
+		else if (bgPaint == GuBgPaint_Screen)
+		{
+			// Прозрачный фон экрана: только подложка под текст при необходимости (пока без заливки).
 		}
 
 		// Текст рисуется в области GetTextPosition() — она может совпадать
@@ -921,11 +983,18 @@ void CChildView::OnProjectAddElement()
 		centerY = ly;
 	}
 
-	GuGetProject().AddElementOnActiveScreen(centerX, centerY);
+	const size_t newIdx = GuGetProject().AddElementOnActiveScreen(centerX, centerY);
 	Invalidate(FALSE);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
-		pFrame->RefreshAfterProjectChange();
+	{
+		if (newIdx != (size_t)-1)
+		{
+			const size_t si = GuGetProject().GetActiveScreenIndex();
+			pFrame->GetDesignHost().NotifyElementAdded(si, newIdx);
+		}
+		pFrame->RefreshAfterSelectionChange();
+	}
 	else
 		RefreshDesignStatusBar();
 }
@@ -933,22 +1002,30 @@ void CChildView::OnProjectAddElement()
 // «Проект → Добавить экран».
 void CChildView::OnProjectAddScreen()
 {
-	GuGetProject().AddScreen();
+	const size_t newScr = GuGetProject().AddScreen();
 	Invalidate(FALSE);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
-		pFrame->RefreshAfterProjectChange();
+	{
+		pFrame->GetDesignHost().NotifyScreenAdded(newScr);
+		pFrame->RefreshAfterSelectionChange();
+	}
 }
 
 // «Проект → Удалить экран».
 void CChildView::OnProjectDeleteScreen()
 {
-	if (!GuGetProject().DeleteActiveScreen())
+	GuProject& project = GuGetProject();
+	const size_t removedScr = project.GetActiveScreenIndex();
+	if (!project.DeleteActiveScreen())
 		return;
 	Invalidate(FALSE);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
-		pFrame->RefreshAfterProjectChange();
+	{
+		pFrame->GetDesignHost().NotifyScreenRemoved(removedScr);
+		pFrame->RefreshAfterSelectionChange();
+	}
 }
 
 // Серый «Удалить экран», если в проекте единственный экран.
@@ -962,9 +1039,10 @@ void CChildView::OnProjectPrevScreen()
 {
 	if (!GuGetProject().SelectPrevScreen())
 		return;
+	Invalidate(FALSE);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
-		pFrame->RefreshAfterProjectChange();
+		pFrame->RefreshAfterSelectionChange();
 }
 
 // «Проект → Следующий экран».
@@ -972,9 +1050,10 @@ void CChildView::OnProjectNextScreen()
 {
 	if (!GuGetProject().SelectNextScreen())
 		return;
+	Invalidate(FALSE);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
-		pFrame->RefreshAfterProjectChange();
+		pFrame->RefreshAfterSelectionChange();
 }
 
 // «Проект → Удалить элемент» (и Delete на холсте).
@@ -989,12 +1068,19 @@ void CChildView::OnProjectDeleteElement()
 		if (elem != NULL && scr->GetElementDesignLocked((size_t)sel))
 			return;
 	}
-	if (!GuGetProject().DeleteSelectedElement())
+	GuProject& projectDel = GuGetProject();
+	const size_t siDel = projectDel.GetActiveScreenIndex();
+	const int removedElem = projectDel.GetSelectedElementIndex();
+	if (!projectDel.DeleteSelectedElement())
 		return;
 	Invalidate(FALSE);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
-		pFrame->RefreshAfterProjectChange();
+	{
+		if (removedElem >= 0)
+			pFrame->GetDesignHost().NotifyElementRemoved(siDel, (size_t)removedElem);
+		pFrame->RefreshAfterSelectionChange();
+	}
 }
 
 // Пункт меню «Удалить элемент» доступен только при наличии выделения.

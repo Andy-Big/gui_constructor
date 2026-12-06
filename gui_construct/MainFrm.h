@@ -19,7 +19,11 @@ protected:
 public:
 	// Обновить панели строки состояния (zoom, курсор, выделение).
 	void UpdateDesignStatusBar();
-	// Полное обновление после смены проекта/экрана/элементов.
+	// Обновить холст, статусбар, свойства и выделение в дереве (без пересоздания дерева).
+	void RefreshAfterSelectionChange();
+	// Полная перестройка дерева проекта (только загрузка / новый документ).
+	void RebuildProjectTreeFromModel();
+	// Устаревший вызов: то же, что RefreshAfterSelectionChange.
 	void RefreshAfterProjectChange();
 	// Спросить о сохранении при закрытии/новом документе.
 	// TRUE — можно продолжать, FALSE — пользователь отменил действие.
@@ -28,8 +32,10 @@ public:
 	void UpdateWindowTitle();
 	// Перестроить панель свойств по текущему выделению.
 	void RefreshPropertiesPane();
+	void SyncPropertiesPaneGeometry();
 
 	CChildView& DesignView() { return m_wndDesignHost.GetChildView(); }
+	CDesignHostWnd& GetDesignHost() { return m_wndDesignHost; }
 
 public:
 	virtual BOOL PreCreateWindow(CREATESTRUCT& cs);
@@ -57,6 +63,8 @@ protected:
 	afx_msg void OnFileOpen();
 	afx_msg void OnFileSave();
 	afx_msg void OnFileSaveAs();
+	afx_msg void OnOpenRecentFile(UINT nID);
+	afx_msg void OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu);
 	afx_msg void OnFileDisplaySettings();
 	afx_msg void OnViewGridShow();
 	afx_msg void OnUpdateViewGridShow(CCmdUI* pCmdUI);
@@ -69,5 +77,7 @@ protected:
 
 	// Фильтр диалогов открытия/сохранения для файлов .guip.
 	static LPCTSTR GuipFileFilter();
+	// Загрузить .guip и обновить UI; при успехе — добавить путь в список MRU.
+	BOOL OpenProjectFile(LPCTSTR path);
 
 };

@@ -14,7 +14,7 @@
 struct GuipFileHeader
 {
 	char     magic[4];           // 'G','U','I','P' — сигнатура формата
-	UINT16   formatVersion;      // версия формата: 1..8 (см. kGuipFormatVersion)
+	UINT16   formatVersion;      // версия формата: 1..14 (см. kGuipFormatVersion)
 	UINT16   flags;              // зарезервировано, 0
 	UINT16   displayWidth;       // ширина дисплея проекта, px
 	UINT16   displayHeight;      // высота дисплея проекта, px
@@ -76,7 +76,50 @@ struct GuipElementAttrsV3
 // v5: GuipElementAttrsV3.reserved = флаг «Весь элемент» (0/1).
 // v6: после GuipElementAttrsV3 — GuipElementDesignV6 (поля группы «Дизайн»).
 // v7: после design — UTF-8 имя элемента (уникально на экране, для export).
-// v8: после UTF-8 имени экрана — GuipScreenAttrsV8 и две UTF-8 строки (фон BMP, имя _process).
+// v8: после UTF-8 имени экрана — GuipScreenAttrsV8 и две UTF-8 строки (фон BMP, legacy имя _process).
+// v13: вместо второй строки v8 — GuipScreenFuncsV13 + UTF-8 (custom paint, custom process, prevscreen).
+// v14: после настроек сетки — GuipProjectConfigV14 (TG_CONFIG редактора).
+// v9: после UTF-8 имени элемента (v7) — GuipElementBorderV9 (btnbordercolor_*).
+// v10: GuipElementBorderV10 — v9 + corner_radius + border_width.
+// v11: GuipElementFuncsV11 + 4×UTF-8 имён кастомных funcs (после border, до text).
+// v12: UTF-8 имя childscreen (пусто → NULL); после блока v11, до text.
+
+#pragma pack(push, 1)
+
+// Цвета рамки элемента (v9), RGB565 — зеркало TG_BUTTON::btnbordercolor_*.
+struct GuipElementBorderV9
+{
+	UINT16 bordercolor_en;
+	UINT16 bordercolor_press;
+	UINT16 bordercolor_dis;
+	UINT16 bordercolor_act;
+};
+
+// Граница и форма элемента (v10): цвета + TG_BUTTON::corner_radius / border_width.
+struct GuipElementBorderV10
+{
+	UINT16 bordercolor_en;
+	UINT16 bordercolor_press;
+	UINT16 bordercolor_dis;
+	UINT16 bordercolor_act;
+	UINT16 corner_radius;	// px, радиус скругления углов
+	UINT16 border_width;	// px, граница внутрь position
+};
+
+#pragma pack(pop)
+
+#pragma pack(push, 1)
+
+// Привязка funcs.* элемента (v11); байты — GuElementFuncKind.
+struct GuipElementFuncsV11
+{
+	UINT8 call_paint;		// _call_paint
+	UINT8 call_process;		// _call_process
+	UINT8 call_press;		// _call_press
+	UINT8 call_longpress;	// _call_longpress
+};
+
+#pragma pack(pop)
 
 #pragma pack(push, 1)
 
@@ -87,6 +130,44 @@ struct GuipScreenAttrsV8
 	UINT16 textcolor;	// RGB565 текста по умолчанию
 	UINT8  font;		// индекс GuFont
 	UINT8  reserved[3];	// зарезервировано, 0
+};
+
+// Привязка funcs._callpaint / _process экрана (v13); байты — GuScreenFuncKind.
+struct GuipScreenFuncsV13
+{
+	UINT8 call_paint;
+	UINT8 call_process;
+};
+
+// Глобальные настройки GUI (v14), зеркало TG_CONFIG.
+struct GuipProjectConfigV14
+{
+	UINT16 scrtextcolor;
+	UINT16 scrbackcolor;
+	UINT8  scrfont;
+	UINT8  reservedScr;
+	UINT16 btntextcolor_en;
+	UINT16 btntextcolor_press;
+	UINT16 btntextcolor_dis;
+	UINT16 btntextcolor_act;
+	UINT16 btnbackcolor_en;
+	UINT16 btnbackcolor_press;
+	UINT16 btnbackcolor_dis;
+	UINT16 btnbackcolor_act;
+	UINT16 btnbordercolor_en;
+	UINT16 btnbordercolor_press;
+	UINT16 btnbordercolor_dis;
+	UINT16 btnbordercolor_act;
+	UINT8  btnfont;
+	UINT8  reservedBtn;
+	UINT16 btncorner_radius;
+	UINT16 btnborder_width;
+	UINT8  mb_text_font;
+	UINT8  mb_capt_font;
+	UINT16 mb_text_color;
+	UINT16 mb_box_backcolor;
+	UINT16 mb_capt_textcolor;
+	UINT16 mb_capt_backcolor;
 };
 
 #pragma pack(pop)
@@ -105,7 +186,7 @@ struct GuipElementDesignV6
 static const UINT8 kGuipDesignFlagLocked = 0x01;
 
 // Актуальная версия, которую пишет редактор.
-static const UINT kGuipFormatVersion = 8;
+static const UINT kGuipFormatVersion = 14;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 
@@ -114,5 +195,5 @@ static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 inline BOOL GuipHeaderIsValid(const GuipFileHeader& h)
 {
 	return h.magic[0] == 'G' && h.magic[1] == 'U' && h.magic[2] == 'I' && h.magic[3] == 'P'
-		&& (h.formatVersion >= 1 && h.formatVersion <= 8);
+		&& (h.formatVersion >= 1 && h.formatVersion <= 14);
 }

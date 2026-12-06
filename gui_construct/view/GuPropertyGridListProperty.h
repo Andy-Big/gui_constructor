@@ -16,4 +16,9 @@ public:
 		LPCTSTR lpszDescr = NULL);
 
 	virtual BOOL OnClickValue(UINT uiMsg, CPoint point);
+	virtual void OnCloseCombo();
+	virtual CWnd* CreateInPlaceEdit(CRect rectEdit, BOOL& bDefaultFormat);
+
+	// Показать выпадающий список (из ячейки значения или in-place edit).
+	void OpenDropDownList();
 };

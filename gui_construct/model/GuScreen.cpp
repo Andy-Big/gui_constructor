@@ -25,7 +25,25 @@ void GuScreen::ApplyDefaultScreenStyle()
 	m_textColor = GuRgb565FromColor24(0x00272E);
 	m_font = GuFont_H14;
 	m_bgImage.Empty();
-	m_customProcessFunc.Empty();
+	m_callPaintKind = GuScreenFunc_Default;
+	m_callProcessKind = GuScreenFunc_Default;
+	m_customCallPaintName.Empty();
+	m_customCallProcessName.Empty();
+	m_prevScreenName.Empty();
+}
+
+void GuScreen::SetCallPaintKind(GuScreenFuncKind kind)
+{
+	if (kind < GuScreenFunc_Default || kind >= GuScreenFunc_Count)
+		kind = GuScreenFunc_Default;
+	m_callPaintKind = kind;
+}
+
+void GuScreen::SetCallProcessKind(GuScreenFuncKind kind)
+{
+	if (kind < GuScreenFunc_Default || kind >= GuScreenFunc_Count)
+		kind = GuScreenFunc_Default;
+	m_callProcessKind = kind;
 }
 
 // Задать имя экрана (переименование).

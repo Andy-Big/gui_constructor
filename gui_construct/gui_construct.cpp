@@ -77,6 +77,8 @@ BOOL Cgui_constructApp::InitInstance()
 	// например на название организации
 	SetRegistryKey(_T("Локальные приложения, созданные с помощью мастера приложений"));
 
+	// MRU: до 10 последних .guip (реестр, секция Recent File List).
+	LoadStdProfileSettings(10);
 
 	// Чтобы создать главное окно, этот код создает новый объект окна
 	// рамки, а затем задает его как объект основного окна приложения
@@ -105,8 +107,103 @@ BOOL Cgui_constructApp::InitInstance()
 // Завершение приложения: освобождение ресурсов, добавленных вручную.
 int Cgui_constructApp::ExitInstance()
 {
-	//TODO: обработайте дополнительные ресурсы, которые могли быть добавлены
+	SaveStdProfileSettings();
 	return CWinApp::ExitInstance();
+}
+
+void Cgui_constructApp::AddRecentProjectPath(LPCTSTR path)
+{
+	if (path == NULL || path[0] == 0 || m_pRecentFileList == NULL)
+		return;
+	m_pRecentFileList->Add(path);
+	m_pRecentFileList->WriteList();
+}
+
+// Построить подменю последних .guip (без CRecentFileList::UpdateMenu — он ломает вложенный POPUP).
+void Cgui_constructApp::FillRecentProjectSubMenu(CMenu* pSubMenu)
+{
+	if (pSubMenu == NULL || m_pRecentFileList == NULL)
+		return;
+
+	while (pSubMenu->GetMenuItemCount() > 0)
+		pSubMenu->DeleteMenu(0, MF_BYPOSITION);
+
+	if (GetRecentProjectPath(0).IsEmpty())
+		return;
+
+	TCHAR szCurDir[_MAX_PATH];
+	const DWORD dwDirLen = GetCurrentDirectory(_MAX_PATH, szCurDir);
+	int nCurDir = 0;
+	if (dwDirLen > 0 && dwDirLen < _MAX_PATH)
+	{
+		nCurDir = (int)dwDirLen;
+		if (szCurDir[nCurDir - 1] != _T('\\'))
+		{
+			szCurDir[nCurDir++] = _T('\\');
+			szCurDir[nCurDir] = _T('\0');
+		}
+	}
+
+	for (int iMRU = 0; iMRU < m_pRecentFileList->GetSize(); ++iMRU)
+	{
+		if (GetRecentProjectPath(iMRU).IsEmpty())
+			break;
+
+		CString strName;
+		if (!m_pRecentFileList->GetDisplayName(strName, iMRU, szCurDir, nCurDir))
+			break;
+
+		// Удвоить «&», чтобы не подчёркивать букву в пути.
+		CString menuText;
+		LPCTSTR src = strName;
+		while (*src != _T('\0'))
+		{
+			if (*src == _T('&'))
+				menuText += _T('&');
+			menuText += *src++;
+		}
+
+		const int nItem = iMRU + 1;
+		CString prefix;
+		if (nItem > 10)
+			prefix.Format(_T("%d "), nItem);
+		else if (nItem == 10)
+			prefix = _T("1&0 ");
+		else
+			prefix.Format(_T("&%d "), nItem);
+
+		pSubMenu->AppendMenu(
+			MF_STRING,
+			ID_FILE_MRU_FILE1 + (UINT)iMRU,
+			prefix + menuText);
+	}
+}
+
+CString Cgui_constructApp::GetRecentProjectPath(int index) const
+{
+	if (m_pRecentFileList == NULL || index < 0 || index >= m_pRecentFileList->GetSize())
+		return CString();
+	return (*m_pRecentFileList)[index];
+}
+
+void Cgui_constructApp::RemoveRecentProjectPath(LPCTSTR path)
+{
+	if (m_pRecentFileList == NULL || path == NULL || path[0] == 0)
+		return;
+	for (int i = 0; i < m_pRecentFileList->GetSize(); ++i)
+	{
+		if ((*m_pRecentFileList)[i].CompareNoCase(path) == 0)
+		{
+			m_pRecentFileList->Remove(i);
+			m_pRecentFileList->WriteList();
+			break;
+		}
+	}
+}
+
+void Cgui_constructApp::PromoteRecentProjectPath(LPCTSTR path)
+{
+	AddRecentProjectPath(path);
 }
 
 // обработчики сообщений Cgui_constructApp

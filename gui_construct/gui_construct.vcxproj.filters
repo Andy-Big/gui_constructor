@@ -57,7 +57,10 @@
     <ClInclude Include="view\DesignHostWnd.h">
       <Filter>view</Filter>
     </ClInclude>
-    <ClInclude Include="view\GuScreenListBox.h">
+    <ClInclude Include="model\GuTguiConfig.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="view\GuProjectTreeCtrl.h">
       <Filter>view</Filter>
     </ClInclude>
     <ClInclude Include="GuGridSizeDlg.h">
@@ -113,7 +116,10 @@
     <ClCompile Include="view\DesignHostWnd.cpp">
       <Filter>view</Filter>
     </ClCompile>
-    <ClCompile Include="view\GuScreenListBox.cpp">
+    <ClCompile Include="model\GuTguiConfig.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuProjectTreeCtrl.cpp">
       <Filter>view</Filter>
     </ClCompile>
     <ClCompile Include="GuGridSizeDlg.cpp">

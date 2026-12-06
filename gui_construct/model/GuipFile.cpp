@@ -1,7 +1,7 @@
 ﻿// GuipFile.cpp : сериализация проекта в бинарный .guip и обратно.
 //
 // Порядок байт фиксирован (см. GuipFormat.h): заголовок, затем тело с экранами
-// и элементами. Чтение поддерживает все версии v1..v8, запись — только v8.
+// и элементами. Чтение поддерживает все версии v1..v14, запись — только v14.
 
 #include "stdafx.h"
 #include "GuipFile.h"
@@ -9,6 +9,7 @@
 #include "GuProject.h"
 #include "GuElement.h"
 #include "GuScreen.h"
+#include "GuTguiConfig.h"
 #include "GuTypes.h"
 #include <vector>
 
@@ -16,8 +17,90 @@
 static BOOL WriteUtf8String(CFile& file, const CString& text);
 static BOOL ReadUtf8String(CFile& file, CString& outText);
 
-// Записать атрибуты экрана и строки v8 (после UTF-8 имени экрана).
-static BOOL WriteScreenV8(CFile& file, const GuScreen& scr)
+// Заполнить блок v14 из модели GuTguiConfig.
+static void FillGuipConfigFromModel(const GuTguiConfig& cfg, GuipProjectConfigV14& out)
+{
+	memset(&out, 0, sizeof(out));
+	out.scrtextcolor = cfg.m_scrTextColor;
+	out.scrbackcolor = cfg.m_scrBackColor;
+	out.scrfont = (UINT8)cfg.m_scrFont;
+
+	out.btntextcolor_en = cfg.m_btnTextColorEn;
+	out.btntextcolor_press = cfg.m_btnTextColorPress;
+	out.btntextcolor_dis = cfg.m_btnTextColorDis;
+	out.btntextcolor_act = cfg.m_btnTextColorAct;
+	out.btnbackcolor_en = cfg.m_btnBackColorEn;
+	out.btnbackcolor_press = cfg.m_btnBackColorPress;
+	out.btnbackcolor_dis = cfg.m_btnBackColorDis;
+	out.btnbackcolor_act = cfg.m_btnBackColorAct;
+	out.btnbordercolor_en = cfg.m_btnBorderColorEn;
+	out.btnbordercolor_press = cfg.m_btnBorderColorPress;
+	out.btnbordercolor_dis = cfg.m_btnBorderColorDis;
+	out.btnbordercolor_act = cfg.m_btnBorderColorAct;
+	out.btnfont = (UINT8)cfg.m_btnFont;
+
+	out.btncorner_radius = cfg.m_btnCornerRadius;
+	out.btnborder_width = cfg.m_btnBorderWidth;
+
+	out.mb_text_font = (UINT8)cfg.m_mbTextFont;
+	out.mb_capt_font = (UINT8)cfg.m_mbCaptFont;
+	out.mb_text_color = cfg.m_mbTextColor;
+	out.mb_box_backcolor = cfg.m_mbBoxBackColor;
+	out.mb_capt_textcolor = cfg.m_mbCaptTextColor;
+	out.mb_capt_backcolor = cfg.m_mbCaptBackColor;
+}
+
+// Перенести блок v14 в GuTguiConfig.
+static void ApplyGuipConfigToModel(const GuipProjectConfigV14& in, GuTguiConfig& cfg)
+{
+	cfg.m_scrTextColor = in.scrtextcolor;
+	cfg.m_scrBackColor = in.scrbackcolor;
+	cfg.m_scrFont = (GuFont)in.scrfont;
+
+	cfg.m_btnTextColorEn = in.btntextcolor_en;
+	cfg.m_btnTextColorPress = in.btntextcolor_press;
+	cfg.m_btnTextColorDis = in.btntextcolor_dis;
+	cfg.m_btnTextColorAct = in.btntextcolor_act;
+	cfg.m_btnBackColorEn = in.btnbackcolor_en;
+	cfg.m_btnBackColorPress = in.btnbackcolor_press;
+	cfg.m_btnBackColorDis = in.btnbackcolor_dis;
+	cfg.m_btnBackColorAct = in.btnbackcolor_act;
+	cfg.m_btnBorderColorEn = in.btnbordercolor_en;
+	cfg.m_btnBorderColorPress = in.btnbordercolor_press;
+	cfg.m_btnBorderColorDis = in.btnbordercolor_dis;
+	cfg.m_btnBorderColorAct = in.btnbordercolor_act;
+	cfg.m_btnFont = (GuFont)in.btnfont;
+
+	cfg.m_btnCornerRadius = in.btncorner_radius;
+	cfg.m_btnBorderWidth = in.btnborder_width;
+
+	cfg.m_mbTextFont = (GuFont)in.mb_text_font;
+	cfg.m_mbCaptFont = (GuFont)in.mb_capt_font;
+	cfg.m_mbTextColor = in.mb_text_color;
+	cfg.m_mbBoxBackColor = in.mb_box_backcolor;
+	cfg.m_mbCaptTextColor = in.mb_capt_textcolor;
+	cfg.m_mbCaptBackColor = in.mb_capt_backcolor;
+}
+
+static BOOL WriteProjectConfigV14(CFile& file, const GuTguiConfig& cfg)
+{
+	GuipProjectConfigV14 blob;
+	FillGuipConfigFromModel(cfg, blob);
+	file.Write(&blob, sizeof(blob));
+	return TRUE;
+}
+
+static BOOL ReadProjectConfigV14(CFile& file, GuTguiConfig& cfg)
+{
+	GuipProjectConfigV14 blob;
+	if (file.Read(&blob, sizeof(blob)) != sizeof(blob))
+		return FALSE;
+	ApplyGuipConfigToModel(blob, cfg);
+	return TRUE;
+}
+
+// Записать блок атрибутов экрана v13 (после UTF-8 имени экрана).
+static BOOL WriteScreenBlock(CFile& file, const GuScreen& scr)
 {
 	GuipScreenAttrsV8 attrs;
 	memset(&attrs, 0, sizeof(attrs));
@@ -27,7 +110,17 @@ static BOOL WriteScreenV8(CFile& file, const GuScreen& scr)
 	file.Write(&attrs, sizeof(attrs));
 	if (!WriteUtf8String(file, scr.GetBgImage()))
 		return FALSE;
-	if (!WriteUtf8String(file, scr.GetCustomProcessFunc()))
+
+	GuipScreenFuncsV13 funcs;
+	memset(&funcs, 0, sizeof(funcs));
+	funcs.call_paint = (UINT8)scr.GetCallPaintKind();
+	funcs.call_process = (UINT8)scr.GetCallProcessKind();
+	file.Write(&funcs, sizeof(funcs));
+	if (!WriteUtf8String(file, scr.GetCustomCallPaintName()))
+		return FALSE;
+	if (!WriteUtf8String(file, scr.GetCustomCallProcessName()))
+		return FALSE;
+	if (!WriteUtf8String(file, scr.GetPrevScreenName()))
 		return FALSE;
 	return TRUE;
 }
@@ -44,13 +137,50 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr)
 		scr.SetTextColor(attrs.textcolor);
 		scr.SetFont((GuFont)attrs.font);
 		CString bg;
-		CString proc;
 		if (!ReadUtf8String(file, bg))
 			return FALSE;
-		if (!ReadUtf8String(file, proc))
-			return FALSE;
 		scr.SetBgImage(bg);
-		scr.SetCustomProcessFunc(proc);
+
+		if (formatVersion >= 13)
+		{
+			GuipScreenFuncsV13 funcs;
+			if (file.Read(&funcs, sizeof(funcs)) != sizeof(funcs))
+				return FALSE;
+			CString paintName;
+			CString processName;
+			CString prevName;
+			if (!ReadUtf8String(file, paintName))
+				return FALSE;
+			if (!ReadUtf8String(file, processName))
+				return FALSE;
+			if (!ReadUtf8String(file, prevName))
+				return FALSE;
+			scr.SetCallPaintKind((GuScreenFuncKind)funcs.call_paint);
+			scr.SetCallProcessKind((GuScreenFuncKind)funcs.call_process);
+			scr.SetCustomCallPaintName(paintName);
+			scr.SetCustomCallProcessName(processName);
+			scr.SetPrevScreenName(prevName);
+		}
+		else
+		{
+			// v8..v12: одна UTF-8 строка — legacy имя кастомного _process.
+			CString proc;
+			if (!ReadUtf8String(file, proc))
+				return FALSE;
+			if (proc.IsEmpty())
+			{
+				scr.SetCallProcessKind(GuScreenFunc_Default);
+				scr.SetCustomCallProcessName(_T(""));
+			}
+			else
+			{
+				scr.SetCallProcessKind(GuScreenFunc_Custom);
+				scr.SetCustomCallProcessName(proc);
+			}
+			scr.SetCallPaintKind(GuScreenFunc_Default);
+			scr.SetCustomCallPaintName(_T(""));
+			scr.SetPrevScreenName(_T(""));
+		}
 	}
 	return TRUE;
 }
@@ -151,6 +281,36 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDe
 	if (!WriteUtf8String(file, elem.GetElementName()))
 		return FALSE;
 
+	// 2d) v10: граница и форма (btnbordercolor_*, corner_radius, border_width).
+	GuipElementBorderV10 border;
+	border.bordercolor_en = elem.GetBorderColorEn();
+	border.bordercolor_press = elem.GetBorderColorPress();
+	border.bordercolor_dis = elem.GetBorderColorDis();
+	border.bordercolor_act = elem.GetBorderColorAct();
+	border.corner_radius = elem.GetCornerRadius();
+	border.border_width = elem.GetBorderWidth();
+	file.Write(&border, sizeof(border));
+
+	// 2e) v11: funcs.* и имена кастомных обработчиков.
+	GuipElementFuncsV11 funcs;
+	funcs.call_paint = (UINT8)elem.GetCallPaint();
+	funcs.call_process = (UINT8)elem.GetCallProcess();
+	funcs.call_press = (UINT8)elem.GetCallPress();
+	funcs.call_longpress = (UINT8)elem.GetCallLongpress();
+	file.Write(&funcs, sizeof(funcs));
+	if (!WriteUtf8String(file, elem.GetCustomCallPaintName()))
+		return FALSE;
+	if (!WriteUtf8String(file, elem.GetCustomCallProcessName()))
+		return FALSE;
+	if (!WriteUtf8String(file, elem.GetCustomCallPressName()))
+		return FALSE;
+	if (!WriteUtf8String(file, elem.GetCustomCallLongpressName()))
+		return FALSE;
+
+	// 2f) v12: childscreen — имя экрана проекта (UTF-8, пусто → NULL).
+	if (!WriteUtf8String(file, elem.GetChildScreenName()))
+		return FALSE;
+
 	// 3) Строки: текст и BMP-фоны по состояниям (порядок важен при чтении).
 	if (!WriteUtf8String(file, elem.GetTextUtf8()))
 		return FALSE;
@@ -221,6 +381,68 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, Gu
 		elem.SetElementName(elemName);
 	}
 
+	// 2d) v9+: цвета рамки; v10+ — ещё corner_radius и border_width.
+	if (formatVersion >= 10)
+	{
+		GuipElementBorderV10 border;
+		if (file.Read(&border, sizeof(border)) != sizeof(border))
+			return FALSE;
+		elem.SetBorderColorEn(border.bordercolor_en);
+		elem.SetBorderColorPress(border.bordercolor_press);
+		elem.SetBorderColorDis(border.bordercolor_dis);
+		elem.SetBorderColorAct(border.bordercolor_act);
+		elem.SetCornerRadius(border.corner_radius);
+		elem.SetBorderWidth(border.border_width);
+	}
+	else if (formatVersion >= 9)
+	{
+		GuipElementBorderV9 border;
+		if (file.Read(&border, sizeof(border)) != sizeof(border))
+			return FALSE;
+		elem.SetBorderColorEn(border.bordercolor_en);
+		elem.SetBorderColorPress(border.bordercolor_press);
+		elem.SetBorderColorDis(border.bordercolor_dis);
+		elem.SetBorderColorAct(border.bordercolor_act);
+	}
+
+	// 2e) v11+: funcs.*; в v10 и ниже — дефолты конструктора GuElement.
+	if (formatVersion >= 11)
+	{
+		GuipElementFuncsV11 funcs;
+		if (file.Read(&funcs, sizeof(funcs)) != sizeof(funcs))
+			return FALSE;
+		if (funcs.call_paint < GuElementFunc_Count)
+			elem.SetCallPaint((GuElementFuncKind)funcs.call_paint);
+		if (funcs.call_process < GuElementFunc_Count)
+			elem.SetCallProcess((GuElementFuncKind)funcs.call_process);
+		if (funcs.call_press < GuElementFunc_Count)
+			elem.SetCallPress((GuElementFuncKind)funcs.call_press);
+		if (funcs.call_longpress < GuElementFunc_Count)
+			elem.SetCallLongpress((GuElementFuncKind)funcs.call_longpress);
+		CString namePaint, nameProcess, namePress, nameLong;
+		if (!ReadUtf8String(file, namePaint))
+			return FALSE;
+		if (!ReadUtf8String(file, nameProcess))
+			return FALSE;
+		if (!ReadUtf8String(file, namePress))
+			return FALSE;
+		if (!ReadUtf8String(file, nameLong))
+			return FALSE;
+		elem.SetCustomCallPaintName(namePaint);
+		elem.SetCustomCallProcessName(nameProcess);
+		elem.SetCustomCallPressName(namePress);
+		elem.SetCustomCallLongpressName(nameLong);
+	}
+
+	// 2f) v12+: childscreen; в v11 и ниже — пусто (NULL).
+	if (formatVersion >= 12)
+	{
+		CString childScreen;
+		if (!ReadUtf8String(file, childScreen))
+			return FALSE;
+		elem.SetChildScreenName(childScreen);
+	}
+
 	// 3) Строки в том же порядке, в каком их пишет WriteElementV3.
 	CString text;
 	CString bgEn, bgPress, bgDis, bgAct;
@@ -239,6 +461,15 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, Gu
 	elem.SetBgImagePress(bgPress);
 	elem.SetBgImageDis(bgDis);
 	elem.SetBgImageAct(bgAct);
+
+	if (formatVersion < 9)
+		elem.SyncBorderColorsFromBack();
+	if (formatVersion < 10)
+	{
+		elem.SetCornerRadius(3);
+		elem.SetBorderWidth(1);
+	}
+
 	return TRUE;
 }
 
@@ -336,6 +567,9 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 		file.Write(&gridSnap, sizeof(gridSnap));
 		file.Write(&gridVisible, sizeof(gridVisible));
 
+		if (!WriteProjectConfigV14(file, project.GetTguiConfig()))
+			return FALSE;
+
 		for (UINT32 s = 0; s < header.screenCount; ++s)
 		{
 			const GuScreen* scr = project.GetScreen(s);
@@ -344,7 +578,7 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 			// Имя экрана (UTF-8) и количество элементов.
 			if (!WriteUtf8String(file, scr->GetName()))
 				return FALSE;
-			if (!WriteScreenV8(file, *scr))
+			if (!WriteScreenBlock(file, *scr))
 				return FALSE;
 
 			const UINT32 elemCount = (UINT32)scr->GetElementCount();
@@ -364,7 +598,7 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 	return TRUE;
 }
 
-// Загрузить проект из файла .guip. Понимает v1..v8.
+// Загрузить проект из файла .guip. Понимает v1..v14.
 // Возвращает TRUE при успехе; при любой ошибке — FALSE (проект может быть частично изменён).
 BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 {
@@ -437,6 +671,14 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 		gridVisible = (gridVisibleField != 0);
 	}
 	project.SetEditorSettings(gridSize, gridSnap, gridVisible);
+
+	if (header.formatVersion >= 14)
+	{
+		if (!ReadProjectConfigV14(file, project.GetTguiConfig()))
+			return FALSE;
+	}
+	else
+		project.GetTguiConfig().ApplyFirmwareDefaults();
 
 	// 3) Экраны: имя, количество элементов, сами элементы.
 	std::vector<GuScreen> screens;

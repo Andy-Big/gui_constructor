@@ -91,6 +91,10 @@ public:
 	INT8 GetGroupId() const { return m_groupId; }		// группа радиокнопок (-1/0 — нет)
 	void SetGroupId(INT8 id);
 
+	// childscreen в TG_BUTTON: имя экрана проекта (пусто → NULL в export); parentscreen — при Init.
+	const CString& GetChildScreenName() const { return m_childScreenName; }
+	void SetChildScreenName(const CString& screenName) { m_childScreenName = screenName; }
+
 	// Цвета текста для состояний en / press / dis / act (RGB565).
 	UINT16 GetTextColorEn() const { return m_textColorEn; }
 	UINT16 GetTextColorPress() const { return m_textColorPress; }
@@ -110,6 +114,44 @@ public:
 	void SetBackColorPress(UINT16 c) { m_backColorPress = c; }
 	void SetBackColorDis(UINT16 c) { m_backColorDis = c; }
 	void SetBackColorAct(UINT16 c) { m_backColorAct = c; }
+
+	// Цвета рамки (btnbordercolor_* в TG_BUTTON), RGB565 по состояниям.
+	UINT16 GetBorderColorEn() const { return m_borderColorEn; }
+	UINT16 GetBorderColorPress() const { return m_borderColorPress; }
+	UINT16 GetBorderColorDis() const { return m_borderColorDis; }
+	UINT16 GetBorderColorAct() const { return m_borderColorAct; }
+	void SetBorderColorEn(UINT16 c) { m_borderColorEn = c; }
+	void SetBorderColorPress(UINT16 c) { m_borderColorPress = c; }
+	void SetBorderColorDis(UINT16 c) { m_borderColorDis = c; }
+	void SetBorderColorAct(UINT16 c) { m_borderColorAct = c; }
+	// Скопировать цвета рамки из цветов фона (дефолт нового элемента и загрузка .guip < v9).
+	void SyncBorderColorsFromBack();
+
+	// Радиус скругления углов и толщина границы внутрь position (TG_BUTTON, px).
+	UINT16 GetCornerRadius() const { return m_cornerRadius; }
+	UINT16 GetBorderWidth() const { return m_borderWidth; }
+	void SetCornerRadius(UINT16 radiusPx) { m_cornerRadius = radiusPx; }
+	void SetBorderWidth(UINT16 widthPx) { m_borderWidth = widthPx; }
+
+	// Обработчики TG_BUTTON::funcs (режим + имя при GuElementFunc_Custom).
+	GuElementFuncKind GetCallPaint() const { return m_callPaint; }
+	GuElementFuncKind GetCallProcess() const { return m_callProcess; }
+	GuElementFuncKind GetCallPress() const { return m_callPress; }
+	GuElementFuncKind GetCallLongpress() const { return m_callLongpress; }
+	// Для paint/process значения Next/Prev экрана не допускаются.
+	void SetCallPaint(GuElementFuncKind kind);
+	void SetCallProcess(GuElementFuncKind kind);
+	void SetCallPress(GuElementFuncKind kind);
+	void SetCallLongpress(GuElementFuncKind kind);
+
+	const CString& GetCustomCallPaintName() const { return m_customCallPaintName; }
+	const CString& GetCustomCallProcessName() const { return m_customCallProcessName; }
+	const CString& GetCustomCallPressName() const { return m_customCallPressName; }
+	const CString& GetCustomCallLongpressName() const { return m_customCallLongpressName; }
+	void SetCustomCallPaintName(const CString& name) { m_customCallPaintName = name; }
+	void SetCustomCallProcessName(const CString& name) { m_customCallProcessName = name; }
+	void SetCustomCallPressName(const CString& name) { m_customCallPressName = name; }
+	void SetCustomCallLongpressName(const CString& name) { m_customCallLongpressName = name; }
 
 	// Пути к BMP-файлам фона по состояниям (в .guip пока хранится путь, не сам BMP).
 	const CString& GetBgImageEn() const { return m_bgImageEn; }
@@ -132,6 +174,7 @@ public:
 	// Цвета и BMP для заданного визуального состояния (маппинг на поля tgui en/press/dis/act).
 	UINT16 GetTextColorForVisualState(GuVisualState state) const;
 	UINT16 GetBackColorForVisualState(GuVisualState state) const;
+	UINT16 GetBorderColorForVisualState(GuVisualState state) const;
 	const CString& GetBgImageForVisualState(GuVisualState state) const;
 
 private:
@@ -155,6 +198,7 @@ private:
 
 	UINT8 m_buttonId;			// button_id для tgui (0 — не кнопка)
 	INT8  m_groupId;			// group_id радиогруппы (0 — вне группы)
+	CString m_childScreenName;	// childscreen: имя целевого экрана (UTF-8 в .guip v12+)
 
 	UINT16 m_textColorEn;		// цвет текста, состояние Enabled
 	UINT16 m_textColorPress;	// цвет текста, состояние Pressed
@@ -164,6 +208,12 @@ private:
 	UINT16 m_backColorPress;	// цвет фона, состояние Pressed
 	UINT16 m_backColorDis;		// цвет фона, состояние Disabled
 	UINT16 m_backColorAct;		// цвет фона, состояние Active
+	UINT16 m_borderColorEn;		// цвет рамки, состояние Enabled
+	UINT16 m_borderColorPress;	// цвет рамки, состояние Pressed
+	UINT16 m_borderColorDis;	// цвет рамки, состояние Disabled
+	UINT16 m_borderColorAct;	// цвет рамки, состояние Active
+	UINT16 m_cornerRadius;		// corner_radius: радиус углов, px
+	UINT16 m_borderWidth;		// border_width: толщина границы внутрь position, px
 
 	CString m_bgImageEn;		// BMP-фон, состояние Enabled
 	CString m_bgImagePress;		// BMP-фон, состояние Pressed
@@ -171,4 +221,13 @@ private:
 	CString m_bgImageAct;		// BMP-фон, состояние Active
 
 	CString m_elementName;		// имя элемента на экране (UTF-8 в .guip v7+)
+
+	GuElementFuncKind m_callPaint;			// funcs._call_paint
+	GuElementFuncKind m_callProcess;		// funcs._call_process
+	GuElementFuncKind m_callPress;			// funcs._call_press
+	GuElementFuncKind m_callLongpress;		// funcs._call_longpress
+	CString m_customCallPaintName;			// имя при GuElementFunc_Custom (UTF-8 в export)
+	CString m_customCallProcessName;
+	CString m_customCallPressName;
+	CString m_customCallLongpressName;
 };

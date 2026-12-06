@@ -34,6 +34,9 @@ enum GuPropUiId
 	GuPropUi_BackColorPress,
 	GuPropUi_BackColorDis,
 	GuPropUi_BackColorAct,
+	GuPropUi_BorderGroup,	// группа «Граница»
+	GuPropUi_CornerRadius,	// радиус скругления углов, px
+	GuPropUi_BorderWidth,	// толщина границы внутрь, px
 	GuPropUi_BmpGroup,		// (не используется как группа)
 	GuPropUi_BmpImageEn,	// «Изображение Enabled»
 	GuPropUi_BmpImagePress,
@@ -53,8 +56,27 @@ enum GuPropUiId
 	GuPropUi_ScreenTextColor,	// цвет текста экрана
 	GuPropUi_ScreenBackColor,	// цвет фона экрана
 	GuPropUi_ScreenBgImage,		// фоновое изображение экрана
-	GuPropUi_ScreenCustomProcess,	// имя кастомного _process
-	GuPropUi_ScreenCustomProcessDesc,
+	GuPropUi_PrevScreen,			// «Род. экран» (TG_SCREEN::prevscreen)
+	GuPropUi_ConfigRoot,			// корень дерева «Настройки GUI»
+	GuPropUi_ConfigScreenGroup,	// дефолты экрана (TG_CONFIG scr*)
+	GuPropUi_ConfigButtonGroup,	// дефолты элементов (TG_CONFIG btn*)
+	GuPropUi_ConfigMsgBoxGroup,	// message box (TG_CONFIG mb_*)
+	GuPropUi_ConfigMbTextFont,		// mb_text_font
+	GuPropUi_ConfigMbTextColor,		// mb_text_color
+	GuPropUi_ConfigMbBoxBackColor,	// mb_box_backcolor
+	GuPropUi_ConfigMbCaptFont,		// mb_capt_font
+	GuPropUi_ConfigMbCaptTextColor,	// mb_capt_textcolor
+	GuPropUi_ConfigMbCaptBackColor,	// mb_capt_backcolor
+	GuPropUi_FuncsGroup,			// группа «Функции»
+	GuPropUi_FuncPaint,				// «Отрисовка» (_call_paint)
+	GuPropUi_FuncProcess,			// «Работа» (_call_process)
+	GuPropUi_FuncPress,				// «Нажатие» (_call_press)
+	GuPropUi_FuncLongpress,			// «Удержание» (_call_longpress)
+	GuPropUi_FuncCustomName,		// «Имя функции» (при «Своя»)
+	GuPropUi_FuncCustomNameDesc,
+	GuPropUi_OtherGroup,			// группа «Другое» (button_id, group_id, childscreen)
+	GuPropUi_ChildScreen,			// «Дочерний экран» (TG_BUTTON::childscreen)
+	GuPropUi_ChildScreenNone,		// пункт «Нет» в списке экранов
 };
 
 // Вернуть текст подписи; для неизвестного id — пустая строка.
@@ -85,6 +107,9 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_BACK_COLOR_PRESS    GuPropUiStr(GuPropUi_BackColorPress)
 #define GU_PROP_STR_BACK_COLOR_DIS      GuPropUiStr(GuPropUi_BackColorDis)
 #define GU_PROP_STR_BACK_COLOR_ACT      GuPropUiStr(GuPropUi_BackColorAct)
+#define GU_PROP_STR_BORDER_GROUP    GuPropUiStr(GuPropUi_BorderGroup)
+#define GU_PROP_STR_CORNER_RADIUS   GuPropUiStr(GuPropUi_CornerRadius)
+#define GU_PROP_STR_BORDER_WIDTH    GuPropUiStr(GuPropUi_BorderWidth)
 #define GU_PROP_STR_BMP_GROUP       GuPropUiStr(GuPropUi_BmpGroup)
 #define GU_PROP_STR_BMP_IMAGE_EN        GuPropUiStr(GuPropUi_BmpImageEn)
 #define GU_PROP_STR_BMP_IMAGE_PRESS      GuPropUiStr(GuPropUi_BmpImagePress)
@@ -104,5 +129,24 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_SCREEN_TEXT_COLOR   GuPropUiStr(GuPropUi_ScreenTextColor)
 #define GU_PROP_STR_SCREEN_BACK_COLOR   GuPropUiStr(GuPropUi_ScreenBackColor)
 #define GU_PROP_STR_SCREEN_BG_IMAGE     GuPropUiStr(GuPropUi_ScreenBgImage)
-#define GU_PROP_STR_SCREEN_CUSTOM_PROCESS GuPropUiStr(GuPropUi_ScreenCustomProcess)
-#define GU_PROP_STR_SCREEN_CUSTOM_PROCESS_DESC GuPropUiStr(GuPropUi_ScreenCustomProcessDesc)
+#define GU_PROP_STR_PREV_SCREEN         GuPropUiStr(GuPropUi_PrevScreen)
+#define GU_PROP_STR_CONFIG_ROOT           GuPropUiStr(GuPropUi_ConfigRoot)
+#define GU_PROP_STR_CONFIG_SCREEN_GROUP   GuPropUiStr(GuPropUi_ConfigScreenGroup)
+#define GU_PROP_STR_CONFIG_BUTTON_GROUP   GuPropUiStr(GuPropUi_ConfigButtonGroup)
+#define GU_PROP_STR_CONFIG_MSGBOX_GROUP   GuPropUiStr(GuPropUi_ConfigMsgBoxGroup)
+#define GU_PROP_STR_CONFIG_MB_TEXT_FONT   GuPropUiStr(GuPropUi_ConfigMbTextFont)
+#define GU_PROP_STR_CONFIG_MB_TEXT_COLOR  GuPropUiStr(GuPropUi_ConfigMbTextColor)
+#define GU_PROP_STR_CONFIG_MB_BOX_BACK    GuPropUiStr(GuPropUi_ConfigMbBoxBackColor)
+#define GU_PROP_STR_CONFIG_MB_CAPT_FONT   GuPropUiStr(GuPropUi_ConfigMbCaptFont)
+#define GU_PROP_STR_CONFIG_MB_CAPT_TEXT   GuPropUiStr(GuPropUi_ConfigMbCaptTextColor)
+#define GU_PROP_STR_CONFIG_MB_CAPT_BACK   GuPropUiStr(GuPropUi_ConfigMbCaptBackColor)
+#define GU_PROP_STR_FUNCS_GROUP           GuPropUiStr(GuPropUi_FuncsGroup)
+#define GU_PROP_STR_FUNC_PAINT            GuPropUiStr(GuPropUi_FuncPaint)
+#define GU_PROP_STR_FUNC_PROCESS          GuPropUiStr(GuPropUi_FuncProcess)
+#define GU_PROP_STR_FUNC_PRESS            GuPropUiStr(GuPropUi_FuncPress)
+#define GU_PROP_STR_FUNC_LONGPRESS        GuPropUiStr(GuPropUi_FuncLongpress)
+#define GU_PROP_STR_FUNC_CUSTOM_NAME      GuPropUiStr(GuPropUi_FuncCustomName)
+#define GU_PROP_STR_FUNC_CUSTOM_NAME_DESC GuPropUiStr(GuPropUi_FuncCustomNameDesc)
+#define GU_PROP_STR_OTHER_GROUP           GuPropUiStr(GuPropUi_OtherGroup)
+#define GU_PROP_STR_CHILD_SCREEN          GuPropUiStr(GuPropUi_ChildScreen)
+#define GU_PROP_STR_CHILD_SCREEN_NONE     GuPropUiStr(GuPropUi_ChildScreenNone)

@@ -146,3 +146,31 @@ LPCTSTR GuVisualStateDisplayName(GuVisualState state);
 
 // Разобрать имя состояния из панели свойств; при успехе заполняет outState.
 BOOL GuParseVisualStateName(LPCTSTR name, GuVisualState& outState);
+
+// Привязка обработчика TG_BUTTON::funcs.* в редакторе (значения пишутся в .guip v11).
+enum GuElementFuncKind
+{
+	GuElementFunc_None = 0,			// NULL в прошивке
+	GuElementFunc_Default,			// _tgui_DefaultButtonPaint / _tgui_DefaultButtonProcess
+	GuElementFunc_NextScreen,		// (pressfunc)BTNA_GOCHILDSCR
+	GuElementFunc_PrevScreen,		// (pressfunc)BTNA_GOPREVSCR
+	GuElementFunc_Custom,			// имя функции в tgui_*screenfuncs (UTF-8 в .guip)
+	GuElementFunc_Count
+};
+
+// Подпись пункта выпадающего списка «Функции» (навигация — только press/longpress).
+LPCTSTR GuElementFuncKindDisplayName(GuElementFuncKind kind, BOOL includeNavigation);
+
+// Разобрать выбор из списка; includeNavigation=FALSE отвергает «След./Пред. экран».
+BOOL GuParseElementFuncKindName(LPCTSTR name, BOOL includeNavigation, GuElementFuncKind& outKind);
+
+// Привязка funcs._callpaint / funcs._process экрана (только Default / Custom).
+enum GuScreenFuncKind
+{
+	GuScreenFunc_Default = 0,
+	GuScreenFunc_Custom = 1,
+	GuScreenFunc_Count
+};
+
+LPCTSTR GuScreenFuncKindDisplayName(GuScreenFuncKind kind);
+BOOL GuParseScreenFuncKindName(LPCTSTR name, GuScreenFuncKind& outKind);

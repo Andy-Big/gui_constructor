@@ -5,6 +5,10 @@
 
 #pragma once
 
+#include "../model/GuTypes.h"
+
+class GuTguiConfig;
+
 class CGuPropertyGridListProperty;
 class GuScreen;
 class GuProject;
@@ -19,14 +23,14 @@ public:
 	BOOL Create(DWORD dwStyle, const RECT& rect, CWnd* pParentWnd, UINT nID);
 	// Перестроить список свойств по выделению элемента или активному экрану.
 	void RefreshFromSelection();
+	// Обновить X/Y/Ш/В в уже открытой панели (move/resize на холсте, без RemoveAll).
+	void SyncGridGeometryFromElement();
 
 protected:
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnSize(UINT nType, int cx, int cy);
 	// Уведомление property grid об изменении значения — применить к модели.
 	afx_msg LRESULT OnPropertyChanged(WPARAM wParam, LPARAM lParam);
-	// Отложенное перестроение панели (нельзя удалять свойства внутри их уведомления).
-	afx_msg LRESULT OnDeferredRebuild(WPARAM wParam, LPARAM lParam);
 	DECLARE_MESSAGE_MAP()
 
 private:
@@ -50,6 +54,7 @@ private:
 		PropAlignV,				// вертикальное выравнивание текста
 		PropButtonId,			// button_id tgui
 		PropGroupId,			// group_id радиогруппы
+		PropChildScreen,		// childscreen: имя экрана проекта
 		PropTextColorEn,		// цвет текста, Enabled
 		PropTextColorPress,		// цвет текста, Pressed
 		PropTextColorDis,		// цвет текста, Disabled
@@ -62,6 +67,20 @@ private:
 		PropBgImagePress,		// BMP-фон, Pressed
 		PropBgImageDis,			// BMP-фон, Disabled
 		PropBgImageAct,			// BMP-фон, Active
+		PropBorderColorEn,		// цвет рамки, Enabled
+		PropBorderColorPress,	// цвет рамки, Pressed
+		PropBorderColorDis,		// цвет рамки, Disabled
+		PropBorderColorAct,		// цвет рамки, Active
+		PropCornerRadius,		// corner_radius, px
+		PropBorderWidth,		// border_width, px
+		PropCallPaint,			// funcs._call_paint (GuElementFuncKind)
+		PropCallProcess,		// funcs._call_process
+		PropCallPress,			// funcs._call_press
+		PropCallLongpress,		// funcs._call_longpress
+		PropCustomCallPaint,	// имя при «Своя» для paint
+		PropCustomCallProcess,
+		PropCustomCallPress,
+		PropCustomCallLongpress,
 		PropDesignPreviewState,	// «Состояние отображения» (группа «Дизайн», .guip v6+)
 		PropDesignLocked,		// «Зафиксирован» (.guip v6+)
 		PropDesignElementName,	// «Имя» элемента (.guip v7+)
@@ -70,15 +89,49 @@ private:
 		PropScreenTextColor,	// цвет текста экрана (RGB565)
 		PropScreenFont,			// шрифт экрана по умолчанию
 		PropScreenBgImage,		// BMP фона экрана
-		PropScreenCustomProcess,// имя кастомного funcs._process
+		PropScreenCallPaint,		// funcs._callpaint (GuScreenFuncKind)
+		PropScreenCallProcess,		// funcs._process
+		PropScreenCustomCallPaint,	// имя при «Своя» для _callpaint
+		PropScreenCustomCallProcess,
+		PropScreenPrevScreen,		// prevscreen: имя экрана проекта
+
+		// GuTguiConfig (TG_CONFIG), узел «Настройки GUI».
+		PropCfgScrTextColor = 200,
+		PropCfgScrBackColor,
+		PropCfgScrFont,
+		PropCfgBtnTextEn,
+		PropCfgBtnTextPress,
+		PropCfgBtnTextDis,
+		PropCfgBtnTextAct,
+		PropCfgBtnBackEn,
+		PropCfgBtnBackPress,
+		PropCfgBtnBackDis,
+		PropCfgBtnBackAct,
+		PropCfgBtnBorderEn,
+		PropCfgBtnBorderPress,
+		PropCfgBtnBorderDis,
+		PropCfgBtnBorderAct,
+		PropCfgBtnFont,
+		PropCfgBtnCornerRadius,
+		PropCfgBtnBorderWidth,
+		PropCfgMbTextFont,
+		PropCfgMbCaptFont,
+		PropCfgMbTextColor,
+		PropCfgMbBoxBackColor,
+		PropCfgMbCaptTextColor,
+		PropCfgMbCaptBackColor,
 	};
 
-	// Полностью пересоздать содержимое property grid по выделению или экрану.
+	// Полностью пересоздать дерево свойств (смена выделения, загрузка .guip).
+	// Обычные правки значений модель принимает без перестроения — см. SyncGrid*.
 	void RebuildGrid();
 	// Построить свойства активного экрана (когда элемент не выделен).
 	void RebuildScreenGrid(const GuScreen* scr);
+	// Построить свойства TG_CONFIG (узел «Настройки GUI»).
+	void RebuildProjectConfigGrid(const GuTguiConfig& cfg);
 	// Применить изменение свойства активного экрана.
 	BOOL ApplyScreenPropertyChange(CMFCPropertyGridProperty* pProp, GuScreen* scr, GuProject& project);
+	BOOL ApplyProjectConfigPropertyChange(CMFCPropertyGridProperty* pProp, GuProject& project);
 	// Применить изменившееся свойство к модели.
 	// Возвращает TRUE, если изменение принято и нужно перерисовать холст/статус.
 	BOOL ApplyPropertyChange(CMFCPropertyGridProperty* pProp);
@@ -98,7 +151,30 @@ private:
 	// Свойство со списком: клик по всей ячейке значения открывает выпадающий список.
 	static CGuPropertyGridListProperty* NewListProperty(
 		LPCTSTR name, const COleVariant& value, LPCTSTR desc, GuPropId id);
+	// Строки группы «Функции» (funcs._call_*).
+	CMFCPropertyGridProperty* AddElementFuncCombo(
+		LPCTSTR label, GuElementFuncKind current, BOOL withNavigation, GuPropId id);
+	CMFCPropertyGridProperty* AddElementFuncCustomName(
+		LPCTSTR suffixLabel, const CString& value, BOOL enabled, GuPropId id);
+	// Строки группы «Функции» экрана (funcs._callpaint / _process).
+	CMFCPropertyGridProperty* AddScreenFuncCombo(
+		LPCTSTR label, GuScreenFuncKind current, GuPropId id);
 
 	CMFCPropertyGridCtrl m_wndPropGrid;	// сам список свойств (дочернее окно панели)
 	BOOL m_refreshing;					// TRUE — идёт перестроение, изменения игнорируются
+	// Свернутые группы property grid (ключ — имя группы, для вложенных «родитель|…|имя»).
+	CMap<CString, LPCTSTR, BOOL, BOOL> m_collapsedGroups;
+
+	// Запомнить Expand(FALSE) перед RemoveAll; восстановить после построения.
+	void SaveGroupExpandState();
+	void RestoreGroupExpandState();
+
+	// Найти существующую строку property grid по GuPropId (без пересоздания дерева).
+	CMFCPropertyGridProperty* FindPropertyById(GuPropId id) const;
+	// Включить/выключить строки после смены «Зафиксирован», «Весь элемент», «Своя» в «Функции».
+	void SyncGridAfterDesignLockChange(BOOL locked);
+	void SyncGridTextRectFields(const class GuElement* elem);
+	void SyncGridFuncCustomFields(const class GuElement* elem);
+	void SyncGridScreenFuncCustomFields(const GuScreen* scr);
+	void RefreshGridLayout();
 };

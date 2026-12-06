@@ -1,7 +1,8 @@
 ﻿// GuPropertiesPane.cpp : панель свойств элемента на базе CMFCPropertyGridCtrl.
 //
 // Схема работы:
-//   RebuildGrid()        — построить строки по элементу или активному экрану;
+//   RebuildGrid()        — только смена контекста (выделение, загрузка проекта);
+//   SyncGrid*()          — точечное enable/значения без RemoveAll;
 //   OnPropertyChanged()  — пользователь изменил значение;
 //   ApplyPropertyChange()— записать значение в модель и пометить проект изменённым;
 //   затем холст и статусбар перерисовываются через CMainFrame.
@@ -14,7 +15,9 @@
 #include "../model/GuProject.h"
 #include "../model/GuElement.h"
 #include "../model/GuScreen.h"
+#include "../model/GuTguiConfig.h"
 #include "../model/GuRgb565.h"
+#include "../model/GuTypes.h"
 #include "../MainFrm.h"
 
 // BOOL для чекбоксов property grid (MFC ожидает VT_BOOL, не C++ bool в variant).
@@ -32,11 +35,203 @@ CGuPropertiesPane::CGuPropertiesPane()
 {
 }
 
+// Рекурсивно сохранить свёрнутые группы (ключ pathPrefix|GetName()).
+static void SaveGroupExpandStateRecurse(
+	CMFCPropertyGridProperty* pProp, CString pathPrefix, CMap<CString, LPCTSTR, BOOL, BOOL>& collapsed)
+{
+	if (pProp == NULL)
+		return;
+	if (!pProp->IsGroup())
+		return;
+
+	CString key = pathPrefix;
+	if (!key.IsEmpty())
+		key += _T("|");
+	key += pProp->GetName();
+
+	if (!pProp->IsExpanded())
+		collapsed.SetAt(key, TRUE);
+	else
+		collapsed.RemoveKey(key);
+
+	for (int i = 0; i < pProp->GetSubItemsCount(); ++i)
+		SaveGroupExpandStateRecurse(pProp->GetSubItem(i), key, collapsed);
+}
+
+// Применить сохранённое состояние свёрнутости к построенному дереву свойств.
+static void RestoreGroupExpandStateRecurse(
+	CMFCPropertyGridProperty* pProp, CString pathPrefix, const CMap<CString, LPCTSTR, BOOL, BOOL>& collapsed)
+{
+	if (pProp == NULL)
+		return;
+	if (!pProp->IsGroup())
+		return;
+
+	CString key = pathPrefix;
+	if (!key.IsEmpty())
+		key += _T("|");
+	key += pProp->GetName();
+
+	BOOL isCollapsed = FALSE;
+	if (collapsed.Lookup(key, isCollapsed) && isCollapsed)
+		pProp->Expand(FALSE);
+
+	for (int i = 0; i < pProp->GetSubItemsCount(); ++i)
+		RestoreGroupExpandStateRecurse(pProp->GetSubItem(i), key, collapsed);
+}
+
+void CGuPropertiesPane::SaveGroupExpandState()
+{
+	if (!m_wndPropGrid.GetSafeHwnd())
+		return;
+	for (int i = 0; i < m_wndPropGrid.GetPropertyCount(); ++i)
+		SaveGroupExpandStateRecurse(m_wndPropGrid.GetProperty(i), CString(), m_collapsedGroups);
+}
+
+void CGuPropertiesPane::RestoreGroupExpandState()
+{
+	if (!m_wndPropGrid.GetSafeHwnd())
+		return;
+	for (int i = 0; i < m_wndPropGrid.GetPropertyCount(); ++i)
+		RestoreGroupExpandStateRecurse(m_wndPropGrid.GetProperty(i), CString(), m_collapsedGroups);
+	m_wndPropGrid.AdjustLayout();
+}
+
+// Рекурсивный поиск свойства по SetData(GuPropId).
+static CMFCPropertyGridProperty* FindPropertyByIdRecurse(
+	CMFCPropertyGridProperty* pProp, DWORD_PTR propId)
+{
+	if (pProp == NULL)
+		return NULL;
+	if (pProp->GetData() == propId)
+		return pProp;
+	for (int i = 0; i < pProp->GetSubItemsCount(); ++i)
+	{
+		CMFCPropertyGridProperty* pFound = FindPropertyByIdRecurse(pProp->GetSubItem(i), propId);
+		if (pFound != NULL)
+			return pFound;
+	}
+	return NULL;
+}
+
+CMFCPropertyGridProperty* CGuPropertiesPane::FindPropertyById(GuPropId id) const
+{
+	if (!m_wndPropGrid.GetSafeHwnd())
+		return NULL;
+	const DWORD_PTR propId = (DWORD_PTR)id;
+	for (int i = 0; i < m_wndPropGrid.GetPropertyCount(); ++i)
+	{
+		CMFCPropertyGridProperty* pFound =
+			FindPropertyByIdRecurse(m_wndPropGrid.GetProperty(i), propId);
+		if (pFound != NULL)
+			return pFound;
+	}
+	return NULL;
+}
+
+void CGuPropertiesPane::RefreshGridLayout()
+{
+	if (m_wndPropGrid.GetSafeHwnd())
+	{
+		m_wndPropGrid.AdjustLayout();
+		m_wndPropGrid.Invalidate();
+	}
+}
+
+// Блокировка элемента: всё кроме группы «Дизайн» только для чтения.
+void CGuPropertiesPane::SyncGridAfterDesignLockChange(BOOL locked)
+{
+	const CString designName = GU_PROP_STR_DESIGN_GROUP;
+	for (int i = 0; i < m_wndPropGrid.GetPropertyCount(); ++i)
+	{
+		CMFCPropertyGridProperty* pTop = m_wndPropGrid.GetProperty(i);
+		if (pTop == NULL)
+			continue;
+		if (pTop->GetName() == designName)
+			continue;
+		SetPropertyTreeEnabled(pTop, locked ? FALSE : TRUE);
+	}
+	RefreshGridLayout();
+}
+
+// «Весь элемент»: X/Y/Ш/В области текста включаются только в ручном режиме.
+void CGuPropertiesPane::SyncGridTextRectFields(const GuElement* elem)
+{
+	if (elem == NULL)
+		return;
+	const BOOL full = elem->GetTextFullElement();
+	const GuPropId ids[] = { PropTextX, PropTextY, PropTextW, PropTextH };
+	const int values[] = {
+		elem->GetTextX(),
+		elem->GetTextY(),
+		elem->GetTextWidth(),
+		elem->GetTextHeight(),
+	};
+	for (int i = 0; i < 4; ++i)
+	{
+		CMFCPropertyGridProperty* p = FindPropertyById(ids[i]);
+		if (p == NULL)
+			continue;
+		p->Enable(full ? FALSE : TRUE);
+		CString s;
+		s.Format(_T("%d"), values[i]);
+		p->SetValue((_variant_t)s);
+	}
+	RefreshGridLayout();
+}
+
+// «Своя» в «Функции»: поля имён активны только для соответствующего обработчика.
+void CGuPropertiesPane::SyncGridFuncCustomFields(const GuElement* elem)
+{
+	if (elem == NULL)
+		return;
+	struct Row
+	{
+		GuPropId id;
+		BOOL enabled;
+	};
+	const Row rows[] = {
+		{ PropCustomCallPaint, elem->GetCallPaint() == GuElementFunc_Custom },
+		{ PropCustomCallProcess, elem->GetCallProcess() == GuElementFunc_Custom },
+		{ PropCustomCallPress, elem->GetCallPress() == GuElementFunc_Custom },
+		{ PropCustomCallLongpress, elem->GetCallLongpress() == GuElementFunc_Custom },
+	};
+	for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i)
+	{
+		CMFCPropertyGridProperty* p = FindPropertyById(rows[i].id);
+		if (p != NULL)
+			SetPropertyTreeEnabled(p, rows[i].enabled);
+	}
+	RefreshGridLayout();
+}
+
+// «Своя» в «Функции» экрана: имена активны только для paint/process с режимом Custom.
+void CGuPropertiesPane::SyncGridScreenFuncCustomFields(const GuScreen* scr)
+{
+	if (scr == NULL)
+		return;
+	struct Row
+	{
+		GuPropId id;
+		BOOL enabled;
+	};
+	const Row rows[] = {
+		{ PropScreenCustomCallPaint, scr->GetCallPaintKind() == GuScreenFunc_Custom },
+		{ PropScreenCustomCallProcess, scr->GetCallProcessKind() == GuScreenFunc_Custom },
+	};
+	for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i)
+	{
+		CMFCPropertyGridProperty* p = FindPropertyById(rows[i].id);
+		if (p != NULL)
+			SetPropertyTreeEnabled(p, rows[i].enabled);
+	}
+	RefreshGridLayout();
+}
+
 BEGIN_MESSAGE_MAP(CGuPropertiesPane, CWnd)
 	ON_WM_CREATE()
 	ON_WM_SIZE()
 	ON_REGISTERED_MESSAGE(AFX_WM_PROPERTY_CHANGED, &CGuPropertiesPane::OnPropertyChanged)
-	ON_MESSAGE(WM_APP + 1, &CGuPropertiesPane::OnDeferredRebuild)
 END_MESSAGE_MAP()
 
 // Создать окно панели без заголовка; внутрь в OnCreate вложится property grid.
@@ -142,6 +337,54 @@ CGuPropertyGridListProperty* CGuPropertiesPane::NewListProperty(
 	return p;
 }
 
+CMFCPropertyGridProperty* CGuPropertiesPane::AddScreenFuncCombo(
+	LPCTSTR label, GuScreenFuncKind current, GuPropId id)
+{
+	CGuPropertyGridListProperty* p = NewListProperty(
+		label,
+		(_variant_t)GuScreenFuncKindDisplayName(current),
+		_T(""),
+		id);
+	for (int i = 0; i < GuScreenFunc_Count; ++i)
+		AddComboOption(p, GuScreenFuncKindDisplayName((GuScreenFuncKind)i));
+	SetListOnlyProperty(p);
+	return p;
+}
+
+CMFCPropertyGridProperty* CGuPropertiesPane::AddElementFuncCombo(
+	LPCTSTR label, GuElementFuncKind current, BOOL withNavigation, GuPropId id)
+{
+	CGuPropertyGridListProperty* p = NewListProperty(
+		label,
+		(_variant_t)GuElementFuncKindDisplayName(current, withNavigation),
+		_T(""),
+		id);
+	for (int i = 0; i < GuElementFunc_Count; ++i)
+	{
+		const GuElementFuncKind k = (GuElementFuncKind)i;
+		if (!withNavigation
+			&& (k == GuElementFunc_NextScreen || k == GuElementFunc_PrevScreen))
+			continue;
+		AddComboOption(p, GuElementFuncKindDisplayName(k, TRUE));
+	}
+	SetListOnlyProperty(p);
+	return p;
+}
+
+CMFCPropertyGridProperty* CGuPropertiesPane::AddElementFuncCustomName(
+	LPCTSTR suffixLabel, const CString& value, BOOL enabled, GuPropId id)
+{
+	CString name = GU_PROP_STR_FUNC_CUSTOM_NAME;
+	name += _T(" (");
+	name += suffixLabel;
+	name += _T(")");
+	CMFCPropertyGridProperty* p = new CMFCPropertyGridProperty(
+		name, (_variant_t)value, GU_PROP_STR_FUNC_CUSTOM_NAME_DESC);
+	p->SetData((DWORD_PTR)id);
+	SetPropertyTreeEnabled(p, enabled);
+	return p;
+}
+
 // Создание панели: создаём property grid и строим свойства по текущему выделению.
 int CGuPropertiesPane::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
@@ -178,7 +421,117 @@ void CGuPropertiesPane::RefreshFromSelection()
 		RebuildGrid();
 }
 
+// Перенести геометрию выделенного элемента в строки «Позиция» и область текста.
+void CGuPropertiesPane::SyncGridGeometryFromElement()
+{
+	if (!m_wndPropGrid.GetSafeHwnd())
+		return;
+
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	if (sel < 0)
+		return;
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return;
+	const GuElement* elem = scr->GetElement((size_t)sel);
+	if (elem == NULL)
+		return;
+
+	struct IntProp
+	{
+		GuPropId id;
+		int value;
+	};
+	const IntProp props[] = {
+		{ PropPosX, elem->GetX() },
+		{ PropPosY, elem->GetY() },
+		{ PropPosW, elem->GetWidth() },
+		{ PropPosH, elem->GetHeight() },
+	};
+	for (int i = 0; i < (int)(sizeof(props) / sizeof(props[0])); ++i)
+	{
+		CMFCPropertyGridProperty* p = FindPropertyById(props[i].id);
+		if (p == NULL)
+			return;
+		CString s;
+		s.Format(_T("%d"), props[i].value);
+		p->SetValue((_variant_t)s);
+	}
+	SyncGridTextRectFields(elem);
+}
+
 // Построить свойства активного экрана (элемент не выделен).
+// Свойства TG_CONFIG (корень дерева «Настройки GUI»).
+void CGuPropertiesPane::RebuildProjectConfigGrid(const GuTguiConfig& cfg)
+{
+	CMFCPropertyGridProperty* pScr = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_SCREEN_GROUP);
+	CMFCPropertyGridProperty* pScrFont = NewListProperty(
+		GU_PROP_STR_FONT,
+		(_variant_t)GuFontDisplayName(cfg.m_scrFont),
+		_T(""),
+		PropCfgScrFont);
+	for (int f = 0; f < GuFont_Count; ++f)
+		AddComboOption(pScrFont, GuFontDisplayName((GuFont)f));
+	SetListOnlyProperty(pScrFont);
+	pScr->AddSubItem(pScrFont);
+	pScr->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_TEXT_COLOR, cfg.m_scrTextColor, PropCfgScrTextColor));
+	pScr->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_BACK_COLOR, cfg.m_scrBackColor, PropCfgScrBackColor));
+	m_wndPropGrid.AddProperty(pScr);
+
+	CMFCPropertyGridProperty* pBtn = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_BUTTON_GROUP);
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_EN, cfg.m_btnTextColorEn, PropCfgBtnTextEn));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_PRESS, cfg.m_btnTextColorPress, PropCfgBtnTextPress));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_DIS, cfg.m_btnTextColorDis, PropCfgBtnTextDis));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_ACT, cfg.m_btnTextColorAct, PropCfgBtnTextAct));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_EN, cfg.m_btnBackColorEn, PropCfgBtnBackEn));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, cfg.m_btnBackColorPress, PropCfgBtnBackPress));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, cfg.m_btnBackColorDis, PropCfgBtnBackDis));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, cfg.m_btnBackColorAct, PropCfgBtnBackAct));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_EN, cfg.m_btnBorderColorEn, PropCfgBtnBorderEn));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, cfg.m_btnBorderColorPress, PropCfgBtnBorderPress));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, cfg.m_btnBorderColorDis, PropCfgBtnBorderDis));
+	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, cfg.m_btnBorderColorAct, PropCfgBtnBorderAct));
+	CMFCPropertyGridProperty* pBtnFont = NewListProperty(
+		GU_PROP_STR_FONT,
+		(_variant_t)GuFontDisplayName(cfg.m_btnFont),
+		_T(""),
+		PropCfgBtnFont);
+	for (int bf = 0; bf < GuFont_Count; ++bf)
+		AddComboOption(pBtnFont, GuFontDisplayName((GuFont)bf));
+	SetListOnlyProperty(pBtnFont);
+	pBtn->AddSubItem(pBtnFont);
+	pBtn->AddSubItem(AddIntProp(GU_PROP_STR_CORNER_RADIUS, (int)cfg.m_btnCornerRadius, PropCfgBtnCornerRadius));
+	pBtn->AddSubItem(AddIntProp(GU_PROP_STR_BORDER_WIDTH, (int)cfg.m_btnBorderWidth, PropCfgBtnBorderWidth));
+	m_wndPropGrid.AddProperty(pBtn);
+
+	CMFCPropertyGridProperty* pMb = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_MSGBOX_GROUP);
+	CMFCPropertyGridProperty* pMbTextFont = NewListProperty(
+		GU_PROP_STR_CONFIG_MB_TEXT_FONT,
+		(_variant_t)GuFontDisplayName(cfg.m_mbTextFont),
+		_T(""),
+		PropCfgMbTextFont);
+	CMFCPropertyGridProperty* pMbCaptFont = NewListProperty(
+		GU_PROP_STR_CONFIG_MB_CAPT_FONT,
+		(_variant_t)GuFontDisplayName(cfg.m_mbCaptFont),
+		_T(""),
+		PropCfgMbCaptFont);
+	for (int mf = 0; mf < GuFont_Count; ++mf)
+	{
+		AddComboOption(pMbTextFont, GuFontDisplayName((GuFont)mf));
+		AddComboOption(pMbCaptFont, GuFontDisplayName((GuFont)mf));
+	}
+	SetListOnlyProperty(pMbTextFont);
+	SetListOnlyProperty(pMbCaptFont);
+	pMb->AddSubItem(pMbTextFont);
+	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_TEXT_COLOR, cfg.m_mbTextColor, PropCfgMbTextColor));
+	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_BOX_BACK, cfg.m_mbBoxBackColor, PropCfgMbBoxBackColor));
+	pMb->AddSubItem(pMbCaptFont);
+	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_CAPT_TEXT, cfg.m_mbCaptTextColor, PropCfgMbCaptTextColor));
+	pMb->AddSubItem(AddColorProp(GU_PROP_STR_CONFIG_MB_CAPT_BACK, cfg.m_mbCaptBackColor, PropCfgMbCaptBackColor));
+	m_wndPropGrid.AddProperty(pMb);
+}
+
 void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 {
 	if (scr == NULL)
@@ -191,7 +544,9 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 		GU_PROP_STR_SCREEN_NAME_DESC);
 	pName->SetData((DWORD_PTR)PropScreenName);
 	pScreen->AddSubItem(pName);
+	m_wndPropGrid.AddProperty(pScreen);
 
+	CMFCPropertyGridProperty* pTextGroup = new CMFCPropertyGridProperty(GU_PROP_STR_TEXT_POSITION);
 	CMFCPropertyGridProperty* pFont = NewListProperty(
 		GU_PROP_STR_FONT,
 		(_variant_t)GuFontDisplayName(scr->GetFont()),
@@ -200,10 +555,9 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 	for (int f = 0; f < GuFont_Count; ++f)
 		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
 	SetListOnlyProperty(pFont);
-	pScreen->AddSubItem(pFont);
-
-	pScreen->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_TEXT_COLOR, scr->GetTextColor(), PropScreenTextColor));
-	m_wndPropGrid.AddProperty(pScreen);
+	pTextGroup->AddSubItem(pFont);
+	pTextGroup->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_TEXT_COLOR, scr->GetTextColor(), PropScreenTextColor));
+	m_wndPropGrid.AddProperty(pTextGroup);
 
 	CMFCPropertyGridProperty* pBg = new CMFCPropertyGridProperty(GU_PROP_STR_BACK_GROUP);
 	pBg->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_BACK_COLOR, scr->GetBackColor(), PropScreenBackColor));
@@ -213,12 +567,39 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 	pBg->AddSubItem(pBmp);
 	m_wndPropGrid.AddProperty(pBg);
 
-	CMFCPropertyGridProperty* pProc = new CMFCPropertyGridProperty(
-		GU_PROP_STR_SCREEN_CUSTOM_PROCESS,
-		(_variant_t)scr->GetCustomProcessFunc(),
-		GU_PROP_STR_SCREEN_CUSTOM_PROCESS_DESC);
-	pProc->SetData((DWORD_PTR)PropScreenCustomProcess);
-	m_wndPropGrid.AddProperty(pProc);
+	CMFCPropertyGridProperty* pFuncsGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FUNCS_GROUP);
+	pFuncsGroup->AddSubItem(AddScreenFuncCombo(
+		GU_PROP_STR_FUNC_PAINT, scr->GetCallPaintKind(), PropScreenCallPaint));
+	pFuncsGroup->AddSubItem(AddScreenFuncCombo(
+		GU_PROP_STR_FUNC_PROCESS, scr->GetCallProcessKind(), PropScreenCallProcess));
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PAINT, scr->GetCustomCallPaintName(),
+		scr->GetCallPaintKind() == GuScreenFunc_Custom, PropScreenCustomCallPaint));
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PROCESS, scr->GetCustomCallProcessName(),
+		scr->GetCallProcessKind() == GuScreenFunc_Custom, PropScreenCustomCallProcess));
+	m_wndPropGrid.AddProperty(pFuncsGroup);
+
+	const GuProject& projectForScreens = GuGetProject();
+	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
+	CString prevScreenValue = GU_PROP_STR_CHILD_SCREEN_NONE;
+	if (!scr->GetPrevScreenName().IsEmpty())
+		prevScreenValue = scr->GetPrevScreenName();
+	CMFCPropertyGridProperty* pPrevScr = NewListProperty(
+		GU_PROP_STR_PREV_SCREEN,
+		(_variant_t)prevScreenValue,
+		_T(""),
+		PropScreenPrevScreen);
+	AddComboOption(pPrevScr, GU_PROP_STR_CHILD_SCREEN_NONE);
+	for (size_t si = 0; si < projectForScreens.GetScreenCount(); ++si)
+	{
+		const GuScreen* ps = projectForScreens.GetScreen(si);
+		if (ps != NULL)
+			AddComboOption(pPrevScr, ps->GetName());
+	}
+	SetListOnlyProperty(pPrevScr);
+	pOther->AddSubItem(pPrevScr);
+	m_wndPropGrid.AddProperty(pOther);
 }
 
 // Построить все группы свойств по выделенному элементу или активному экрану.
@@ -226,13 +607,23 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 void CGuPropertiesPane::RebuildGrid()
 {
 	m_refreshing = TRUE;
+	SaveGroupExpandState();
 	m_wndPropGrid.RemoveAll();
 
 	const GuProject& project = GuGetProject();
+	if (project.IsProjectConfigSelected())
+	{
+		RebuildProjectConfigGrid(project.GetTguiConfig());
+		RestoreGroupExpandState();
+		m_refreshing = FALSE;
+		return;
+	}
+
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
 	{
+		RestoreGroupExpandState();
 		m_refreshing = FALSE;
 		return;
 	}
@@ -240,6 +631,7 @@ void CGuPropertiesPane::RebuildGrid()
 	if (sel < 0)
 	{
 		RebuildScreenGrid(scr);
+		RestoreGroupExpandState();
 		m_refreshing = FALSE;
 		return;
 	}
@@ -247,6 +639,7 @@ void CGuPropertiesPane::RebuildGrid()
 	const GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
 	{
+		RestoreGroupExpandState();
 		m_refreshing = FALSE;
 		return;
 	}
@@ -400,12 +793,64 @@ void CGuPropertiesPane::RebuildGrid()
 	pBgGroup->AddSubItem(pBmpAct);
 	m_wndPropGrid.AddProperty(pBgGroup);
 
-	// Идентификаторы tgui: кнопка и радиогруппа.
-	CMFCPropertyGridProperty* pId = new CMFCPropertyGridProperty(
-		_T("ID / group"));
-	pId->AddSubItem(AddIntProp(_T("button_id"), (int)elem->GetButtonId(), PropButtonId));
-	pId->AddSubItem(AddIntProp(_T("group_id"), (int)elem->GetGroupId(), PropGroupId));
-	m_wndPropGrid.AddProperty(pId);
+	// Группа «Граница»: btnbordercolor_* (TG_BUTTON).
+	CMFCPropertyGridProperty* pBorderGroup = new CMFCPropertyGridProperty(GU_PROP_STR_BORDER_GROUP);
+	pBorderGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_EN, elem->GetBorderColorEn(), PropBorderColorEn));
+	pBorderGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, elem->GetBorderColorPress(), PropBorderColorPress));
+	pBorderGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, elem->GetBorderColorDis(), PropBorderColorDis));
+	pBorderGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, elem->GetBorderColorAct(), PropBorderColorAct));
+	pBorderGroup->AddSubItem(AddIntProp(GU_PROP_STR_CORNER_RADIUS, (int)elem->GetCornerRadius(), PropCornerRadius));
+	pBorderGroup->AddSubItem(AddIntProp(GU_PROP_STR_BORDER_WIDTH, (int)elem->GetBorderWidth(), PropBorderWidth));
+	m_wndPropGrid.AddProperty(pBorderGroup);
+
+	// Группа «Функции»: funcs._call_* (TG_BUTTON).
+	CMFCPropertyGridProperty* pFuncsGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FUNCS_GROUP);
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(
+		GU_PROP_STR_FUNC_PAINT, elem->GetCallPaint(), FALSE, PropCallPaint));
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(
+		GU_PROP_STR_FUNC_PROCESS, elem->GetCallProcess(), FALSE, PropCallProcess));
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(
+		GU_PROP_STR_FUNC_PRESS, elem->GetCallPress(), TRUE, PropCallPress));
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(
+		GU_PROP_STR_FUNC_LONGPRESS, elem->GetCallLongpress(), TRUE, PropCallLongpress));
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PAINT, elem->GetCustomCallPaintName(),
+		elem->GetCallPaint() == GuElementFunc_Custom, PropCustomCallPaint));
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PROCESS, elem->GetCustomCallProcessName(),
+		elem->GetCallProcess() == GuElementFunc_Custom, PropCustomCallProcess));
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PRESS, elem->GetCustomCallPressName(),
+		elem->GetCallPress() == GuElementFunc_Custom, PropCustomCallPress));
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_LONGPRESS, elem->GetCustomCallLongpressName(),
+		elem->GetCallLongpress() == GuElementFunc_Custom, PropCustomCallLongpress));
+	m_wndPropGrid.AddProperty(pFuncsGroup);
+
+	// Группа «Другое»: button_id, group_id, childscreen (TG_BUTTON).
+	const GuProject& projectForScreens = GuGetProject();
+	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
+	pOther->AddSubItem(AddIntProp(_T("button_id"), (int)elem->GetButtonId(), PropButtonId));
+	pOther->AddSubItem(AddIntProp(_T("group_id"), (int)elem->GetGroupId(), PropGroupId));
+
+	CString childScreenValue = GU_PROP_STR_CHILD_SCREEN_NONE;
+	if (!elem->GetChildScreenName().IsEmpty())
+		childScreenValue = elem->GetChildScreenName();
+	CMFCPropertyGridProperty* pChildScr = NewListProperty(
+		GU_PROP_STR_CHILD_SCREEN,
+		(_variant_t)childScreenValue,
+		_T(""),
+		PropChildScreen);
+	AddComboOption(pChildScr, GU_PROP_STR_CHILD_SCREEN_NONE);
+	for (size_t si = 0; si < projectForScreens.GetScreenCount(); ++si)
+	{
+		const GuScreen* ps = projectForScreens.GetScreen(si);
+		if (ps != NULL)
+			AddComboOption(pChildScr, ps->GetName());
+	}
+	SetListOnlyProperty(pChildScr);
+	pOther->AddSubItem(pChildScr);
+	m_wndPropGrid.AddProperty(pOther);
 
 	// Зафиксированный элемент: все свойства кроме группы «Дизайн» только для чтения.
 	if (scr->GetElementDesignLocked((size_t)sel))
@@ -418,7 +863,92 @@ void CGuPropertiesPane::RebuildGrid()
 		}
 	}
 
+	RestoreGroupExpandState();
 	m_refreshing = FALSE;
+}
+
+// Записать RGB565 из свойства-цвета в поле GuTguiConfig.
+static void ApplyConfigColorField(CMFCPropertyGridProperty* pProp, const COleVariant& var, UINT16& field)
+{
+	COLORREF cr = RGB(0, 0, 0);
+	if (pProp->IsKindOf(RUNTIME_CLASS(CMFCPropertyGridColorProperty)))
+		cr = ((CMFCPropertyGridColorProperty*)pProp)->GetColor();
+	else
+		cr = (COLORREF)VariantToInt(var, 0);
+	const UINT32 rgb24 = ((UINT32)GetRValue(cr) << 16) | ((UINT32)GetGValue(cr) << 8) | (UINT32)GetBValue(cr);
+	field = GuRgb565FromColor24(rgb24);
+}
+
+// Применить изменение поля GuTguiConfig (узел «Настройки GUI»).
+BOOL CGuPropertiesPane::ApplyProjectConfigPropertyChange(
+	CMFCPropertyGridProperty* pProp, GuProject& project)
+{
+	if (pProp == NULL)
+		return FALSE;
+
+	const GuPropId id = (GuPropId)pProp->GetData();
+	GuTguiConfig& cfg = project.GetTguiConfig();
+	const COleVariant var = pProp->GetValue();
+	CString str = VariantToString(var);
+
+	switch (id)
+	{
+	case PropCfgScrFont:
+	case PropCfgBtnFont:
+	case PropCfgMbTextFont:
+	case PropCfgMbCaptFont:
+	{
+		GuFont font;
+		if (GuParseFontName(str, font))
+		{
+			if (id == PropCfgScrFont) cfg.m_scrFont = font;
+			else if (id == PropCfgBtnFont) cfg.m_btnFont = font;
+			else if (id == PropCfgMbTextFont) cfg.m_mbTextFont = font;
+			else cfg.m_mbCaptFont = font;
+			project.SetModified(TRUE);
+		}
+		return TRUE;
+	}
+	case PropCfgScrTextColor: ApplyConfigColorField(pProp, var, cfg.m_scrTextColor); break;
+	case PropCfgScrBackColor: ApplyConfigColorField(pProp, var, cfg.m_scrBackColor); break;
+	case PropCfgBtnTextEn: ApplyConfigColorField(pProp, var, cfg.m_btnTextColorEn); break;
+	case PropCfgBtnTextPress: ApplyConfigColorField(pProp, var, cfg.m_btnTextColorPress); break;
+	case PropCfgBtnTextDis: ApplyConfigColorField(pProp, var, cfg.m_btnTextColorDis); break;
+	case PropCfgBtnTextAct: ApplyConfigColorField(pProp, var, cfg.m_btnTextColorAct); break;
+	case PropCfgBtnBackEn: ApplyConfigColorField(pProp, var, cfg.m_btnBackColorEn); break;
+	case PropCfgBtnBackPress: ApplyConfigColorField(pProp, var, cfg.m_btnBackColorPress); break;
+	case PropCfgBtnBackDis: ApplyConfigColorField(pProp, var, cfg.m_btnBackColorDis); break;
+	case PropCfgBtnBackAct: ApplyConfigColorField(pProp, var, cfg.m_btnBackColorAct); break;
+	case PropCfgBtnBorderEn: ApplyConfigColorField(pProp, var, cfg.m_btnBorderColorEn); break;
+	case PropCfgBtnBorderPress: ApplyConfigColorField(pProp, var, cfg.m_btnBorderColorPress); break;
+	case PropCfgBtnBorderDis: ApplyConfigColorField(pProp, var, cfg.m_btnBorderColorDis); break;
+	case PropCfgBtnBorderAct: ApplyConfigColorField(pProp, var, cfg.m_btnBorderColorAct); break;
+	case PropCfgBtnCornerRadius:
+	{
+		int r = VariantToInt(var, (int)cfg.m_btnCornerRadius);
+		if (r < 0)
+			r = 0;
+		cfg.m_btnCornerRadius = (UINT16)r;
+		break;
+	}
+	case PropCfgBtnBorderWidth:
+	{
+		int w = VariantToInt(var, (int)cfg.m_btnBorderWidth);
+		if (w < 0)
+			w = 0;
+		cfg.m_btnBorderWidth = (UINT16)w;
+		break;
+	}
+	case PropCfgMbTextColor: ApplyConfigColorField(pProp, var, cfg.m_mbTextColor); break;
+	case PropCfgMbBoxBackColor: ApplyConfigColorField(pProp, var, cfg.m_mbBoxBackColor); break;
+	case PropCfgMbCaptTextColor: ApplyConfigColorField(pProp, var, cfg.m_mbCaptTextColor); break;
+	case PropCfgMbCaptBackColor: ApplyConfigColorField(pProp, var, cfg.m_mbCaptBackColor); break;
+	default:
+		return FALSE;
+	}
+
+	project.SetModified(TRUE);
+	return TRUE;
 }
 
 // Применить изменение свойства активного экрана (без выделенного элемента).
@@ -476,10 +1006,46 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		scr->SetBgImage(str);
 		project.SetModified(TRUE);
 		return TRUE;
-	case PropScreenCustomProcess:
-		scr->SetCustomProcessFunc(str);
+	case PropScreenCallPaint:
+	{
+		GuScreenFuncKind kind;
+		if (GuParseScreenFuncKindName(str, kind))
+		{
+			scr->SetCallPaintKind(kind);
+			project.SetModified(TRUE);
+			SyncGridScreenFuncCustomFields(scr);
+		}
+		return TRUE;
+	}
+	case PropScreenCallProcess:
+	{
+		GuScreenFuncKind kind;
+		if (GuParseScreenFuncKindName(str, kind))
+		{
+			scr->SetCallProcessKind(kind);
+			project.SetModified(TRUE);
+			SyncGridScreenFuncCustomFields(scr);
+		}
+		return TRUE;
+	}
+	case PropScreenCustomCallPaint:
+		scr->SetCustomCallPaintName(str);
 		project.SetModified(TRUE);
 		return TRUE;
+	case PropScreenCustomCallProcess:
+		scr->SetCustomCallProcessName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	case PropScreenPrevScreen:
+	{
+		str.Trim();
+		if (str == GU_PROP_STR_CHILD_SCREEN_NONE)
+			scr->SetPrevScreenName(_T(""));
+		else
+			scr->SetPrevScreenName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
 	default:
 		return FALSE;
 	}
@@ -498,6 +1064,9 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return FALSE;
 
 	GuProject& project = GuGetProject();
+	if (project.IsProjectConfigSelected())
+		return ApplyProjectConfigPropertyChange(pProp, project);
+
 	const int sel = project.GetSelectedElementIndex();
 	GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
@@ -560,7 +1129,11 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		CString typed = str;
 		typed.Trim();
 		if (applied != typed)
-			PostMessage(WM_APP + 1);
+		{
+			CMFCPropertyGridProperty* pName = FindPropertyById(PropDesignElementName);
+			if (pName != NULL)
+				pName->SetValue((_variant_t)applied);
+		}
 		return TRUE;
 	}
 	case PropDesignPreviewState:
@@ -582,7 +1155,7 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 			on = (VariantToInt(var, 0) != 0);
 		scr->SetElementDesignLocked((size_t)sel, on);
 		project.SetModified(TRUE);
-		PostMessage(WM_APP + 1);
+		SyncGridAfterDesignLockChange(on);
 		return TRUE;
 	}
 	case PropTextUtf8:
@@ -600,8 +1173,7 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 			on = (VariantToInt(var, 0) != 0);
 		elem->SetTextFullElement(on ? TRUE : FALSE);
 		project.SetModified(TRUE);
-		// Перестроить панель отложенно: нельзя удалять свойство внутри его уведомления.
-		PostMessage(WM_APP + 1);
+		SyncGridTextRectFields(elem);
 		return TRUE;
 	}
 	case PropTextX:
@@ -664,6 +1236,108 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		elem->SetGroupId((INT8)VariantToInt(var, elem->GetGroupId()));
 		project.SetModified(TRUE);
 		return TRUE;
+	case PropChildScreen:
+	{
+		if (str == GU_PROP_STR_CHILD_SCREEN_NONE)
+			elem->SetChildScreenName(_T(""));
+		else
+		{
+			BOOL found = FALSE;
+			for (size_t si = 0; si < project.GetScreenCount(); ++si)
+			{
+				const GuScreen* ps = project.GetScreen(si);
+				if (ps != NULL && ps->GetName() == str)
+				{
+					found = TRUE;
+					break;
+				}
+			}
+			if (found)
+				elem->SetChildScreenName(str);
+			else
+				return FALSE;
+		}
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropCornerRadius:
+	{
+		int r = VariantToInt(var, (int)elem->GetCornerRadius());
+		if (r < 0)
+			r = 0;
+		elem->SetCornerRadius((UINT16)r);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropBorderWidth:
+	{
+		int w = VariantToInt(var, (int)elem->GetBorderWidth());
+		if (w < 0)
+			w = 0;
+		elem->SetBorderWidth((UINT16)w);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropCallPaint:
+	{
+		GuElementFuncKind kind;
+		if (GuParseElementFuncKindName(str, FALSE, kind))
+		{
+			elem->SetCallPaint(kind);
+			project.SetModified(TRUE);
+			SyncGridFuncCustomFields(elem);
+		}
+		return TRUE;
+	}
+	case PropCallProcess:
+	{
+		GuElementFuncKind kind;
+		if (GuParseElementFuncKindName(str, FALSE, kind))
+		{
+			elem->SetCallProcess(kind);
+			project.SetModified(TRUE);
+			SyncGridFuncCustomFields(elem);
+		}
+		return TRUE;
+	}
+	case PropCallPress:
+	{
+		GuElementFuncKind kind;
+		if (GuParseElementFuncKindName(str, TRUE, kind))
+		{
+			elem->SetCallPress(kind);
+			project.SetModified(TRUE);
+			SyncGridFuncCustomFields(elem);
+		}
+		return TRUE;
+	}
+	case PropCallLongpress:
+	{
+		GuElementFuncKind kind;
+		if (GuParseElementFuncKindName(str, TRUE, kind))
+		{
+			elem->SetCallLongpress(kind);
+			project.SetModified(TRUE);
+			SyncGridFuncCustomFields(elem);
+		}
+		return TRUE;
+	}
+	case PropCustomCallPaint:
+		elem->SetCustomCallPaintName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	case PropCustomCallProcess:
+		elem->SetCustomCallProcessName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	case PropCustomCallPress:
+		elem->SetCustomCallPressName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	case PropCustomCallLongpress:
+		elem->SetCustomCallLongpressName(str);
+		project.SetModified(TRUE);
+		return TRUE;
 	case PropTextColorEn:
 	case PropTextColorPress:
 	case PropTextColorDis:
@@ -672,6 +1346,10 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	case PropBackColorPress:
 	case PropBackColorDis:
 	case PropBackColorAct:
+	case PropBorderColorEn:
+	case PropBorderColorPress:
+	case PropBorderColorDis:
+	case PropBorderColorAct:
 	{
 		// Цвет берём из свойства-цвета, иначе из значения как COLORREF.
 		COLORREF cr = RGB(0, 0, 0);
@@ -692,6 +1370,10 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		case PropBackColorPress: elem->SetBackColorPress(rgb565); break;
 		case PropBackColorDis: elem->SetBackColorDis(rgb565); break;
 		case PropBackColorAct: elem->SetBackColorAct(rgb565); break;
+		case PropBorderColorEn: elem->SetBorderColorEn(rgb565); break;
+		case PropBorderColorPress: elem->SetBorderColorPress(rgb565); break;
+		case PropBorderColorDis: elem->SetBorderColorDis(rgb565); break;
+		case PropBorderColorAct: elem->SetBorderColorAct(rgb565); break;
 		default: break;
 		}
 		project.SetModified(TRUE);
@@ -730,16 +1412,6 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	return TRUE;
 }
 
-// WM_APP+1: перестроить панель после изменения флага «Весь элемент»
-// (свойство нельзя удалять изнутри его собственного уведомления).
-LRESULT CGuPropertiesPane::OnDeferredRebuild(WPARAM /*wParam*/, LPARAM /*lParam*/)
-{
-	m_refreshing = TRUE;
-	RebuildGrid();
-	m_refreshing = FALSE;
-	return 0;
-}
-
 // Уведомление property grid: применить изменение и обновить холст, статусбар и заголовок.
 LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 {
@@ -758,9 +1430,18 @@ LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 		pFrame->DesignView().Invalidate(FALSE);
 		pFrame->UpdateDesignStatusBar();
 		pFrame->UpdateWindowTitle();
-		// Переименование экрана — синхронизировать список экранов слева.
-		if (GuGetProject().GetSelectedElementIndex() < 0 && changedId == PropScreenName)
-			pFrame->RefreshAfterProjectChange();
+		// Переименование — только текст узла в дереве.
+		if (changedId == PropScreenName)
+		{
+			pFrame->GetDesignHost().NotifyScreenRenamed(GuGetProject().GetActiveScreenIndex());
+			pFrame->RefreshAfterSelectionChange();
+		}
+		else if (GuGetProject().GetSelectedElementIndex() >= 0 && changedId == PropDesignElementName)
+		{
+			const size_t si = GuGetProject().GetActiveScreenIndex();
+			pFrame->GetDesignHost().NotifyElementRenamed(si, (size_t)GuGetProject().GetSelectedElementIndex());
+			pFrame->RefreshAfterSelectionChange();
+		}
 	}
 	return 0;
 }

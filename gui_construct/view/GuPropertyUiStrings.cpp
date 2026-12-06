@@ -59,6 +59,12 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Цвет Disabled");
 	case GuPropUi_BackColorAct:
 		return _T("Цвет Active");
+	case GuPropUi_BorderGroup:
+		return _T("Граница");
+	case GuPropUi_CornerRadius:
+		return _T("Радиус скругления");
+	case GuPropUi_BorderWidth:
+		return _T("Толщина границы");
 	case GuPropUi_BmpGroup:
 		return _T("");
 	case GuPropUi_BmpImageEn:
@@ -97,10 +103,48 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Цвет фона");
 	case GuPropUi_ScreenBgImage:
 		return _T("Изображение фона");
-	case GuPropUi_ScreenCustomProcess:
-		return _T("Функция process");
-	case GuPropUi_ScreenCustomProcessDesc:
-		return _T("Пусто — _tgui_DefaultScreenProcess; иначе имя в tgui_*funcs");
+	case GuPropUi_PrevScreen:
+		return _T("Род. экран");
+	case GuPropUi_ConfigRoot:
+		return _T("Настройки GUI");
+	case GuPropUi_ConfigScreenGroup:
+		return _T("Экран (по умолчанию)");
+	case GuPropUi_ConfigButtonGroup:
+		return _T("Элементы (по умолчанию)");
+	case GuPropUi_ConfigMsgBoxGroup:
+		return _T("Всплывающие окна");
+	case GuPropUi_ConfigMbTextFont:
+		return _T("Шрифт сообщения");
+	case GuPropUi_ConfigMbTextColor:
+		return _T("Цвет текста сообщения");
+	case GuPropUi_ConfigMbBoxBackColor:
+		return _T("Цвет фона");
+	case GuPropUi_ConfigMbCaptFont:
+		return _T("Шрифт шапки");
+	case GuPropUi_ConfigMbCaptTextColor:
+		return _T("Цвет текста шапки");
+	case GuPropUi_ConfigMbCaptBackColor:
+		return _T("Цвет фона шапки");
+	case GuPropUi_FuncsGroup:
+		return _T("Функции");
+	case GuPropUi_FuncPaint:
+		return _T("Отрисовка");
+	case GuPropUi_FuncProcess:
+		return _T("Работа");
+	case GuPropUi_FuncPress:
+		return _T("Нажатие");
+	case GuPropUi_FuncLongpress:
+		return _T("Удержание");
+	case GuPropUi_FuncCustomName:
+		return _T("Имя функции");
+	case GuPropUi_FuncCustomNameDesc:
+		return _T("Идентификатор в tgui_*screenfuncs (export E5)");
+	case GuPropUi_OtherGroup:
+		return _T("Другое");
+	case GuPropUi_ChildScreen:
+		return _T("Дочерний экран");
+	case GuPropUi_ChildScreenNone:
+		return _T("Нет");
 	default:
 		return _T("");
 	}

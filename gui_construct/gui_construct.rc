@@ -104,6 +104,10 @@ BEGIN
     BEGIN
         MENUITEM "&Создать\tCtrl+N",            ID_FILE_NEW
         MENUITEM "&Открыть...\tCtrl+O",         ID_FILE_OPEN
+        POPUP "Открыть &последний ..."
+        BEGIN
+            MENUITEM "",                         ID_FILE_MRU_FILE1
+        END
         MENUITEM "&Сохранить\tCtrl+S",          ID_FILE_SAVE
         MENUITEM "Сохранить &как...",           ID_FILE_SAVE_AS
         MENUITEM SEPARATOR

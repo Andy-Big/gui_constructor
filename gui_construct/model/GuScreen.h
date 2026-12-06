@@ -37,9 +37,20 @@ public:
 	void SetFont(GuFont font) { m_font = font; }
 	const CString& GetBgImage() const { return m_bgImage; }	// BMP/путь → bgimagename в export
 	void SetBgImage(const CString& path) { m_bgImage = path; }
-	// Имя кастомной funcs._process; пусто — в export подставится _tgui_DefaultScreenProcess.
-	const CString& GetCustomProcessFunc() const { return m_customProcessFunc; }
-	void SetCustomProcessFunc(const CString& name) { m_customProcessFunc = name; }
+
+	// funcs._callpaint / _process (режим + имя при GuScreenFunc_Custom).
+	GuScreenFuncKind GetCallPaintKind() const { return m_callPaintKind; }
+	void SetCallPaintKind(GuScreenFuncKind kind);
+	const CString& GetCustomCallPaintName() const { return m_customCallPaintName; }
+	void SetCustomCallPaintName(const CString& name) { m_customCallPaintName = name; }
+	GuScreenFuncKind GetCallProcessKind() const { return m_callProcessKind; }
+	void SetCallProcessKind(GuScreenFuncKind kind);
+	const CString& GetCustomCallProcessName() const { return m_customCallProcessName; }
+	void SetCustomCallProcessName(const CString& name) { m_customCallProcessName = name; }
+
+	// prevscreen: имя экрана проекта (пусто → NULL).
+	const CString& GetPrevScreenName() const { return m_prevScreenName; }
+	void SetPrevScreenName(const CString& screenName) { m_prevScreenName = screenName; }
 
 	// Сбросить стиль экрана к дефолтам tgui (как TG_CONFIG / Main Screen).
 	void ApplyDefaultScreenStyle();
@@ -85,7 +96,11 @@ private:
 	UINT16  m_textColor;					// цвет текста экрана по умолчанию, RGB565
 	GuFont  m_font;							// шрифт экрана по умолчанию
 	CString m_bgImage;						// фоновое изображение (путь к BMP)
-	CString m_customProcessFunc;			// имя кастомного обработчика _process (UTF-8 в export)
+	GuScreenFuncKind m_callPaintKind;		// funcs._callpaint
+	GuScreenFuncKind m_callProcessKind;		// funcs._process
+	CString m_customCallPaintName;			// имя при Custom для _callpaint (UTF-8)
+	CString m_customCallProcessName;		// имя при Custom для _process (UTF-8)
+	CString m_prevScreenName;				// prevscreen, UTF-8 в .guip v13+
 	std::vector<GuElement> m_elements;		// элементы экрана в порядке отрисовки
 	std::vector<GuElementDesignData> m_elementDesign;	// «Дизайн» по индексу элемента
 };

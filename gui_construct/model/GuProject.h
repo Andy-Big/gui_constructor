@@ -4,6 +4,7 @@
 
 #include <vector>
 #include "GuScreen.h"
+#include "GuTguiConfig.h"
 
 // Параметры текущего проекта; сериализация .guip (E2+).
 //
@@ -70,6 +71,7 @@ public:
 	// Подобрать свободное имя вида "Screen_N" (N — минимальное неиспользуемое).
 	CString MakeDefaultScreenName() const;
 	// Переименовать экран по индексу; FALSE — нет экрана или пустое имя.
+	// Обновляет GuElement::childscreen у всех элементов, ссылавшихся на старое имя.
 	BOOL SetScreenName(size_t index, const CString& name);
 
 	// Добавить экран и сделать его активным; возвращает индекс нового экрана.
@@ -91,6 +93,13 @@ public:
 	void SetSelectedElementIndex(int index);
 	void ClearSelection();
 
+	// Выбор в дереве проекта: узел «Настройки GUI» (TG_CONFIG).
+	BOOL IsProjectConfigSelected() const { return m_projectConfigSelected; }
+	void SelectProjectConfig();
+
+	GuTguiConfig& GetTguiConfig() { return m_tguiConfig; }
+	const GuTguiConfig& GetTguiConfig() const { return m_tguiConfig; }
+
 	// Сохранить проект по указанному пути; при успехе обновляет путь и снимает «изменён».
 	BOOL SaveToFile(LPCTSTR path);
 	// Сохранить по текущему пути; FALSE, если путь пуст или запись не удалась.
@@ -109,6 +118,10 @@ public:
 private:
 	// Гарантировать наличие хотя бы одного экрана и корректный активный индекс.
 	void EnsureDefaultScreen();
+	// После переименования экрана: childscreen по старому имени → новое (все экраны).
+	void SyncChildScreenReferencesAfterRename(const CString& oldName, const CString& newName);
+	// Обновить TG_SCREEN::prevscreen по всем экранам при переименовании экрана.
+	void SyncPrevScreenReferencesAfterRename(const CString& oldName, const CString& newName);
 
 	UINT    m_displayWidth;			// ширина дисплея проекта, px
 	UINT    m_displayHeight;		// высота дисплея проекта, px
@@ -120,6 +133,8 @@ private:
 	std::vector<GuScreen> m_screens;	// экраны проекта (индекс = номер в списке слева)
 	size_t  m_activeScreenIndex;	// индекс активного экрана
 	int     m_selectedElementIndex;	// индекс выделенного элемента активного экрана (-1 — нет)
+	BOOL    m_projectConfigSelected;// TRUE — в property grid свойства GuTguiConfig
+	GuTguiConfig m_tguiConfig;		// глобальные настройки GUI (TG_CONFIG)
 };
 
 // Глобальный (на приложение) экземпляр проекта.

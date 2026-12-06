@@ -29,6 +29,8 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_FILE_SAVE, &CMainFrame::OnFileSave)
 	ON_COMMAND(ID_FILE_SAVE_AS, &CMainFrame::OnFileSaveAs)
 	ON_COMMAND(ID_FILE_DISPLAY_SETTINGS, &CMainFrame::OnFileDisplaySettings)
+	ON_COMMAND_RANGE(ID_FILE_MRU_FILE1, ID_FILE_MRU_FILE16, &CMainFrame::OnOpenRecentFile)
+	ON_WM_INITMENUPOPUP()
 	ON_COMMAND(ID_VIEW_GRID_SHOW, &CMainFrame::OnViewGridShow)
 	ON_UPDATE_COMMAND_UI(ID_VIEW_GRID_SHOW, &CMainFrame::OnUpdateViewGridShow)
 	ON_COMMAND(ID_VIEW_GRID_SNAP, &CMainFrame::OnViewGridSnap)
@@ -223,20 +225,35 @@ void CMainFrame::UpdateWindowTitle()
 	SetWindowText(title);
 }
 
-// Полное обновление интерфейса после изменения проекта или набора экранов.
-void CMainFrame::RefreshAfterProjectChange()
+// Холст, статусбар, property grid и подсветка узла дерева — без DeleteAllItems.
+void CMainFrame::RefreshAfterSelectionChange()
 {
-	m_wndDesignHost.RefreshScreenList();
+	RefreshPropertiesPane();
 	DesignView().Invalidate(FALSE);
 	UpdateDesignStatusBar();
-	RefreshPropertiesPane();
 	UpdateWindowTitle();
+}
+
+void CMainFrame::RebuildProjectTreeFromModel()
+{
+	m_wndDesignHost.RebuildProjectTreeFromModel();
+	RefreshAfterSelectionChange();
+}
+
+void CMainFrame::RefreshAfterProjectChange()
+{
+	RefreshAfterSelectionChange();
 }
 
 // Проброс запроса к панели свойств (панель живёт внутри области конструктора).
 void CMainFrame::RefreshPropertiesPane()
 {
 	m_wndDesignHost.RefreshPropertiesPane();
+}
+
+void CMainFrame::SyncPropertiesPaneGeometry()
+{
+	m_wndDesignHost.SyncPropertiesPaneGeometry();
 }
 
 // Спросить «Сохранить изменения?» при закрытии/новом документе.
@@ -277,7 +294,19 @@ void CMainFrame::OnFileNew()
 	if (!PromptSaveIfModified())
 		return;
 	GuGetProject().NewDocument();
-	RefreshAfterProjectChange();
+	RebuildProjectTreeFromModel();
+}
+
+// Загрузить проект с диска; при успехе — MRU и перерисовка.
+BOOL CMainFrame::OpenProjectFile(LPCTSTR path)
+{
+	if (path == NULL || path[0] == 0)
+		return FALSE;
+	if (!GuGetProject().LoadFromFile(path))
+		return FALSE;
+	theApp.AddRecentProjectPath(path);
+	RebuildProjectTreeFromModel();
+	return TRUE;
 }
 
 // «Файл → Открыть...»: диалог выбора .guip и загрузка проекта.
@@ -292,12 +321,66 @@ void CMainFrame::OnFileOpen()
 	if (dlg.DoModal() != IDOK)
 		return;
 
-	if (!GuGetProject().LoadFromFile(dlg.GetPathName()))
-	{
+	if (!OpenProjectFile(dlg.GetPathName()))
 		AfxMessageBox(_T("Не удалось открыть проект."), MB_ICONERROR);
+}
+
+// Индекс POPUP «Открыть последний ...» в меню «Файл» (0=Создать, 1=Открыть, 2=MRU, …).
+static const UINT kFileMenuRecentPopupIndex = 2;
+
+// MRU только внутри подменю: CRecentFileList::UpdateMenu нельзя вешать на ON_UPDATE_COMMAND_UI
+// ID_FILE_MRU_FILE1 — иначе пункты вставляются в корень «Файл».
+void CMainFrame::OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu)
+{
+	CFrameWnd::OnInitMenuPopup(pPopupMenu, nIndex, bSysMenu);
+	if (bSysMenu || pPopupMenu == NULL)
+		return;
+
+	// POPUP «Открыть последний …» в меню «Файл» (nIndex — позиция в родительском меню).
+	if (nIndex == kFileMenuRecentPopupIndex)
+	{
+		theApp.FillRecentProjectSubMenu(pPopupMenu);
 		return;
 	}
-	RefreshAfterProjectChange();
+
+	// Меню «Файл» на панели (nIndex == 0).
+	if (nIndex == 0)
+	{
+		// Случайные MRU в корне «Файл» (старые версии) — только прямые потомки, не POPUP.
+		for (int pos = (int)pPopupMenu->GetMenuItemCount() - 1; pos >= 0; --pos)
+		{
+			const UINT id = pPopupMenu->GetMenuItemID((UINT)pos);
+			if (id >= ID_FILE_MRU_FILE1 && id <= ID_FILE_MRU_FILE16)
+				pPopupMenu->DeleteMenu((UINT)pos, MF_BYPOSITION);
+		}
+
+		const BOOL hasRecent = !theApp.GetRecentProjectPath(0).IsEmpty();
+		pPopupMenu->EnableMenuItem(
+			kFileMenuRecentPopupIndex,
+			MF_BYPOSITION | (hasRecent ? MF_ENABLED : MF_GRAYED));
+	}
+}
+
+// Выбор пункта из списка последних проектов (ID_FILE_MRU_FILE1 …).
+void CMainFrame::OnOpenRecentFile(UINT nID)
+{
+	if (!PromptSaveIfModified())
+		return;
+
+	const UINT index = nID - ID_FILE_MRU_FILE1;
+	const CString path = theApp.GetRecentProjectPath((int)index);
+	if (path.IsEmpty())
+		return;
+
+	if (!GuGetProject().LoadFromFile(path))
+	{
+		AfxMessageBox(_T("Не удалось открыть файл.\n") + path, MB_ICONERROR);
+		theApp.RemoveRecentProjectPath(path);
+		return;
+	}
+
+	theApp.PromoteRecentProjectPath(path);
+	RebuildProjectTreeFromModel();
 }
 
 // «Файл → Сохранить»: если пути нет — переходим к «Сохранить как».
@@ -314,6 +397,7 @@ void CMainFrame::OnFileSave()
 		AfxMessageBox(_T("Не удалось сохранить файл."), MB_ICONERROR);
 		return;
 	}
+	theApp.AddRecentProjectPath(project.GetPath());
 	RefreshAfterProjectChange();
 }
 
@@ -331,6 +415,7 @@ void CMainFrame::OnFileSaveAs()
 		AfxMessageBox(_T("Не удалось сохранить файл."), MB_ICONERROR);
 		return;
 	}
+	theApp.AddRecentProjectPath(dlg.GetPathName());
 	RefreshAfterProjectChange();
 }
 

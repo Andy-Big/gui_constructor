@@ -37,11 +37,59 @@ void GuElement::ApplyDefaultStyle()
 	m_backColorPress = GuRgb565FromColor24(0xA6BFCB);
 	m_backColorDis = GuRgb565FromColor24(0xCBCBCB);
 	m_backColorAct = GuRgb565FromColor24(0xA6BFCB);
+	SyncBorderColorsFromBack();
+	m_cornerRadius = 3;		// как DrawRoundRect(..., 3) в tgui_defaultfuncs
+	m_borderWidth = 1;
 
 	m_bgImageEn.Empty();
 	m_bgImagePress.Empty();
 	m_bgImageDis.Empty();
 	m_bgImageAct.Empty();
+
+	// Как типичная инициализация кнопки в tgui_*ScreenInit: paint/process — defaultfuncs.
+	m_callPaint = GuElementFunc_Default;
+	m_callProcess = GuElementFunc_Default;
+	m_callPress = GuElementFunc_None;
+	m_callLongpress = GuElementFunc_None;
+	m_customCallPaintName.Empty();
+	m_customCallProcessName.Empty();
+	m_customCallPressName.Empty();
+	m_customCallLongpressName.Empty();
+	m_childScreenName.Empty();
+}
+
+// Нормализовать режим paint/process: навигация по экранам только у press/longpress.
+static GuElementFuncKind GuSanitizePaintProcessFuncKind(GuElementFuncKind kind)
+{
+	if (kind == GuElementFunc_NextScreen || kind == GuElementFunc_PrevScreen)
+		return GuElementFunc_None;
+	if (kind < GuElementFunc_None || kind >= GuElementFunc_Count)
+		return GuElementFunc_None;
+	return kind;
+}
+
+void GuElement::SetCallPaint(GuElementFuncKind kind)
+{
+	m_callPaint = GuSanitizePaintProcessFuncKind(kind);
+}
+
+void GuElement::SetCallProcess(GuElementFuncKind kind)
+{
+	m_callProcess = GuSanitizePaintProcessFuncKind(kind);
+}
+
+void GuElement::SetCallPress(GuElementFuncKind kind)
+{
+	if (kind < GuElementFunc_None || kind >= GuElementFunc_Count)
+		kind = GuElementFunc_None;
+	m_callPress = kind;
+}
+
+void GuElement::SetCallLongpress(GuElementFuncKind kind)
+{
+	if (kind < GuElementFunc_None || kind >= GuElementFunc_Count)
+		kind = GuElementFunc_None;
+	m_callLongpress = kind;
 }
 
 // Сдвинуть элемент по X, сохранив ширину: правая граница пересчитывается.
@@ -246,6 +294,28 @@ UINT16 GuElement::GetTextColorForVisualState(GuVisualState state) const
 	case GuVisualState_Act:   return m_textColorAct;
 	case GuVisualState_En:
 	default:                  return m_textColorEn;
+	}
+}
+
+// Рамка по умолчанию совпадает с фоном (как при Init кнопки из TG_CONFIG в tgui).
+void GuElement::SyncBorderColorsFromBack()
+{
+	m_borderColorEn = m_backColorEn;
+	m_borderColorPress = m_backColorPress;
+	m_borderColorDis = m_backColorDis;
+	m_borderColorAct = m_backColorAct;
+}
+
+// Цвет рамки для выбранного визуального состояния (RGB565).
+UINT16 GuElement::GetBorderColorForVisualState(GuVisualState state) const
+{
+	switch (state)
+	{
+	case GuVisualState_Press: return m_borderColorPress;
+	case GuVisualState_Dis:   return m_borderColorDis;
+	case GuVisualState_Act:   return m_borderColorAct;
+	case GuVisualState_En:
+	default:                  return m_borderColorEn;
 	}
 }
 

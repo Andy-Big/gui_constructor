@@ -207,13 +207,26 @@
 - **v6:** `GuipElementDesignV6` после атрибутов; **v7:** + UTF-8 имя элемента. Файлы v5 и ниже: Enabled, не зафиксирован, имена `element_N` при открытии.
 - Del в поле свойств не удаляет элемент (акселератор блокируется при фокусе в property grid).
 
-**Экран в редакторе (`.guip` v8, зеркало урезанного `TG_SCREEN`):**
+**Экран в редакторе (`.guip` v8+, зеркало урезанного `TG_SCREEN`):**
 
 - Имя в списке экранов — **`GuScreen::m_name`** (export: `tguiScreen*` / префиксы файлов), **не** поле `TG_SCREEN`.
-- `backcolor`, `textcolor`, `font`, `bgimagename` (путь BMP в проекте), имя кастомного `funcs._process` (пусто → `_tgui_DefaultScreenProcess`).
-- Без выделенного элемента панель свойств показывает поля **экрана**; при выделении — **элемента**.
+- **v8:** `backcolor`, `textcolor`, `font`, `bgimagename` (путь BMP); legacy UTF-8 строка кастомного `funcs._process` (непусто → режим **Своя**).
+- **v13:** `GuipScreenFuncsV13` (`funcs._callpaint`, `funcs._process` — `GuScreenFuncKind`: По умолчанию / Своя), UTF-8 имена для «Своя», UTF-8 **`prevscreen`** (пусто → `NULL`).
+- Без выделенного элемента панель свойств: группы **«Экран»**, **«Текст»** (шрифт, цвет текста), **«Фон»**, **«Функции»** (Отрисовка / Работа), **«Другое»** (**«Род. экран»**); при выделении — **элемента**.
+- При переименовании экрана обновляются ссылки **`childscreen`** (элементы) и **`prevscreen`** (экраны).
 
-**Планируется (после стабилизации E4):** `btnbordercolor_*` у элемента и дефолты из `TG_CONFIG` — `.guip` v9+.
+**Настройки GUI (`.guip` v14, `GuTguiConfig` / `TG_CONFIG`):**
+
+- В дереве проекта корневой узел **«Настройки GUI»**; без привязки к `prevscreen`/`childscreen` (навигация tgui — отдельные поля).
+- Поля 1:1 с `TG_CONFIG` в `tgui.h`: дефолты экрана (`scrtextcolor`, `scrbackcolor`, `scrfont`), кнопок (цвета текста/фона/рамки, `btnfont`, `btncorner_radius`, `btnborder_width`), message box (`mb_*`).
+- Дефолты нового проекта — как `TGUI_Init()` эталона laser_z. Файлы v13 и ниже при открытии получают эти дефолты, если блок v14 отсутствует.
+- Property grid при выборе корня: группы **«Экран (по умолчанию)»**, **«Элементы (по умолчанию)»**, **«Всплывающие окна»** (поля `mb_*` с осмысленными подписями, без Enabled/Pressed).
+
+**Граница элемента (`.guip` v9–v10):** `btnbordercolor_*`, **`corner_radius`**, **`border_width`** (v10) — группа **«Граница»**; цвета рамки по умолчанию = фон; радиус **3 px**, толщина **1 px**; граница внутрь `position`; холст при `BGP_FILL` / `BGP_IMAGE`.
+
+**Функции элемента (`.guip` v11):** режим `funcs._call_paint`, `_call_process`, `_call_press`, `_call_longpress` (`GuElementFuncKind`: Нет / По умолчанию / След. экран / Пред. экран / Своя) и UTF-8 имена для «Своя» — группа **«Функции»** в property grid; дефолт нового элемента: paint и process — **По умолчанию**, press и longpress — **Нет**.
+
+**Прочее элемента (`.guip` v12):** **`childscreen`** — UTF-8 имя экрана проекта (пусто → `NULL`); `parentscreen` задаётся при export из экрана-владельца. Группа свойств **«Другое»**: `button_id`, `group_id`, **«Дочерний экран»**. При переименовании экрана (`GuProject::SetScreenName`) все ссылки `childscreen` с этим именем обновляются на всех экранах.
 
 ---
 
@@ -224,7 +237,7 @@
 | Зона | MFC | Назначение |
 |------|-----|------------|
 | Холст | `CChildView` → Design canvas | размер = `displayWidth`×`displayHeight` проекта, zoom, grid, selection |
-| Дерево | Dockable pane | Экраны / элементы |
+| Дерево | `GuProjectTreeCtrl` (слева от холста) | **Настройки GUI** → экраны → элементы; инкрементальные `OnScreen*` / `OnElement*` (без `DeleteAllItems` при выборе и правках); полная `RebuildFromProject` — только новый документ / загрузка `.guip` |
 | Палитра | Pane | Добавить элемент |
 | Свойства | `CMFCPropertyGridCtrl` | Поля RGB565, шрифт, UTF-8 текст, BMP |
 | Меню | `gui_construct.rc` | New, Open, Save, Export |
@@ -316,7 +329,7 @@ flowchart TB
 | **E1** | Холст по размеру проекта, сетка, zoom | ChildView |
 | **E2** | Модель + Load/Save `.guip` | Round-trip без потерь |
 | **E3** | Добавление, move/resize | Hit-test по rect |
-| **E4** | Property grid | UTF-8, RGB565, шрифт, BMP refs |
+| **E4** | Property grid + дерево проекта | UTF-8, RGB565, шрифт, BMP; `GuTguiConfig` (TG_CONFIG), дерево «Настройки GUI» → экраны → элементы |
 | **E5** | Export `tgui_generated_*` | Сборка firmware |
 | **E6** | Встроенный BMP→cimg | `.cimg` в export |
 | **E7** | Undo, align, press preview | UX |

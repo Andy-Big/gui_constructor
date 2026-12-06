@@ -21,6 +21,7 @@ GuProject::GuProject()
 	m_modified = FALSE;
 	m_activeScreenIndex = 0;
 	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
 }
 
 // Сброс в исходное состояние: 320×240, сетка 10 с привязкой, один экран, ничего не выделено.
@@ -34,6 +35,8 @@ void GuProject::SetDefaults()
 	m_screens.clear();
 	m_activeScreenIndex = 0;
 	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
+	m_tguiConfig.ApplyFirmwareDefaults();
 	EnsureDefaultScreen();
 }
 
@@ -90,13 +93,58 @@ CString GuProject::MakeDefaultScreenName() const
 	return _T("Screen_1");
 }
 
+// Заменить TG_SCREEN::prevscreen у всех экранов (точное совпадение имени).
+void GuProject::SyncPrevScreenReferencesAfterRename(const CString& oldName, const CString& newName)
+{
+	if (oldName.IsEmpty() || newName.IsEmpty() || oldName == newName)
+		return;
+
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen* scr = GetScreen(si);
+		if (scr == NULL)
+			continue;
+		if (scr->GetPrevScreenName() == oldName)
+			scr->SetPrevScreenName(newName);
+	}
+}
+
+// Заменить имя в TG_BUTTON::childscreen у всех элементов проекта (точное совпадение строки).
+void GuProject::SyncChildScreenReferencesAfterRename(const CString& oldName, const CString& newName)
+{
+	if (oldName.IsEmpty() || newName.IsEmpty() || oldName == newName)
+		return;
+
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen* scr = GetScreen(si);
+		if (scr == NULL)
+			continue;
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			if (elem->GetChildScreenName() == oldName)
+				elem->SetChildScreenName(newName);
+		}
+	}
+}
+
 // Переименовать экран: пустое имя и несуществующий индекс отклоняются.
 BOOL GuProject::SetScreenName(size_t index, const CString& name)
 {
 	GuScreen* scr = GetScreen(index);
 	if (scr == NULL || name.IsEmpty())
 		return FALSE;
-	scr->SetName(name);
+
+	const CString oldName = scr->GetName();
+	if (oldName != name)
+	{
+		scr->SetName(name);
+		SyncChildScreenReferencesAfterRename(oldName, name);
+		SyncPrevScreenReferencesAfterRename(oldName, name);
+	}
 	SetModified(TRUE);
 	return TRUE;
 }
@@ -157,6 +205,7 @@ void GuProject::SetActiveScreenIndex(size_t index)
 		return;
 	m_activeScreenIndex = index;
 	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
 }
 
 // Активный экран для изменения; при необходимости создаёт экран по умолчанию.
@@ -292,12 +341,23 @@ void GuProject::SetSelectedElementIndex(int index)
 	if (index < 0 || (size_t)index >= scr->GetElementCount())
 		m_selectedElementIndex = -1;
 	else
+	{
 		m_selectedElementIndex = index;
+		m_projectConfigSelected = FALSE;
+	}
 }
 
 // Снять выделение с элемента.
 void GuProject::ClearSelection()
 {
+	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
+}
+
+// Выбрать узел «Настройки GUI» в дереве; холст показывает активный экран без выделения элемента.
+void GuProject::SelectProjectConfig()
+{
+	m_projectConfigSelected = TRUE;
 	m_selectedElementIndex = -1;
 }
 
@@ -312,6 +372,7 @@ void GuProject::AssignScreens(const std::vector<GuScreen>& screens, size_t activ
 	if (m_activeScreenIndex >= m_screens.size())
 		m_activeScreenIndex = m_screens.size() - 1;
 	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
 	ClampElementsToDisplay();
 }
 

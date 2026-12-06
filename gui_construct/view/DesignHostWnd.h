@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "GuScreenListBox.h"
+#include "GuProjectTreeCtrl.h"
 #include "GuPropertiesPane.h"
 #include "../ChildView.h"
 
@@ -16,12 +16,20 @@ public:
 	CDesignHostWnd();
 
 	CChildView& GetChildView() { return m_wndView; }			// холст конструктора
-	GuScreenListBox& GetScreenList() { return m_wndScreenList; }	// список экранов слева
+	GuProjectTreeCtrl& GetProjectTree() { return m_wndProjectTree; }	// дерево проекта слева
 
-	// Перечитать имена экранов из проекта в список.
-	void RefreshScreenList();
+	// Полная перестройка дерева (новый документ / загрузка .guip).
+	void RebuildProjectTreeFromModel();
+	// Инкрементальные правки дерева (без DeleteAllItems).
+	void NotifyScreenAdded(size_t screenIndex);
+	void NotifyScreenRemoved(size_t removedScreenIndex);
+	void NotifyScreenRenamed(size_t screenIndex);
+	void NotifyElementAdded(size_t screenIndex, size_t elementIndex);
+	void NotifyElementRemoved(size_t screenIndex, size_t removedElementIndex);
+	void NotifyElementRenamed(size_t screenIndex, size_t elementIndex);
 	// Перестроить панель свойств по текущему выделению.
 	void RefreshPropertiesPane();
+	void SyncPropertiesPaneGeometry();
 
 	// TRUE — пользователь сейчас тянет разделитель панели свойств
 	// (в это время холст не перерисовывается, чтобы не мерцал).
@@ -31,7 +39,7 @@ public:
 	// Нужно, чтобы Del в поле свойства не вызывал «Удалить элемент» с акселератора.
 	BOOL IsFocusInPropertiesSubtree() const;
 
-	static const int kScreenListPaneWidth = 200;		// ширина списка экранов, px
+	static const int kScreenListPaneWidth = 200;		// ширина дерева проекта, px
 	static const int kPropertiesPaneWidthDefault = 260;	// ширина панели свойств по умолчанию
 	static const int kPropertiesPaneWidthMin = 260;		// минимальная ширина панели свойств
 	static const int kCanvasMinWidth = 40;				// минимум, который остаётся холсту
@@ -66,7 +74,7 @@ private:
 	int  m_propSplitterDragStartX;		// X курсора в момент начала перетаскивания
 	int  m_propSplitterDragStartWidth;	// ширина панели в момент начала перетаскивания
 
-	GuScreenListBox   m_wndScreenList;	// список экранов проекта
+	GuProjectTreeCtrl m_wndProjectTree;	// дерево: TG_CONFIG → экраны → элементы
 	CChildView        m_wndView;		// холст конструктора
 	CGuPropertiesPane m_wndProperties;	// панель свойств выделенного элемента
 };

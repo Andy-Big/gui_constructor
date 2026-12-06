@@ -197,3 +197,81 @@ BOOL GuParseVisualStateName(LPCTSTR name, GuVisualState& outState)
 	}
 	return FALSE;
 }
+
+// Подписи способа привязки funcs.* (порядок совпадает с enum GuElementFuncKind).
+static LPCTSTR GuElementFuncKindBaseName(GuElementFuncKind kind)
+{
+	switch (kind)
+	{
+	case GuElementFunc_None:
+		return _T("Нет");
+	case GuElementFunc_Default:
+		return _T("По умолчанию");
+	case GuElementFunc_NextScreen:
+		return _T("След. экран");
+	case GuElementFunc_PrevScreen:
+		return _T("Пред. экран");
+	case GuElementFunc_Custom:
+		return _T("Своя");
+	default:
+		return _T("Нет");
+	}
+}
+
+LPCTSTR GuElementFuncKindDisplayName(GuElementFuncKind kind, BOOL includeNavigation)
+{
+	if (!includeNavigation
+		&& (kind == GuElementFunc_NextScreen || kind == GuElementFunc_PrevScreen))
+		return GuElementFuncKindBaseName(GuElementFunc_None);
+	if (kind < 0 || kind >= GuElementFunc_Count)
+		return GuElementFuncKindBaseName(GuElementFunc_None);
+	return GuElementFuncKindBaseName(kind);
+}
+
+BOOL GuParseElementFuncKindName(LPCTSTR name, BOOL includeNavigation, GuElementFuncKind& outKind)
+{
+	if (name == NULL)
+		return FALSE;
+	for (int i = 0; i < GuElementFunc_Count; ++i)
+	{
+		const GuElementFuncKind k = (GuElementFuncKind)i;
+		if (!includeNavigation
+			&& (k == GuElementFunc_NextScreen || k == GuElementFunc_PrevScreen))
+			continue;
+		if (_tcscmp(name, GuElementFuncKindBaseName(k)) == 0)
+		{
+			outKind = k;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+LPCTSTR GuScreenFuncKindDisplayName(GuScreenFuncKind kind)
+{
+	switch (kind)
+	{
+	case GuScreenFunc_Default:
+		return _T("По умолчанию");
+	case GuScreenFunc_Custom:
+		return _T("Своя");
+	default:
+		return _T("По умолчанию");
+	}
+}
+
+BOOL GuParseScreenFuncKindName(LPCTSTR name, GuScreenFuncKind& outKind)
+{
+	if (name == NULL)
+		return FALSE;
+	for (int i = 0; i < GuScreenFunc_Count; ++i)
+	{
+		const GuScreenFuncKind k = (GuScreenFuncKind)i;
+		if (_tcscmp(name, GuScreenFuncKindDisplayName(k)) == 0)
+		{
+			outKind = k;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}

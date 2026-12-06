@@ -35,8 +35,8 @@ int CDesignHostWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	if (CWnd::OnCreate(lpCreateStruct) == -1)
 		return -1;
 
-	if (!m_wndScreenList.Create(
-		WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,
+	if (!m_wndProjectTree.Create(
+		WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
 		CRect(0, 0, 0, 0), this, IDW_GU_SCREEN_LIST))
 		return -1;
 
@@ -49,15 +49,50 @@ int CDesignHostWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		CRect(0, 0, 0, 0), this, IDW_GU_PROPERTIES_GRID))
 		return -1;
 
-	RefreshScreenList();
+	RebuildProjectTreeFromModel();
 	return 0;
 }
 
-// Обновить список экранов (после создания/загрузки/переключения экрана).
-void CDesignHostWnd::RefreshScreenList()
+void CDesignHostWnd::RebuildProjectTreeFromModel()
 {
-	if (m_wndScreenList.GetSafeHwnd())
-		m_wndScreenList.RefreshFromProject();
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.RebuildFromProject();
+}
+
+void CDesignHostWnd::NotifyScreenAdded(size_t screenIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnScreenAdded(screenIndex);
+}
+
+void CDesignHostWnd::NotifyScreenRemoved(size_t removedScreenIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnScreenRemoved(removedScreenIndex);
+}
+
+void CDesignHostWnd::NotifyScreenRenamed(size_t screenIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnScreenRenamed(screenIndex);
+}
+
+void CDesignHostWnd::NotifyElementAdded(size_t screenIndex, size_t elementIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnElementAdded(screenIndex, elementIndex);
+}
+
+void CDesignHostWnd::NotifyElementRemoved(size_t screenIndex, size_t removedElementIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnElementRemoved(screenIndex, removedElementIndex);
+}
+
+void CDesignHostWnd::NotifyElementRenamed(size_t screenIndex, size_t elementIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnElementRenamed(screenIndex, elementIndex);
 }
 
 // Полоса-разделитель: вертикальная полоска kPropSplitterGapPx слева от панели свойств.
@@ -193,7 +228,7 @@ void CDesignHostWnd::LayoutChildren()
 
 	const BOOL drag = m_propSplitterDrag;
 
-	m_wndScreenList.MoveWindow(client.left, client.top, listW, client.Height(), TRUE);
+	m_wndProjectTree.MoveWindow(client.left, client.top, listW, client.Height(), TRUE);
 	if (canvasW > 0)
 		m_wndView.MoveWindow(canvasLeft, client.top, canvasW, client.Height(), !drag);
 	m_wndProperties.MoveWindow(propsLeft, client.top, propW, client.Height(), TRUE);
@@ -213,8 +248,17 @@ void CDesignHostWnd::LayoutChildren()
 // Обновить панель свойств (после смены выделения или загрузки проекта).
 void CDesignHostWnd::RefreshPropertiesPane()
 {
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.SyncSelectionFromProject();
 	if (m_wndProperties.GetSafeHwnd())
 		m_wndProperties.RefreshFromSelection();
+}
+
+// Только координаты/размеры в property grid (после drag на холсте).
+void CDesignHostWnd::SyncPropertiesPaneGeometry()
+{
+	if (m_wndProperties.GetSafeHwnd())
+		m_wndProperties.SyncGridGeometryFromElement();
 }
 
 // При изменении размера окна перекладываем дочерние элементы.
