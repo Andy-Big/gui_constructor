@@ -1,4 +1,4 @@
-// GuPropertyGridListProperty.cpp : открытие списка по клику на всю ячейку значения.
+﻿// GuPropertyGridListProperty.cpp : открытие списка по клику на всю ячейку значения.
 //
 // После выбора пункта MFC оставляет in-place edit активным: повторный клик
 // уходит в CEdit, а не в OnClickValue. Закрытие комбобокса завершает edit;

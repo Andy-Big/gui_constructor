@@ -109,7 +109,7 @@
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>WIN32;_WINDOWS;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_WIN64;_WINDOWS;_DEBUG;GU_FILE_TRACE=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -187,7 +187,11 @@
     <ClInclude Include="model\GuipFile.h" />
     <ClInclude Include="model\GuProject.h" />
     <ClInclude Include="model\GuProjectPath.h" />
+    <ClInclude Include="model\GuFileTrace.h" />
     <ClInclude Include="model\GuFontCatalog.h" />
+    <ClInclude Include="model\GuLcdUiFont.h" />
+    <ClInclude Include="model\GuLcdUiFontParser.h" />
+    <ClInclude Include="view\GuLcdUiText.h" />
     <ClInclude Include="view\DesignHostWnd.h" />
     <ClInclude Include="model\GuTguiConfig.h" />
     <ClInclude Include="view\GuProjectTreeCtrl.h" />
@@ -212,7 +216,11 @@
     <ClCompile Include="model\GuipFile.cpp" />
     <ClCompile Include="model\GuProject.cpp" />
     <ClCompile Include="model\GuProjectPath.cpp" />
+    <ClCompile Include="model\GuFileTrace.cpp" />
     <ClCompile Include="model\GuFontCatalog.cpp" />
+    <ClCompile Include="model\GuLcdUiFont.cpp" />
+    <ClCompile Include="model\GuLcdUiFontParser.cpp" />
+    <ClCompile Include="view\GuLcdUiText.cpp" />
     <ClCompile Include="view\DesignHostWnd.cpp" />
     <ClCompile Include="model\GuTguiConfig.cpp" />
     <ClCompile Include="view\GuProjectTreeCtrl.cpp" />

@@ -1,4 +1,4 @@
-// GuTguiConfig.cpp : дефолты TG_CONFIG для нового проекта.
+﻿// GuTguiConfig.cpp : дефолты TG_CONFIG для нового проекта.
 
 #include "stdafx.h"
 #include "GuTguiConfig.h"

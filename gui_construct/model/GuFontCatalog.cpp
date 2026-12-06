@@ -1,7 +1,9 @@
-// GuFontCatalog.cpp : разбор lcd_ui_fonts.h и файлов fnt* в каталоге прошивки.
+﻿// GuFontCatalog.cpp : разбор lcd_ui_fonts.h и файлов fnt* в каталоге прошивки.
 
 #include "stdafx.h"
 #include "GuFontCatalog.h"
+#include "GuLcdUiFontParser.h"
+#include "GuFileTrace.h"
 #include "GuTypes.h"
 #include <Shlwapi.h>
 #pragma comment(lib, "Shlwapi.lib")
@@ -14,6 +16,7 @@ GuFontCatalog::GuFontCatalog()
 void GuFontCatalog::Clear()
 {
 	m_entries.clear();
+	m_lastAbsoluteDir.Empty();
 	m_loaded = FALSE;
 }
 
@@ -22,20 +25,6 @@ const GuFontCatalogEntry* GuFontCatalog::GetEntry(size_t index) const
 	if (index >= m_entries.size())
 		return NULL;
 	return &m_entries[index];
-}
-
-// lcd_ui_FONT_H14 → «H14» для combobox.
-CString GuFontCatalog::DisplayNameFromMacro(const CString& macroName)
-{
-	const LPCTSTR kPrefix = _T("LCDUI_FONT_");
-	if (macroName.GetLength() <= (int)_tcslen(kPrefix))
-		return macroName;
-	if (_tcsnicmp(macroName, kPrefix, (int)_tcslen(kPrefix)) != 0)
-		return macroName;
-	CString tail = macroName.Mid((int)_tcslen(kPrefix));
-	if (tail.GetLength() > 0 && tail[0] == _T('H'))
-		tail = tail.Mid(1);
-	return tail;
 }
 
 // fnt14 → LCDUI_FONT_H14; fnt11bold → LCDUI_FONT_H11BOLD.
@@ -178,9 +167,11 @@ BOOL GuFontCatalog::ScanFontSourceFiles(
 		GuFontCatalogEntry entry;
 		entry.m_id = id;
 		entry.m_macroName = macro;
-		entry.m_displayName = DisplayNameFromMacro(macro);
+		// Подпись в combobox — stem исходника (fnt14.cpp → fnt14), как на диске в каталоге прошивки.
+		entry.m_displayName = stem;
 		entry.m_sourceFileName = fileName;
 		entry.m_activeInHeader = activeInHeader;
+		entry.m_bitmapParseFailed = FALSE;
 		m_entries.push_back(entry);
 	}
 	finder.Close();
@@ -205,17 +196,33 @@ BOOL GuFontCatalog::LoadFromDirectory(LPCTSTR absoluteDir)
 {
 	Clear();
 	if (absoluteDir == NULL || absoluteDir[0] == 0)
+	{
+		GuFileTraceWriteF(_T("[catalog] LoadFromDirectory: empty absoluteDir"));
 		return FALSE;
+	}
+
+	m_lastAbsoluteDir = absoluteDir;
+	GuFileTraceWriteF(_T("[catalog] LoadFromDirectory: %s"), absoluteDir);
 
 	TCHAR headerPath[MAX_PATH];
 	if (PathCombine(headerPath, absoluteDir, _T("lcd_ui_fonts.h")) == NULL)
+	{
+		GuFileTraceWriteF(_T("[catalog] PathCombine lcd_ui_fonts.h failed"));
 		return FALSE;
+	}
 	if (GetFileAttributes(headerPath) == INVALID_FILE_ATTRIBUTES)
+	{
+		GuFileTraceWriteF(_T("[catalog] header missing: %s"), headerPath);
 		return FALSE;
+	}
 
 	CMap<CString, LPCTSTR, UINT8, UINT8> macroToId;
 	if (!ParseHeaderFile(headerPath, macroToId))
+	{
+		GuFileTraceWriteF(_T("[catalog] ParseHeaderFile: no LCDUI_FONT_* in %s"), headerPath);
 		return FALSE;
+	}
+	GuFileTraceWriteF(_T("[catalog] header macros: %d"), macroToId.GetCount());
 
 	// Повторный проход: активен ли макрос в заголовке.
 	CMap<CString, LPCTSTR, BOOL, BOOL> macroActive;
@@ -240,10 +247,93 @@ BOOL GuFontCatalog::LoadFromDirectory(LPCTSTR absoluteDir)
 	}
 
 	if (!ScanFontSourceFiles(absoluteDir, macroToId, macroActive))
+	{
+		GuFileTraceWriteF(_T("[catalog] ScanFontSourceFiles: no fnt*.cpp/c matched"));
 		return FALSE;
+	}
+	GuFileTraceWriteF(_T("[catalog] fnt* entries: %u"), (unsigned)m_entries.size());
+
+	CString dir(absoluteDir);
+	if (dir.GetLength() > 0 && dir[dir.GetLength() - 1] != _T('\\'))
+		dir += _T('\\');
+	unsigned loadedBitmaps = 0;
+	for (size_t i = 0; i < m_entries.size(); ++i)
+	{
+		CString sourcePath = dir + m_entries[i].m_sourceFileName;
+		m_entries[i].m_bitmap.Clear();
+		m_entries[i].m_bitmapParseFailed = FALSE;
+		if (GuLcdUiFontParserLoadFile(sourcePath, m_entries[i].m_bitmap))
+			++loadedBitmaps;
+		else
+			m_entries[i].m_bitmapParseFailed = TRUE;
+		GuFileTraceWriteF(
+			_T("[catalog] id=%u name=%s file=%s bitmap=%s"),
+			(unsigned)m_entries[i].m_id,
+			(LPCTSTR)m_entries[i].m_displayName,
+			(LPCTSTR)m_entries[i].m_sourceFileName,
+			m_entries[i].m_bitmap.IsLoaded() ? _T("yes") : _T("no"));
+	}
 
 	m_loaded = TRUE;
+	GuFileTraceWriteF(
+		_T("[catalog] done m_loaded=TRUE bitmaps_loaded=%u / %u"),
+		loadedBitmaps,
+		(unsigned)m_entries.size());
 	return TRUE;
+}
+
+const GuLcdUiFontBitmap* GuFontCatalog::EnsureAndGetBitmap(UINT8 fontId)
+{
+	if (!m_loaded)
+	{
+		static BOOL s_loggedCatalogOff = FALSE;
+		if (!s_loggedCatalogOff)
+		{
+			s_loggedCatalogOff = TRUE;
+			GuFileTraceWriteF(_T("[EnsureBitmap] id=%u: catalog not loaded"), (unsigned)fontId);
+		}
+		return NULL;
+	}
+	for (size_t i = 0; i < m_entries.size(); ++i)
+	{
+		if (m_entries[i].m_id != fontId)
+			continue;
+		if (!m_entries[i].m_bitmap.IsLoaded()
+			&& !m_entries[i].m_bitmapParseFailed
+			&& !m_lastAbsoluteDir.IsEmpty())
+		{
+			CString sourcePath = m_lastAbsoluteDir;
+			if (sourcePath[sourcePath.GetLength() - 1] != _T('\\'))
+				sourcePath += _T('\\');
+			sourcePath += m_entries[i].m_sourceFileName;
+			GuFileTraceWriteF(_T("[EnsureBitmap] id=%u reload %s"), (unsigned)fontId, (LPCTSTR)sourcePath);
+			if (!GuLcdUiFontParserLoadFile(sourcePath, m_entries[i].m_bitmap))
+				m_entries[i].m_bitmapParseFailed = TRUE;
+		}
+		if (m_entries[i].m_bitmap.IsLoaded())
+			return &m_entries[i].m_bitmap;
+		{
+			static BOOL s_loggedMissing[256];
+			if (!s_loggedMissing[fontId])
+			{
+				s_loggedMissing[fontId] = TRUE;
+				GuFileTraceWriteF(
+					_T("[EnsureBitmap] id=%u file=%s bitmap missing"),
+					(unsigned)fontId,
+					(LPCTSTR)m_entries[i].m_sourceFileName);
+			}
+		}
+		return NULL;
+	}
+	{
+		static BOOL s_loggedUnknown[256];
+		if (!s_loggedUnknown[fontId])
+		{
+			s_loggedUnknown[fontId] = TRUE;
+			GuFileTraceWriteF(_T("[EnsureBitmap] id=%u not in catalog"), (unsigned)fontId);
+		}
+	}
+	return NULL;
 }
 
 BOOL GuFontCatalog::ContainsId(UINT8 fontId) const

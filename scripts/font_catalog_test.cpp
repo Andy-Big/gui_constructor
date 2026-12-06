@@ -1,4 +1,4 @@
-// Standalone test: MSVC + MFC-less copy of parse logic
+﻿// Standalone test: MSVC + MFC-less copy of parse logic
 #define _WIN32_WINNT 0x0600
 #include <windows.h>
 #include <stdio.h>

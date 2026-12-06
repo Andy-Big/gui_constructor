@@ -1,4 +1,4 @@
-#define _WIN32_WINNT 0x0600
+﻿#define _WIN32_WINNT 0x0600
 #include <windows.h>
 #include <shlwapi.h>
 #include <stdio.h>

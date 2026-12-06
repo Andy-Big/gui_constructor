@@ -4,6 +4,7 @@
 #include "GuProject.h"
 #include "GuipFile.h"
 #include "GuProjectPath.h"
+#include "GuFileTrace.h"
 #include "GuTypes.h"
 #include "GuElement.h"
 
@@ -561,7 +562,7 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 		m_fontCatalog.Clear();
 		m_fontCatalogLoaded = FALSE;
 	}
-	else if (!ReloadFontCatalogFromDisk(FALSE))
+	else if (!ReloadFontCatalogFromDisk(TRUE))
 		m_fontCatalogMissingWarn = TRUE;
 	return TRUE;
 }
@@ -612,14 +613,27 @@ BOOL GuProject::ReloadFontCatalogFromDisk(BOOL remapFontIds)
 {
 	m_fontCatalog.Clear();
 	m_fontCatalogLoaded = FALSE;
+	GuFileTraceWriteF(
+		_T("[project] ReloadFontCatalog remap=%s storedPath='%s' guip='%s'"),
+		remapFontIds ? _T("да") : _T("нет"),
+		(LPCTSTR)m_fontsCatalogPath,
+		(LPCTSTR)m_path);
 	if (m_fontsCatalogPath.IsEmpty())
+	{
+		GuFileTraceWriteF(_T("[project] каталог шрифтов в проекте не задан"));
 		return TRUE;
+	}
 
 	CString absDir;
 	if (!GuPathAbsoluteFromProjectDir(m_path, m_fontsCatalogPath, absDir))
+	{
+		GuFileTraceWriteF(_T("[project] GuPathAbsoluteFromProjectDir failed"));
 		return FALSE;
+	}
 	DWORD attr = GetFileAttributes(absDir);
 	BOOL dirOk = !absDir.IsEmpty() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+	if (!dirOk)
+		GuFileTraceWriteF(_T("[project] каталог не найден: %s"), (LPCTSTR)absDir);
 	BOOL loaded = dirOk && m_fontCatalog.LoadFromDirectory(absDir);
 
 	// Испорченный путь из старых сборок (resolve через CWD): пробуем «fonts» рядом с .guip.
@@ -649,11 +663,13 @@ BOOL GuProject::ReloadFontCatalogFromDisk(BOOL remapFontIds)
 		m_fontsCatalogResolvedAbs = absDir;
 		if (m_fontsCatalogResolvedAbs.IsEmpty())
 			GuPathAbsoluteFromProjectDir(m_path, m_fontsCatalogPath, m_fontsCatalogResolvedAbs);
+		GuFileTraceWriteF(_T("[project] ReloadFontCatalog FAILED (см. [catalog]/[parser] выше)"));
 		return FALSE;
 	}
 
 	m_fontCatalogLoaded = TRUE;
 	m_fontsCatalogResolvedAbs.Empty();
+	GuFileTraceWriteF(_T("[project] ReloadFontCatalog OK, m_fontCatalogLoaded=TRUE"));
 	GuPathSanitizeRelativeForStorage(m_fontsCatalogPath);
 	if (remapFontIds)
 		RemapAllFontIdsAfterCatalogChange();
@@ -731,21 +747,58 @@ BOOL GuProject::ParseFontDisplayName(LPCTSTR name, GuFont& outFontId) const
 	outFontId = kGuFontUnset;
 	if (name == NULL || name[0] == 0)
 		return FALSE;
-	if (_tcscmp(name, _T("(не задан)")) == 0)
+	CString trimmed = name;
+	trimmed.Trim();
+	if (trimmed.IsEmpty())
+		return FALSE;
+	if (_tcscmp(trimmed, _T("(не задан)")) == 0)
 	{
 		outFontId = kGuFontUnset;
 		return TRUE;
 	}
 	if (!m_fontCatalogLoaded)
-		return GuParseFontNameLegacy(name, outFontId);
+		return GuParseFontNameLegacy(trimmed, outFontId);
+	// Сначала подпись combobox (H11 → «11»); иначе «11» ошибочно станет LCDUI_FONT id 11 (H36).
 	for (size_t i = 0; i < m_fontCatalog.GetEntryCount(); ++i)
 	{
 		const GuFontCatalogEntry* e = m_fontCatalog.GetEntry(i);
-		if (e != NULL && e->m_displayName == name)
+		if (e != NULL && e->m_displayName == trimmed)
 		{
 			outFontId = e->m_id;
 			return TRUE;
 		}
 	}
+	// Числовой LCDUI_FONT_TYPE, если строка не совпала с подписью (например id 4 без имени «4» в каталоге).
+	const int asId = _ttoi(trimmed);
+	if (trimmed.SpanIncluding(_T("0123456789")) == trimmed && asId >= 0 && asId <= 255
+		&& m_fontCatalog.ContainsId((UINT8)asId))
+	{
+		outFontId = (GuFont)(UINT8)asId;
+		return TRUE;
+	}
 	return FALSE;
+}
+
+GuFont GuProject::ResolveElementDrawFont(const GuElement* elem, const GuScreen* scr) const
+{
+	if (elem == NULL || !m_fontCatalogLoaded)
+		return kGuFontUnset;
+
+	GuFont font = elem->GetFont();
+	if (GuFontIsUnset(font) && scr != NULL)
+		font = scr->GetFont();
+	if (GuFontIsUnset(font))
+		font = m_tguiConfig.m_btnFont;
+	if (GuFontIsUnset(font))
+		font = (GuFont)m_fontCatalog.GetMinId();
+	else if (!m_fontCatalog.ContainsId((UINT8)font))
+		font = (GuFont)m_fontCatalog.RemapFontId((UINT8)font, FALSE);
+	return font;
+}
+
+const GuLcdUiFontBitmap* GuProject::GetFontBitmapForDraw(GuFont fontId)
+{
+	if (!m_fontCatalogLoaded || GuFontIsUnset(fontId))
+		return NULL;
+	return m_fontCatalog.EnsureAndGetBitmap((UINT8)fontId);
 }

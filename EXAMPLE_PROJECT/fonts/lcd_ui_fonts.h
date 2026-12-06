@@ -36,6 +36,7 @@ typedef struct
 //#define LCDUI_FONT_H36NUM		(uint8_t)12
 //#define LCDUI_FONT_H170NUM_LCD	(uint8_t)13
 #define LCDUI_FONT_H48NUM1_LCD	(uint8_t)14
+//#define LCDUI_FONT_H36NUM_LCD		(uint8_t)15
 
 #ifdef LCDUI_FONT_H11
   extern LCDUI_FONT		font_fnt11;
@@ -73,6 +74,9 @@ typedef struct
 #endif
 #ifdef LCDUI_FONT_H36NUM
   extern LCDUI_FONT		font_fnt36num;
+#endif
+#ifdef LCDUI_FONT_H36NUM
+  extern LCDUI_FONT		font_fnt36num_lcd;
 #endif
 #ifdef LCDUI_FONT_H170NUM_LCD
   extern LCDUI_FONT		font_fnt170num_lcd;

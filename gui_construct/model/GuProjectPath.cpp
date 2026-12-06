@@ -1,4 +1,4 @@
-// GuProjectPath.cpp : относительные пути ресурсов проекта.
+﻿// GuProjectPath.cpp : относительные пути ресурсов проекта.
 
 #include "stdafx.h"
 #include "GuProjectPath.h"

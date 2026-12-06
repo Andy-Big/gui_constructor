@@ -1,4 +1,4 @@
-// GuProjectTreeCtrl.h : иерархия проекта (TG_CONFIG → экраны → элементы).
+﻿// GuProjectTreeCtrl.h : иерархия проекта (TG_CONFIG → экраны → элементы).
 
 #pragma once
 

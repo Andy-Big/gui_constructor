@@ -1,4 +1,4 @@
-// GuDesignUnderlayDraw.cpp : отрисовка PNG/JPG/BMP подложки экрана (GDI+).
+﻿// GuDesignUnderlayDraw.cpp : отрисовка PNG/JPG/BMP подложки экрана (GDI+).
 
 #include "stdafx.h"
 #include "GuDesignUnderlayDraw.h"

@@ -134,6 +134,10 @@ public:
 	CString GetFontsCatalogResolvedAbsolutePath() const;
 	CString GetFontDisplayName(GuFont fontId) const;
 	BOOL ParseFontDisplayName(LPCTSTR name, GuFont& outFontId) const;
+	// Id шрифта для отрисовки кнопки: элемент → экран → TG_CONFIG::btnfont → каталог.
+	GuFont ResolveElementDrawFont(const GuElement* elem, const GuScreen* scr) const;
+	// Растр lcd_ui для id (с догрузкой fnt* при необходимости); NULL — нет каталога или файла.
+	const GuLcdUiFontBitmap* GetFontBitmapForDraw(GuFont fontId);
 
 	// Заменить все экраны (после загрузки файла); активный индекс проверяется и правится.
 	void AssignScreens(const std::vector<GuScreen>& screens, size_t activeScreenIndex);

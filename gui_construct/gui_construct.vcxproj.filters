@@ -57,6 +57,9 @@
     <ClInclude Include="model\GuProjectPath.h">
       <Filter>model</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuFileTrace.h">
+      <Filter>model</Filter>
+    </ClInclude>
     <ClInclude Include="model\GuFontCatalog.h">
       <Filter>model</Filter>
     </ClInclude>
@@ -96,6 +99,15 @@
     <ClInclude Include="model\GuRgb565.h">
       <Filter>Заголовочные файлы</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuLcdUiFont.h">
+      <Filter>Заголовочные файлы</Filter>
+    </ClInclude>
+    <ClInclude Include="model\GuLcdUiFontParser.h">
+      <Filter>Заголовочные файлы</Filter>
+    </ClInclude>
+    <ClInclude Include="view\GuLcdUiText.h">
+      <Filter>Заголовочные файлы</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="gui_construct.cpp">
@@ -123,6 +135,9 @@
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="model\GuProjectPath.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuFileTrace.cpp">
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="model\GuFontCatalog.cpp">
@@ -159,6 +174,15 @@
       <Filter>Файлы исходного кода</Filter>
     </ClCompile>
     <ClCompile Include="model\GuRgb565.cpp">
+      <Filter>Файлы исходного кода</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuLcdUiFont.cpp">
+      <Filter>Файлы исходного кода</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuLcdUiFontParser.cpp">
+      <Filter>Файлы исходного кода</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuLcdUiText.cpp">
       <Filter>Файлы исходного кода</Filter>
     </ClCompile>
   </ItemGroup>

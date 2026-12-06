@@ -4,6 +4,7 @@
 #include "afxwinappex.h"
 #include "afxdialogex.h"
 #include "gui_construct.h"
+#include "model/GuFileTrace.h"
 #include "MainFrm.h"
 #include "view/GuDesignUnderlayDraw.h"
 #include <afxshellmanager.h>
@@ -64,6 +65,8 @@ BOOL Cgui_constructApp::InitInstance()
 
 	CWinApp::InitInstance();
 
+	GuFileTraceInit();	// smoke-test парсера — в gui_construct_trace.log
+
 	if (afxShellManager == NULL)
 		afxShellManager = new CShellManager;
 
@@ -113,6 +116,7 @@ BOOL Cgui_constructApp::InitInstance()
 // Завершение приложения: освобождение ресурсов, добавленных вручную.
 int Cgui_constructApp::ExitInstance()
 {
+	GuFileTraceShutdown();
 	GuDesignUnderlayShutdownGdiplus();
 	if (afxShellManager != NULL)
 	{

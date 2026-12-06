@@ -1,4 +1,4 @@
-// GuTguiConfig.h : глобальные настройки GUI проекта (зеркало TG_CONFIG из tgui.h).
+﻿// GuTguiConfig.h : глобальные настройки GUI проекта (зеркало TG_CONFIG из tgui.h).
 //
 // Задаются в прошивке в TGUI_Init() и передаются в _tgui_*ScreenInit; в редакторе
 // хранятся в GuProject и сериализуются в .guip v14+.

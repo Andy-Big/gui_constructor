@@ -1,4 +1,4 @@
-// GuProjectTreeCtrl.cpp : дерево проекта (инкрементальные обновления).
+﻿// GuProjectTreeCtrl.cpp : дерево проекта (инкрементальные обновления).
 
 #include "stdafx.h"
 #include "GuProjectTreeCtrl.h"

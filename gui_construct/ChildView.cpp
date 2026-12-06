@@ -9,6 +9,7 @@
 #include "stdafx.h"
 #include "gui_construct.h"
 #include "ChildView.h"
+#include "view/GuLcdUiText.h"
 #include "MainFrm.h"
 #include "view/DesignHostWnd.h"
 #include "Resource.h"
@@ -17,6 +18,7 @@
 #include "model/GuElement.h"
 #include "model/GuScreen.h"
 #include "model/GuRgb565.h"
+#include "model/GuFileTrace.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -479,27 +481,80 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		const CString& label = elem->GetTextUtf8();
 		if (!label.IsEmpty())
 		{
-			CRect trc;
-			LogicalToDevice(elem->GetTextPosition(), trc);
+			GuProject& project = GuGetProject();
+			const GuFont drawFont = project.ResolveElementDrawFont(elem, scr);
+			const GuLcdUiFontBitmap* pLcdFont = project.GetFontBitmapForDraw(drawFont);
 			COLORREF tx = GuRgb565ToColorRef(elem->GetTextColorForVisualState(vis));
-			const int oldBk = dc.SetBkMode(TRANSPARENT);
-			COLORREF oldTx = dc.SetTextColor(tx);
-			UINT dt = DT_NOPREFIX | DT_END_ELLIPSIS | DT_WORD_ELLIPSIS;
-			switch (elem->GetTextAlignH())
+			COLORREF backCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
 			{
-			case GuAlignH_Center: dt |= DT_CENTER; break;
-			case GuAlignH_Right:  dt |= DT_RIGHT; break;
-			default:              dt |= DT_LEFT; break;
+				static int s_drawTracePassesLeft = 3;
+				if (s_drawTracePassesLeft > 0)
+				{
+					--s_drawTracePassesLeft;
+					CString labelShort = label;
+					if (labelShort.GetLength() > 40)
+						labelShort = labelShort.Left(40) + _T("...");
+					const BOOL useLcd = (pLcdFont != NULL && project.IsFontSelectionEnabled());
+					GuFileTraceWriteF(
+						_T("[draw] elem[%u] fontResolve=%u catalogOn=%d bitmap=%s text=\"%s\""),
+						(unsigned)i,
+						(unsigned)drawFont,
+						(int)project.IsFontSelectionEnabled(),
+						useLcd ? _T("lcd_ui") : _T("GDI"),
+						(LPCTSTR)labelShort);
+					if (!useLcd)
+					{
+						GuFileTraceWriteF(
+							_T("[draw]   GDI reason: pLcdFont=%s GuFontIsUnset=%d"),
+							pLcdFont != NULL ? _T("ok") : _T("NULL"),
+							(int)GuFontIsUnset(drawFont));
+					}
+				}
 			}
-			switch (elem->GetTextAlignV())
+			if (pLcdFont != NULL && project.IsFontSelectionEnabled())
 			{
-			case GuAlignV_Center: dt |= DT_VCENTER | DT_SINGLELINE; break;
-			case GuAlignV_Bottom: dt |= DT_BOTTOM | DT_SINGLELINE; break;
-			default:              dt |= DT_TOP | DT_SINGLELINE; break;
+				UINT16 lcdOpt = GuLcdUiText_Regular;
+				if (bgPaint != GuBgPaint_Fill)
+					lcdOpt = GuLcdUiText_TransBack;
+				GuLcdUiText::DrawStringInRect(
+					dc,
+					*pLcdFont,
+					label,
+					elem->GetTextPosition(),
+					elem->GetTextAlignH(),
+					elem->GetTextAlignV(),
+					lcdOpt,
+					device.left,
+					device.top,
+					m_zoomPercent,
+					(int)project.GetDisplayWidth(),
+					(int)project.GetDisplayHeight(),
+					tx,
+					backCr);
 			}
-			dc.DrawText(label, &trc, dt);
-			dc.SetTextColor(oldTx);
-			dc.SetBkMode(oldBk);
+			else
+			{
+				CRect trc;
+				LogicalToDevice(elem->GetTextPosition(), trc);
+				const int oldBk = dc.SetBkMode(TRANSPARENT);
+				COLORREF oldTx = dc.SetTextColor(tx);
+				UINT dt = DT_NOPREFIX | DT_END_ELLIPSIS | DT_WORD_ELLIPSIS;
+				switch (elem->GetTextAlignH())
+				{
+				case GuAlignH_Center: dt |= DT_CENTER; break;
+				case GuAlignH_Right:  dt |= DT_RIGHT; break;
+				default:              dt |= DT_LEFT; break;
+				}
+				switch (elem->GetTextAlignV())
+				{
+				case GuAlignV_Center: dt |= DT_VCENTER | DT_SINGLELINE; break;
+				case GuAlignV_Bottom: dt |= DT_BOTTOM | DT_SINGLELINE; break;
+				default:              dt |= DT_TOP | DT_SINGLELINE; break;
+				}
+				dc.DrawText(label, &trc, dt);
+				dc.SetTextColor(oldTx);
+				dc.SetBkMode(oldBk);
+			}
 		}
 	}
 
