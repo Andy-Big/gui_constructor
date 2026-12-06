@@ -2,6 +2,7 @@
 
 #include "stdafx.h"
 #include "GuScreen.h"
+#include "GuRgb565.h"
 
 // Дефолты группы «Дизайн» для нового узла.
 GuElementDesignData::GuElementDesignData()
@@ -10,10 +11,21 @@ GuElementDesignData::GuElementDesignData()
 {
 }
 
-// Новый экран: имя по умолчанию, элементов нет.
+// Новый экран: имя по умолчанию, элементов нет, стиль — как у tgui Main Screen.
 GuScreen::GuScreen()
 	: m_name(_T("Screen_1"))
 {
+	ApplyDefaultScreenStyle();
+}
+
+// Дефолты экрана из tgui.cpp (TG_CONFIG scr* / scrfont H14).
+void GuScreen::ApplyDefaultScreenStyle()
+{
+	m_backColor = GuRgb565FromColor24(0x648E62);
+	m_textColor = GuRgb565FromColor24(0x00272E);
+	m_font = GuFont_H14;
+	m_bgImage.Empty();
+	m_customProcessFunc.Empty();
 }
 
 // Задать имя экрана (переименование).

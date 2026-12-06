@@ -14,6 +14,7 @@
 #include "Resource.h"
 #include "model/GuProject.h"
 #include "model/GuElement.h"
+#include "model/GuScreen.h"
 #include "model/GuRgb565.h"
 
 #ifdef _DEBUG
@@ -484,11 +485,15 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 	if (device.IsRectEmpty())
 		return;
 
-	// Сам дисплей — белый.
-	dc.FillSolidRect(&device, RGB(255, 255, 255));
+	// Фон дисплея — цвет активного экрана (TG_SCREEN::backcolor).
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	COLORREF displayFill = RGB(255, 255, 255);
+	if (scr != NULL)
+		displayFill = GuRgb565ToColorRef(scr->GetBackColor());
+	dc.FillSolidRect(&device, displayFill);
 
 	// Сетка рисуется только при включённом флаге «Вид → Сетка → Показать».
-	const GuProject& project = GuGetProject();
 	if (project.IsGridVisible())
 	{
 		const int gridLogical = max(1, (int)project.GetGridSize());

@@ -1,7 +1,7 @@
 ﻿// GuPropertiesPane.cpp : панель свойств элемента на базе CMFCPropertyGridCtrl.
 //
 // Схема работы:
-//   RebuildGrid()        — построить строки свойств по выделенному элементу;
+//   RebuildGrid()        — построить строки по элементу или активному экрану;
 //   OnPropertyChanged()  — пользователь изменил значение;
 //   ApplyPropertyChange()— записать значение в модель и пометить проект изменённым;
 //   затем холст и статусбар перерисовываются через CMainFrame.
@@ -178,7 +178,50 @@ void CGuPropertiesPane::RefreshFromSelection()
 		RebuildGrid();
 }
 
-// Построить все группы свойств по выделенному элементу активного экрана.
+// Построить свойства активного экрана (элемент не выделен).
+void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
+{
+	if (scr == NULL)
+		return;
+
+	CMFCPropertyGridProperty* pScreen = new CMFCPropertyGridProperty(GU_PROP_STR_SCREEN_GROUP);
+	CMFCPropertyGridProperty* pName = new CMFCPropertyGridProperty(
+		GU_PROP_STR_SCREEN_NAME,
+		(_variant_t)scr->GetName(),
+		GU_PROP_STR_SCREEN_NAME_DESC);
+	pName->SetData((DWORD_PTR)PropScreenName);
+	pScreen->AddSubItem(pName);
+
+	CMFCPropertyGridProperty* pFont = NewListProperty(
+		GU_PROP_STR_FONT,
+		(_variant_t)GuFontDisplayName(scr->GetFont()),
+		_T(""),
+		PropScreenFont);
+	for (int f = 0; f < GuFont_Count; ++f)
+		AddComboOption(pFont, GuFontDisplayName((GuFont)f));
+	SetListOnlyProperty(pFont);
+	pScreen->AddSubItem(pFont);
+
+	pScreen->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_TEXT_COLOR, scr->GetTextColor(), PropScreenTextColor));
+	m_wndPropGrid.AddProperty(pScreen);
+
+	CMFCPropertyGridProperty* pBg = new CMFCPropertyGridProperty(GU_PROP_STR_BACK_GROUP);
+	pBg->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_BACK_COLOR, scr->GetBackColor(), PropScreenBackColor));
+	CMFCPropertyGridFileProperty* pBmp = new CMFCPropertyGridFileProperty(
+		GU_PROP_STR_SCREEN_BG_IMAGE, scr->GetBgImage(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
+	pBmp->SetData((DWORD_PTR)PropScreenBgImage);
+	pBg->AddSubItem(pBmp);
+	m_wndPropGrid.AddProperty(pBg);
+
+	CMFCPropertyGridProperty* pProc = new CMFCPropertyGridProperty(
+		GU_PROP_STR_SCREEN_CUSTOM_PROCESS,
+		(_variant_t)scr->GetCustomProcessFunc(),
+		GU_PROP_STR_SCREEN_CUSTOM_PROCESS_DESC);
+	pProc->SetData((DWORD_PTR)PropScreenCustomProcess);
+	m_wndPropGrid.AddProperty(pProc);
+}
+
+// Построить все группы свойств по выделенному элементу или активному экрану.
 // m_refreshing подавляет обработку уведомлений при программном заполнении.
 void CGuPropertiesPane::RebuildGrid()
 {
@@ -188,14 +231,15 @@ void CGuPropertiesPane::RebuildGrid()
 	const GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	// Ничего не выделено — единственная строка-подсказка.
-	if (sel < 0 || scr == NULL)
+	if (scr == NULL)
 	{
-		CMFCPropertyGridProperty* pInfo = new CMFCPropertyGridProperty(
-			GU_PROP_STR_ELEMENT,
-			_T("—"),
-			GU_PROP_STR_PICK_HINT);
-		m_wndPropGrid.AddProperty(pInfo);
+		m_refreshing = FALSE;
+		return;
+	}
+	// Нет выделенного элемента — свойства активного экрана.
+	if (sel < 0)
+	{
+		RebuildScreenGrid(scr);
 		m_refreshing = FALSE;
 		return;
 	}
@@ -377,7 +421,71 @@ void CGuPropertiesPane::RebuildGrid()
 	m_refreshing = FALSE;
 }
 
-// Записать изменившееся значение свойства в выделенный элемент.
+// Применить изменение свойства активного экрана (без выделенного элемента).
+BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
+	CMFCPropertyGridProperty* pProp, GuScreen* scr, GuProject& project)
+{
+	if (pProp == NULL || scr == NULL)
+		return FALSE;
+
+	const GuPropId id = (GuPropId)pProp->GetData();
+	const COleVariant var = pProp->GetValue();
+	CString str = VariantToString(var);
+
+	switch (id)
+	{
+	case PropScreenName:
+	{
+		str.Trim();
+		if (str.IsEmpty())
+			return FALSE;
+		const size_t activeIdx = project.GetActiveScreenIndex();
+		if (!project.SetScreenName(activeIdx, str))
+			return FALSE;
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropScreenFont:
+	{
+		GuFont font;
+		if (GuParseFontName(str, font))
+		{
+			scr->SetFont(font);
+			project.SetModified(TRUE);
+		}
+		return TRUE;
+	}
+	case PropScreenBackColor:
+	case PropScreenTextColor:
+	{
+		COLORREF cr = RGB(0, 0, 0);
+		if (pProp->IsKindOf(RUNTIME_CLASS(CMFCPropertyGridColorProperty)))
+			cr = ((CMFCPropertyGridColorProperty*)pProp)->GetColor();
+		else
+			cr = (COLORREF)VariantToInt(var, 0);
+		const UINT32 rgb24 = ((UINT32)GetRValue(cr) << 16) | ((UINT32)GetGValue(cr) << 8) | (UINT32)GetBValue(cr);
+		const UINT16 rgb565 = GuRgb565FromColor24(rgb24);
+		if (id == PropScreenBackColor)
+			scr->SetBackColor(rgb565);
+		else
+			scr->SetTextColor(rgb565);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropScreenBgImage:
+		scr->SetBgImage(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	case PropScreenCustomProcess:
+		scr->SetCustomProcessFunc(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	default:
+		return FALSE;
+	}
+}
+
+// Записать изменившееся значение свойства в выделенный элемент или экран.
 // Возвращает TRUE, если изменение принято (нужно обновить холст и статусбар).
 BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 {
@@ -385,15 +493,18 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return FALSE;
 
 	const GuPropId id = (GuPropId)pProp->GetData();
-	// Свойство без нашего id (например, строка-подсказка) не обрабатываем.
+	// Свойство без нашего id не обрабатываем.
 	if (id == 0)
 		return FALSE;
 
 	GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	GuScreen* scr = project.GetActiveScreen();
-	if (sel < 0 || scr == NULL)
+	if (scr == NULL)
 		return FALSE;
+	if (sel < 0)
+		return ApplyScreenPropertyChange(pProp, scr, project);
+
 	GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
 		return FALSE;
@@ -637,6 +748,7 @@ LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 		return 0;
 
 	CMFCPropertyGridProperty* pProp = (CMFCPropertyGridProperty*)lParam;
+	const GuPropId changedId = (GuPropId)pProp->GetData();
 	if (!ApplyPropertyChange(pProp))
 		return 0;
 
@@ -646,6 +758,9 @@ LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 		pFrame->DesignView().Invalidate(FALSE);
 		pFrame->UpdateDesignStatusBar();
 		pFrame->UpdateWindowTitle();
+		// Переименование экрана — синхронизировать список экранов слева.
+		if (GuGetProject().GetSelectedElementIndex() < 0 && changedId == PropScreenName)
+			pFrame->RefreshAfterProjectChange();
 	}
 	return 0;
 }

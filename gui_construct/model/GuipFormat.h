@@ -14,7 +14,7 @@
 struct GuipFileHeader
 {
 	char     magic[4];           // 'G','U','I','P' — сигнатура формата
-	UINT16   formatVersion;      // версия формата: 1..7 (см. kGuipFormatVersion)
+	UINT16   formatVersion;      // версия формата: 1..8 (см. kGuipFormatVersion)
 	UINT16   flags;              // зарезервировано, 0
 	UINT16   displayWidth;       // ширина дисплея проекта, px
 	UINT16   displayHeight;      // высота дисплея проекта, px
@@ -76,6 +76,20 @@ struct GuipElementAttrsV3
 // v5: GuipElementAttrsV3.reserved = флаг «Весь элемент» (0/1).
 // v6: после GuipElementAttrsV3 — GuipElementDesignV6 (поля группы «Дизайн»).
 // v7: после design — UTF-8 имя элемента (уникально на экране, для export).
+// v8: после UTF-8 имени экрана — GuipScreenAttrsV8 и две UTF-8 строки (фон BMP, имя _process).
+
+#pragma pack(push, 1)
+
+// Атрибуты экрана (v8): зеркало основных полей TG_SCREEN в редакторе.
+struct GuipScreenAttrsV8
+{
+	UINT16 backcolor;	// RGB565 фона экрана
+	UINT16 textcolor;	// RGB565 текста по умолчанию
+	UINT8  font;		// индекс GuFont
+	UINT8  reserved[3];	// зарезервировано, 0
+};
+
+#pragma pack(pop)
 
 #pragma pack(push, 1)
 
@@ -91,7 +105,7 @@ struct GuipElementDesignV6
 static const UINT8 kGuipDesignFlagLocked = 0x01;
 
 // Актуальная версия, которую пишет редактор.
-static const UINT kGuipFormatVersion = 7;
+static const UINT kGuipFormatVersion = 8;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 
@@ -100,5 +114,5 @@ static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 inline BOOL GuipHeaderIsValid(const GuipFileHeader& h)
 {
 	return h.magic[0] == 'G' && h.magic[1] == 'U' && h.magic[2] == 'I' && h.magic[3] == 'P'
-		&& (h.formatVersion >= 1 && h.formatVersion <= 7);
+		&& (h.formatVersion >= 1 && h.formatVersion <= 8);
 }

@@ -6,8 +6,10 @@
 #pragma once
 
 class CGuPropertyGridListProperty;
+class GuScreen;
+class GuProject;
 
-// Панель CMFCPropertyGridCtrl для выбранного элемента (E4).
+// Панель CMFCPropertyGridCtrl: свойства выбранного элемента или активного экрана (E4).
 class CGuPropertiesPane : public CWnd
 {
 public:
@@ -15,7 +17,7 @@ public:
 
 	// Создать окно-обёртку панели (внутри создаётся сам property grid).
 	BOOL Create(DWORD dwStyle, const RECT& rect, CWnd* pParentWnd, UINT nID);
-	// Перестроить список свойств по текущему выделению элемента.
+	// Перестроить список свойств по выделению элемента или активному экрану.
 	void RefreshFromSelection();
 
 protected:
@@ -63,10 +65,20 @@ private:
 		PropDesignPreviewState,	// «Состояние отображения» (группа «Дизайн», .guip v6+)
 		PropDesignLocked,		// «Зафиксирован» (.guip v6+)
 		PropDesignElementName,	// «Имя» элемента (.guip v7+)
+		PropScreenName = 100,	// имя активного экрана
+		PropScreenBackColor,	// цвет фона экрана (RGB565)
+		PropScreenTextColor,	// цвет текста экрана (RGB565)
+		PropScreenFont,			// шрифт экрана по умолчанию
+		PropScreenBgImage,		// BMP фона экрана
+		PropScreenCustomProcess,// имя кастомного funcs._process
 	};
 
-	// Полностью пересоздать содержимое property grid по выделенному элементу.
+	// Полностью пересоздать содержимое property grid по выделению или экрану.
 	void RebuildGrid();
+	// Построить свойства активного экрана (когда элемент не выделен).
+	void RebuildScreenGrid(const GuScreen* scr);
+	// Применить изменение свойства активного экрана.
+	BOOL ApplyScreenPropertyChange(CMFCPropertyGridProperty* pProp, GuScreen* scr, GuProject& project);
 	// Применить изменившееся свойство к модели.
 	// Возвращает TRUE, если изменение принято и нужно перерисовать холст/статус.
 	BOOL ApplyPropertyChange(CMFCPropertyGridProperty* pProp);

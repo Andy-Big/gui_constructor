@@ -85,6 +85,22 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Имя");
 	case GuPropUi_DesignElementNameDesc:
 		return _T("Уникально на экране; для export в C/C++");
+	case GuPropUi_ScreenGroup:
+		return _T("Экран");
+	case GuPropUi_ScreenName:
+		return _T("Имя");
+	case GuPropUi_ScreenNameDesc:
+		return _T("Отображается в списке экранов; для export в C/C++");
+	case GuPropUi_ScreenTextColor:
+		return _T("Цвет текста");
+	case GuPropUi_ScreenBackColor:
+		return _T("Цвет фона");
+	case GuPropUi_ScreenBgImage:
+		return _T("Изображение фона");
+	case GuPropUi_ScreenCustomProcess:
+		return _T("Функция process");
+	case GuPropUi_ScreenCustomProcessDesc:
+		return _T("Пусто — _tgui_DefaultScreenProcess; иначе имя в tgui_*funcs");
 	default:
 		return _T("");
 	}

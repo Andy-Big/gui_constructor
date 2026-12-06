@@ -243,6 +243,9 @@ size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogical
 		rc.top = (INT16)(centerLogicalY - half);
 		rc.right = (INT16)(rc.left + sz - 1);
 		rc.bottom = (INT16)(rc.top + sz - 1);
+		// Как при drag: левый верхний угол — к ближайшему узлу сетки (если привязка включена).
+		if (m_gridSnapEnabled && m_gridSize > 1)
+			GuRectSnapMove(rc, (int)m_gridSize);
 		GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
 		elem->SetPosition(rc);
 		// У нового элемента текст занимает весь элемент, стиль — по умолчанию.

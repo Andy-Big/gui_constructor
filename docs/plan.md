@@ -10,7 +10,7 @@
 
 Хост: **Windows**, **MFC** (SDI), **Visual Studio 2012**, платформа **x64**, toolset **v110**.
 
-Эталон runtime на МК: `D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui`.
+Эталон runtime на МК: `D:\Projects\laser_z\PRG\laser_z_v1\src\gui` (библиотека **tgui**, актуальный `tgui.h`).
 
 Связанные PC-утилиты в монорепозитории `bmp2image`: **bmp2cimg_conversion** (алгоритм BMP → **cimg**).
 
@@ -28,10 +28,12 @@
 ### Non-goals (v1)
 
 - Мультиязычность, `languages.h`, `LNG_STRING_ID` в generated-экранах.
-- Миграция существующих экранов (Main, Service, …) из ручного `tgui.cpp`.
+- Миграция legacy-экранов из ручного `tgui.cpp` прошивки.
 - LVGL, Qt, веб-редактор.
 - Хранение **cimg** внутри `.guip` (cimg только на Export).
-- Отдельные типы виджетов «Label без touch» — всё через модель **кнопки/элемента**.
+- Отдельные типы виджетов «Label без touch» — всё через модель **`TG_BUTTON`** (тип **`TG_EXTRABUTTON`** в библиотеке **не используется**).
+- Верхняя/нижняя **полосы статуса** в `TG_SCREEN` и служебные зоны холста под них — холст редактора = **весь** дисплей `displayWidth`×`displayHeight`.
+- Заголовок экрана в структуре `TG_SCREEN` (`name`, `nameposition`, …) — **нет** в актуальном эталоне; имя экрана в `.guip` — идентификатор проекта и C-символы export (`tguiScreen*`), не поле `TG_SCREEN`.
 
 ---
 
@@ -58,12 +60,42 @@
 
 См. `tgui.cpp`: `TGUI_Process`, `TGUI_PointInRect` для тача.
 
-### 4.2 Структуры (сокращённо)
+### 4.2 Структуры (актуальный `tgui.h`, laser_z)
 
-- **`TG_SCREEN`**: фон, шрифты, `btns_count`, `buttons[]`, `funcs._callpaint`, `funcs._process`, связь `prevscreen`.
-- **`TG_BUTTON`**: `position`, `textposition`, цвета, шрифт, фоновые **cimg**, `button_id`, `group_id`, `options`, `funcs._call_paint` / `_call_press` / `_call_process`, `childscreen`.
+Источник истины: `D:\Projects\laser_z\PRG\laser_z_v1\src\gui\tgui.h`.
 
-Типы и enum: `tgui.h` (`BGPAINT_TYPE`, `TEXT_ALIGN_H/V`, …).
+**`TG_SCREEN`** (минимальный набор):
+
+| Поле | Назначение |
+|------|------------|
+| `addparameter` | Произвольные данные экрана (динамика; не статический UI-текст) |
+| `bgimagename` | Фон экрана (файл / символ встроенного **cimg**) |
+| `prevscreen` | Навигация «назад» |
+| `btns_count`, `buttons` | Массив элементов |
+| `font`, `textcolor`, `backcolor` | Дефолты уровня экрана |
+| `funcs._callpaint`, `funcs._process` | Отрисовка и периодическая обработка |
+
+**`TG_BUTTON`** (единственный тип элемента в v1 редактора):
+
+| Поле | Назначение |
+|------|------------|
+| `position`, `textposition` | `TG_RECT`, inclusive |
+| `text` | **`char*`** — UTF-8 строка (литерал или указатель на статический буфер) |
+| `font`, `textcolor_*`, `backcolor_*` | Шрифт и цвета по состояниям |
+| `btnbordercolor_*` | Цвет рамки по состояниям (есть в эталоне; в редакторе **E4** — позже) |
+| `bgimagename_en/press/dis/act` | Фоны кнопки |
+| `button_id`, `group_id` | Идентификаторы tgui |
+| `options` | `bgpaint`, `pressed`, `disabled`, … (`BGPAINT_TYPE`) |
+| `textoptions` | `TEXT_ALIGN_H` / `TEXT_ALIGN_V` |
+| `parentscreen`, `childscreen` | Связь экранов |
+| `addparameter` | Динамические параметры (настройки, не подпись кнопки) |
+| `funcs._call_paint`, `_call_press`, `_call_longpress`, `_call_process` | Обработчики |
+
+**`TG_CONFIG`**: дефолтные цвета/шрифты экрана и кнопок (в т.ч. `btnbordercolor_*`), message box — задаются в `TGUI_Init()`, копируются в экраны/кнопки при `_*ScreenInit`.
+
+Типы и enum: `BGPAINT_TYPE`, `TEXT_ALIGN_H/V`, `TG_BTNACTIONS`, … — см. `tgui.h`.
+
+**Вне контракта** (не генерировать, не моделировать в v1): `TG_EXTRABUTTON`, флаги верхней/нижней полосы статуса на `TG_SCREEN`, поля заголовка экрана в `TG_SCREEN`.
 
 ### 4.3 Дефолтное поведение
 
@@ -80,11 +112,12 @@
 
 ### 4.5 Текст UTF-8 (generated)
 
-- В прошивке для generated: **`addparameter` = `char*`** на статическую **UTF-8** строку (без BOM).
-- Поле `text` (`LNG_STRING_ID`): `LSTR____` или не используется для отображения.
-- **Прошивка умеет UTF-8 нативно** — конвертация при экспорте не нужна.
-- При **Export** в `.c`/`.cpp` строки задаются **обычным текстом** в кавычках (`"OK"`, `"Отменить"`, …), файл исходника в **UTF-8**; **не** использовать `\uXXXX` и подобные escape-последовательности для кириллицы.
-- Требуется **точечная доработка** `tgui_defaultfuncs` для отрисовки literal через `addparameter` (legacy LSTR без изменений).
+- Статические подписи элементов: **`TG_BUTTON::text = (char*)"…"`** — литерал или `static const char[]` в generated; кодировка **UTF-8 без BOM** в исходнике `.c`/`.cpp`.
+- В `tgui_defaultfuncs` текст рисуется напрямую: если `text != NULL`, строка передаётся в отрисовку (**без** `languages.h` / `LNG_STRING_ID` в generated-экранах).
+- Макросы вроде `LSTR_OK` в эталоне — это **`(char*)"OK"`**, не каталог переводов.
+- **`addparameter`** — для **динамики** (значения параметров, контекст press/process), не замена поля `text` для обычных кнопок.
+- Конвертация при export **не нужна** (прошивка принимает UTF-8).
+- В export **не** использовать `\uXXXX` для кириллицы — только кавычки и UTF-8 байты в файле.
 
 ### 4.6 Кастомный process экрана
 
@@ -174,6 +207,14 @@
 - **v6:** `GuipElementDesignV6` после атрибутов; **v7:** + UTF-8 имя элемента. Файлы v5 и ниже: Enabled, не зафиксирован, имена `element_N` при открытии.
 - Del в поле свойств не удаляет элемент (акселератор блокируется при фокусе в property grid).
 
+**Экран в редакторе (`.guip` v8, зеркало урезанного `TG_SCREEN`):**
+
+- Имя в списке экранов — **`GuScreen::m_name`** (export: `tguiScreen*` / префиксы файлов), **не** поле `TG_SCREEN`.
+- `backcolor`, `textcolor`, `font`, `bgimagename` (путь BMP в проекте), имя кастомного `funcs._process` (пусто → `_tgui_DefaultScreenProcess`).
+- Без выделенного элемента панель свойств показывает поля **экрана**; при выделении — **элемента**.
+
+**Планируется (после стабилизации E4):** `btnbordercolor_*` у элемента и дефолты из `TG_CONFIG` — `.guip` v9+.
+
 ---
 
 ## 8. Desktop MFC architecture
@@ -210,7 +251,7 @@
 | Компонент | Кто владеет |
 |-----------|-------------|
 | `tgui.cpp` ядро, message box, screensaver | Прошивка, **не трогать** без запроса |
-| `tgui_defaultfuncs` | Прошивка + **минимальный PR** для UTF-8 literal |
+| `tgui_defaultfuncs` | Прошивка (в эталоне laser_z UTF-8 через `char* text` уже используется) |
 | `TGUI_Init()` legacy-блоки | Ручные; не экспортируются |
 | `TGUI_InitGenerated()` | **Генерируется** |
 | `tgui_<screen>funcs.*` кастом | **Заглушки** export, логика — разработчик |
@@ -263,7 +304,7 @@ flowchart TB
 
 ### 10.3 Эталон кодогена
 
-Перед E5: прочитать блок `// Main Screen elements` в `MKS_DLP_new\...\tgui\tgui.cpp` и воспроизвести присвоения полей 1:1 для generated.
+Перед E5: образец — функции **`_tgui_*ScreenInit(TG_CONFIG *)`** в `tgui_*screenfuncs.cpp` эталона laser_z (и фрагмент `TGUI_Init()` для `TG_CONFIG`), не monolithic legacy DLP. Поля присваивать **1:1** с актуальными `TG_SCREEN` / `TG_BUTTON` из `tgui.h`. Размер дисплея — из проекта `.guip`, без копирования `if (devLcd.GetScreenWidth() == …)` из прошивки.
 
 ---
 
@@ -294,7 +335,7 @@ flowchart TB
 Реализуй этап E<N> из docs/plan.md.
 Стек: MFC, VS 2012, x64, v110.
 Критерий приёмки — таблица этапа E<N> в §11.
-Минимальный diff. Эталон tgui: D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui.
+Минимальный diff. Эталон tgui: D:\Projects\laser_z\PRG\laser_z_v1\src\gui.
 ```
 
 Правила для агентов: [`AGENTS.md`](../AGENTS.md), [`.cursor/rules/gui_construct.mdc`](../.cursor/rules/gui_construct.mdc).
@@ -311,38 +352,39 @@ flowchart TB
 ## 14. Appendix: фрагмент сгенерированного init (псевдокод)
 
 ```cpp
-// tgui_generated_init.cpp (фрагмент)
+// tgui_generated_init.cpp (фрагмент, эталон laser_z)
 void TGUI_InitGenerated()
 {
     TG_BUTTON *tgb;
     TG_SCREEN *tgs;
 
-    // --- Screen: settings_demo ---
+    // --- Screen: SettingsDemo (имя из .guip → tguiScreenSettingsDemo) ---
     tgs = &tguiScreenSettingsDemo;
     memset(tgs, 0, sizeof(TG_SCREEN));
+    tgs->bgimagename = NULL; // или указатель/имя cimg после E6
+    tgs->prevscreen = NULL;
     tgs->btns_count = TG_BTN_CNT_SCREEN_SETTINGS_DEMO;
     tgs->buttons = tguiScrSettingsDemoButtons;
-    tgs->backcolor = LCDUI_RGB(0x648E62);
+    tgs->font = LCDUI_FONT_H14;
+    tgs->textcolor = LCD_RGB(0x00272E);
+    tgs->backcolor = LCD_RGB(0x000000);
     tgs->funcs._callpaint = _tgui_DefaultScreenPaint;
-    tgs->funcs._process = _tgui_DefaultScreenProcess; // или _tgui_SettingsDemoScreenProcess
+    tgs->funcs._process = _tgui_SettingsDemoScreenProcess; // или _tgui_DefaultScreenProcess
 
     tgb = &tguiScrSettingsDemoButtons[0];
     memset(tgb, 0, sizeof(TG_BUTTON));
     tgb->position = { 10, 200, 90, 232 };
-    tgb->addparameter = (void*)tgui_str_settings_demo_btn_ok; // UTF-8 literal
-    tgb->text = LSTR____;
-    tgb->font = LCDUI_FONT_H18BOLD;
+    tgb->textposition = { 10, 200, 90, 232 };
+    tgb->text = (char*)"Отменить";   // UTF-8 в исходнике
+    tgb->font = LCDUI_FONT_H18;
+    tgb->options.bgpaint = BGP_FILL;
     tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
     tgb->funcs._call_process = _tgui_DefaultButtonProcess;
-    tgb->funcs._call_press = _tgui_OnSettingsDemoBtnOk;       // user implements
-    // ...
+    tgb->funcs._call_press = _tgui_OnSettingsDemoBtnOk;
+    // btnbordercolor_*, bgimagename_* — по модели и TG_CONFIG
 }
-
-// tgui_generated_strings.c (файл в UTF-8, без \u-экранирования)
-const char tgui_str_settings_demo_btn_ok[] = "Отменить";
-const char tgui_str_settings_demo_btn_cancel[] = "OK";
 ```
 
 ---
 
-*Версия документа: 1.0 (E0).*
+*Версия документа: 1.1 — эталон laser_z, контракт `TG_SCREEN`/`TG_BUTTON` по актуальному `tgui.h`.*

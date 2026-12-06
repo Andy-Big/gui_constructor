@@ -15,7 +15,9 @@
 
 **Эталон GUI на МК (вне этого repo):**
 
-`D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui` — `tgui.h`, `tgui.cpp`, `tgui_defaultfuncs.*`.
+`D:\Projects\laser_z\PRG\laser_z_v1\src\gui` — `tgui.h`, `tgui.cpp`, `tgui_defaultfuncs.*`, `tgui_*screenfuncs.*`.
+
+Контракт структур — **актуальный `tgui.h`**: урезанный `TG_SCREEN` (без шапки/статус-баров), только **`TG_BUTTON`** (без `TG_EXTRABUTTON`), текст элемента — **`char* text`** (UTF-8), не `LNG_STRING_ID`.
 
 **Связанный код на PC (соседний каталог):**
 
@@ -45,7 +47,7 @@
 1. **Следовать дорожной карте** в [docs/plan.md §11](docs/plan.md#11-roadmap-e0e7): один запрос — один этап **E*N***, если пользователь не просит иначе.
 2. **Минимальный diff**; стиль как в существующих `.cpp/.h` проекта.
 3. **Не трогать** ядро **tgui** в прошивке и legacy-блоки `TGUI_Init()` без явного запроса.
-4. Generated-код — имена вроде `tgui_generated_*`, заглушки `tgui_<screen>funcs.*`; текст на МК через **`addparameter` (`char*`, UTF-8)**, не через `LNG_STRING_ID`.
+4. Generated-код — `tgui_generated_*`, заглушки `tgui_<screen>funcs.*`; статический текст — **`TG_BUTTON::text`** как **`char*`** (UTF-8 литерал/массив); **`addparameter`** — только динамика; **не** `LNG_STRING_ID` в generated.
 5. Новые модули размещать по [plan.md §8](docs/plan.md#8-desktop-mfc-architecture): `model/`, `view/`, `export/`.
 6. **Сборка:** после изменений C++ по возможности проверять `Debug|x64` (task **build Debug x64**).
 7. **Кодировка:** `.md` — UTF-8; **исходники `.cpp`/`.h` с кириллицей в строках** — **UTF-8 с BOM** (см. `[cpp]`/`[c]` в `.vscode/settings.json`; скрипт `scripts/ensure_utf8_bom.py`). **`gui_construct.rc`** — CP1251, не переводить в UTF-8; `res/gui_construct.rc2` — тоже CP1251. Файлы `.vscode/*.json` и `.cursor/rules/*.mdc` — UTF-8 (с BOM). Подписи панели свойств: `view/GuPropertyUiStrings.cpp` + `GuPropUiStr()`.
@@ -64,7 +66,7 @@
 Реализуй этап E<N> из docs/plan.md.
 Стек: MFC, VS 2012, x64, v110.
 Критерий приёмки — таблица этапа E<N> в §11.
-Минимальный diff. Эталон tgui: D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui.
+Минимальный diff. Эталон tgui: D:\Projects\laser_z\PRG\laser_z_v1\src\gui.
 ```
 
 ---
@@ -81,7 +83,7 @@
 - **E1** выполнен: холст в `ChildView`, сетка, zoom, статусбар.
 - **E2** выполнен: формат `.guip` v1, Файл → создать/открыть/сохранить, параметры дисплея.
 - **E3** выполнен: экраны/элементы (`GuRect` как `TG_RECT`), меню «Проект», move/resize на холсте, hit-test как `TGUI_PointInRect`, сериализация элементов в `.guip`.
-- **E4** (в работе): панель **CMFCPropertyGridCtrl**; группа **«Дизайн»** (имя элемента `.guip` **v7**, предпросмотр/фиксация v6); группы **Текст** / **Фон**; меню **Вид → Сетка**.
+- **E4** (в работе): панель **CMFCPropertyGridCtrl**; свойства **элемента** и **экрана** (без выделения); группа **«Дизайн»** (имя элемента `.guip` **v7**, v6); **Текст** / **Фон**; экран **`.guip` v8**; меню **Вид → Сетка**, **Проект** (экраны/элементы).
 - **E5** (export `tgui_generated_*`) — отложен, пока стабилизируется модель E4.
 - **Комментарии:** проведён аудит кода — `model/`, `view/`, `ChildView`, `MainFrm`, диалоги, точка входа снабжены комментариями (назначение, параметры, возвращаемые значения, блоки алгоритмов).
 

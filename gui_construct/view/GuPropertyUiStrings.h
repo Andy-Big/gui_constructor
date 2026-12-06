@@ -47,6 +47,14 @@ enum GuPropUiId
 	GuPropUi_DesignLockedDesc,	// описание фиксации
 	GuPropUi_DesignElementName,	// «Имя» элемента
 	GuPropUi_DesignElementNameDesc,
+	GuPropUi_ScreenGroup,		// группа свойств активного экрана
+	GuPropUi_ScreenName,		// имя экрана
+	GuPropUi_ScreenNameDesc,	// описание имени экрана
+	GuPropUi_ScreenTextColor,	// цвет текста экрана
+	GuPropUi_ScreenBackColor,	// цвет фона экрана
+	GuPropUi_ScreenBgImage,		// фоновое изображение экрана
+	GuPropUi_ScreenCustomProcess,	// имя кастомного _process
+	GuPropUi_ScreenCustomProcessDesc,
 };
 
 // Вернуть текст подписи; для неизвестного id — пустая строка.
@@ -90,3 +98,11 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_DESIGN_LOCKED_DESC  GuPropUiStr(GuPropUi_DesignLockedDesc)
 #define GU_PROP_STR_DESIGN_ELEMENT_NAME GuPropUiStr(GuPropUi_DesignElementName)
 #define GU_PROP_STR_DESIGN_ELEMENT_NAME_DESC GuPropUiStr(GuPropUi_DesignElementNameDesc)
+#define GU_PROP_STR_SCREEN_GROUP        GuPropUiStr(GuPropUi_ScreenGroup)
+#define GU_PROP_STR_SCREEN_NAME         GuPropUiStr(GuPropUi_ScreenName)
+#define GU_PROP_STR_SCREEN_NAME_DESC    GuPropUiStr(GuPropUi_ScreenNameDesc)
+#define GU_PROP_STR_SCREEN_TEXT_COLOR   GuPropUiStr(GuPropUi_ScreenTextColor)
+#define GU_PROP_STR_SCREEN_BACK_COLOR   GuPropUiStr(GuPropUi_ScreenBackColor)
+#define GU_PROP_STR_SCREEN_BG_IMAGE     GuPropUiStr(GuPropUi_ScreenBgImage)
+#define GU_PROP_STR_SCREEN_CUSTOM_PROCESS GuPropUiStr(GuPropUi_ScreenCustomProcess)
+#define GU_PROP_STR_SCREEN_CUSTOM_PROCESS_DESC GuPropUiStr(GuPropUi_ScreenCustomProcessDesc)

@@ -80,7 +80,8 @@ public:
 	BOOL SelectPrevScreen();
 	BOOL SelectNextScreen();
 	// Добавить элемент 20×20 с центром (centerLogicalX, centerLogicalY) на активном экране
-	// и выделить его. Возвращает индекс элемента или (size_t)-1 при ошибке.
+	// и выделить его. При включённой привязке к сетке позиция выравнивается по узлам сетки.
+	// Возвращает индекс элемента или (size_t)-1 при ошибке.
 	size_t AddElementOnActiveScreen(int centerLogicalX, int centerLogicalY);
 	// Удалить выделенный элемент; FALSE — выделения нет.
 	BOOL DeleteSelectedElement();

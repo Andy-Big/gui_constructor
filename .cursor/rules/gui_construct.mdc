@@ -21,12 +21,13 @@ alwaysApply: true
 
 ## Эталон прошивки (tgui)
 
-- Путь: `D:\Projects\MKS_DLP_new\SRC\firmware\src\App\tgui`
-- Структуры: `TG_SCREEN`, `TG_BUTTON` в `tgui.h`
-- Движок **не переписывать**; generated код — отдельные `tgui_generated_*`, вызов `TGUI_InitGenerated()` вручную в прошивке.
-- Legacy-экраны в `tgui.cpp` **не трогать**.
-- Generated текст: **UTF-8** через `addparameter` (`char*`), не `LNG_STRING_ID`.
-- Кастомный `_*ScreenProcess`: export заглушки в `tgui_<screen>funcs.cpp/.h`.
+- Путь: `D:\Projects\laser_z\PRG\laser_z_v1\src\gui`
+- Структуры по **`tgui.h`**: `TG_SCREEN` (фон, font/colors, buttons, funcs), **`TG_BUTTON`** — единственный тип элемента в v1 редактора.
+- **Не в контракте:** `TG_EXTRABUTTON`, полосы статуса и поля заголовка на `TG_SCREEN`.
+- Движок **не переписывать**; generated — `tgui_generated_*`, `TGUI_InitGenerated()` вручную в прошивке.
+- Legacy-экраны в `tgui.cpp` прошивки **не трогать**.
+- Generated текст: **`TG_BUTTON::text`** = `char*` (UTF-8); `addparameter` — динамика, не подпись кнопки.
+- Кастомный `_*ScreenProcess`: заглушки в `tgui_<screen>funcs.cpp/.h`.
 
 ## Код
 
@@ -37,4 +38,4 @@ alwaysApply: true
 
 ## Кодоген (E5+)
 
-Образец инициализации — блоки в `tgui.cpp` (`TGUI_Init`, Main Screen). Поля присваивать 1:1 с `TG_*` типами прошивки.
+Образец Init — `_tgui_*ScreenInit(TG_CONFIG*)` в `tgui_*screenfuncs.*` и `TG_CONFIG` в `TGUI_Init()` (laser_z). Поля 1:1 с `TG_*` в `tgui.h`; размер дисплея — из `.guip`.

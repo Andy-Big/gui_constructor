@@ -1,7 +1,7 @@
 ﻿// GuipFile.cpp : сериализация проекта в бинарный .guip и обратно.
 //
 // Порядок байт фиксирован (см. GuipFormat.h): заголовок, затем тело с экранами
-// и элементами. Чтение поддерживает все версии v1..v7, запись — только v7.
+// и элементами. Чтение поддерживает все версии v1..v8, запись — только v8.
 
 #include "stdafx.h"
 #include "GuipFile.h"
@@ -15,6 +15,45 @@
 // Объявления хелперов работы со строками (определены ниже).
 static BOOL WriteUtf8String(CFile& file, const CString& text);
 static BOOL ReadUtf8String(CFile& file, CString& outText);
+
+// Записать атрибуты экрана и строки v8 (после UTF-8 имени экрана).
+static BOOL WriteScreenV8(CFile& file, const GuScreen& scr)
+{
+	GuipScreenAttrsV8 attrs;
+	memset(&attrs, 0, sizeof(attrs));
+	attrs.backcolor = scr.GetBackColor();
+	attrs.textcolor = scr.GetTextColor();
+	attrs.font = (UINT8)scr.GetFont();
+	file.Write(&attrs, sizeof(attrs));
+	if (!WriteUtf8String(file, scr.GetBgImage()))
+		return FALSE;
+	if (!WriteUtf8String(file, scr.GetCustomProcessFunc()))
+		return FALSE;
+	return TRUE;
+}
+
+// Прочитать атрибуты экрана v8; для версий < 8 оставить дефолты конструктора GuScreen.
+static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr)
+{
+	if (formatVersion >= 8)
+	{
+		GuipScreenAttrsV8 attrs;
+		if (file.Read(&attrs, sizeof(attrs)) != sizeof(attrs))
+			return FALSE;
+		scr.SetBackColor(attrs.backcolor);
+		scr.SetTextColor(attrs.textcolor);
+		scr.SetFont((GuFont)attrs.font);
+		CString bg;
+		CString proc;
+		if (!ReadUtf8String(file, bg))
+			return FALSE;
+		if (!ReadUtf8String(file, proc))
+			return FALSE;
+		scr.SetBgImage(bg);
+		scr.SetCustomProcessFunc(proc);
+	}
+	return TRUE;
+}
 
 // Заполнить структуру атрибутов из элемента модели (для записи в файл).
 // attrs — выходная структура, полностью перезаписывается.
@@ -305,6 +344,8 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 			// Имя экрана (UTF-8) и количество элементов.
 			if (!WriteUtf8String(file, scr->GetName()))
 				return FALSE;
+			if (!WriteScreenV8(file, *scr))
+				return FALSE;
 
 			const UINT32 elemCount = (UINT32)scr->GetElementCount();
 			file.Write(&elemCount, sizeof(elemCount));
@@ -323,7 +364,7 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 	return TRUE;
 }
 
-// Загрузить проект из файла .guip. Понимает v1..v7.
+// Загрузить проект из файла .guip. Понимает v1..v8.
 // Возвращает TRUE при успехе; при любой ошибке — FALSE (проект может быть частично изменён).
 BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 {
@@ -408,6 +449,8 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 		if (!ReadUtf8String(file, name))
 			return FALSE;
 		scr.SetName(name);
+		if (!ReadScreenBody(file, header.formatVersion, scr))
+			return FALSE;
 
 		UINT32 elemCount = 0;
 		if (file.Read(&elemCount, sizeof(elemCount)) != sizeof(elemCount))
