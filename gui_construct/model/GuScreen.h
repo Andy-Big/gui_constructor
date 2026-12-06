@@ -35,7 +35,7 @@ public:
 	void SetTextColor(UINT16 c) { m_textColor = c; }
 	GuFont GetFont() const { return m_font; }
 	void SetFont(GuFont font) { m_font = font; }
-	const CString& GetBgImage() const { return m_bgImage; }	// BMP/путь → bgimagename в export
+	const CString& GetBgImage() const { return m_bgImage; }	// относительно каталога .guip → export
 	void SetBgImage(const CString& path) { m_bgImage = path; }
 
 	// funcs._callpaint / _process (режим + имя при GuScreenFunc_Custom).
@@ -51,6 +51,19 @@ public:
 	// prevscreen: имя экрана проекта (пусто → NULL).
 	const CString& GetPrevScreenName() const { return m_prevScreenName; }
 	void SetPrevScreenName(const CString& screenName) { m_prevScreenName = screenName; }
+
+	// --- Подложка «Дизайн» экрана (только редактор, не export tgui) ---
+
+	static const int kDefaultDesignUnderlayTransparency = 70;	// 0 непрозрачно, 100 невидимо
+
+	const CString& GetDesignUnderlayPath() const { return m_designUnderlayPath; }
+	void SetDesignUnderlayPath(const CString& path) { m_designUnderlayPath = path; }
+	// Прозрачность подложки, %: 0 — непрозрачна, 100 — не отображается.
+	int GetDesignUnderlayTransparency() const { return m_designUnderlayTransparency; }
+	void SetDesignUnderlayTransparency(int percent);
+	// TRUE — подложку не рисовать («Отключить подложку»).
+	BOOL IsDesignUnderlayDisabled() const { return m_designUnderlayDisabled; }
+	void SetDesignUnderlayDisabled(BOOL disabled) { m_designUnderlayDisabled = disabled; }
 
 	// Сбросить стиль экрана к дефолтам tgui (как TG_CONFIG / Main Screen).
 	void ApplyDefaultScreenStyle();
@@ -95,12 +108,15 @@ private:
 	UINT16  m_backColor;					// цвет фона экрана, RGB565
 	UINT16  m_textColor;					// цвет текста экрана по умолчанию, RGB565
 	GuFont  m_font;							// шрифт экрана по умолчанию
-	CString m_bgImage;						// фоновое изображение (путь к BMP)
+	CString m_bgImage;						// BMP фона экрана; относительно каталога .guip
 	GuScreenFuncKind m_callPaintKind;		// funcs._callpaint
 	GuScreenFuncKind m_callProcessKind;		// funcs._process
 	CString m_customCallPaintName;			// имя при Custom для _callpaint (UTF-8)
 	CString m_customCallProcessName;		// имя при Custom для _process (UTF-8)
 	CString m_prevScreenName;				// prevscreen, UTF-8 в .guip v13+
+	CString m_designUnderlayPath;			// PNG/JPG/BMP подложки, относительно .guip (v15+)
+	int     m_designUnderlayTransparency;	// 0..100, см. kDefaultDesignUnderlayTransparency
+	BOOL    m_designUnderlayDisabled;		// не рисовать подложку
 	std::vector<GuElement> m_elements;		// элементы экрана в порядке отрисовки
 	std::vector<GuElementDesignData> m_elementDesign;	// «Дизайн» по индексу элемента
 };

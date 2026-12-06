@@ -110,6 +110,13 @@ public:
 	// Прижать все элементы всех экранов к текущим размерам дисплея.
 	void ClampElementsToDisplay();
 
+	// Нормализовать путь из диалога файла: относительно каталога .guip (или CWD, если путь проекта пуст).
+	CString NormalizeAssetPathForStorage(const CString& pathFromUi) const;
+	// Абсолютный путь для GDI+/BMP по строке из модели и текущему m_path.
+	CString ResolveAssetPath(const CString& storedPath) const;
+	// Пройти экраны/элементы: resolve по m_path и записать относительные пути (после Open).
+	void RelativizeAllAssetPaths();
+
 	// Заменить все экраны (после загрузки файла); активный индекс проверяется и правится.
 	void AssignScreens(const std::vector<GuScreen>& screens, size_t activeScreenIndex);
 	// Задать настройки редактора (сетка) при загрузке; gridSize вне диапазона игнорируется.

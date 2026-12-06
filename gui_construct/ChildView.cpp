@@ -13,6 +13,7 @@
 #include "view/DesignHostWnd.h"
 #include "Resource.h"
 #include "model/GuProject.h"
+#include "view/GuDesignUnderlayDraw.h"
 #include "model/GuElement.h"
 #include "model/GuScreen.h"
 #include "model/GuRgb565.h"
@@ -554,6 +555,17 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 	if (scr != NULL)
 		displayFill = GuRgb565ToColorRef(scr->GetBackColor());
 	dc.FillSolidRect(&device, displayFill);
+
+	// Подложка «Дизайн» экрана (между фоном и сеткой); не в export tgui.
+	if (scr != NULL)
+	{
+		GuDrawScreenDesignUnderlay(
+			dc.GetSafeHdc(),
+			device,
+			project.ResolveAssetPath(scr->GetDesignUnderlayPath()),
+			scr->GetDesignUnderlayTransparency(),
+			scr->IsDesignUnderlayDisabled());
+	}
 
 	// Сетка рисуется только при включённом флаге «Вид → Сетка → Показать».
 	if (project.IsGridVisible())

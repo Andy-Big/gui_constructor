@@ -54,6 +54,9 @@
     <ClInclude Include="model\GuProject.h">
       <Filter>model</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuProjectPath.h">
+      <Filter>model</Filter>
+    </ClInclude>
     <ClInclude Include="view\DesignHostWnd.h">
       <Filter>view</Filter>
     </ClInclude>
@@ -61,6 +64,9 @@
       <Filter>model</Filter>
     </ClInclude>
     <ClInclude Include="view\GuProjectTreeCtrl.h">
+      <Filter>view</Filter>
+    </ClInclude>
+    <ClInclude Include="view\GuDesignUnderlayDraw.h">
       <Filter>view</Filter>
     </ClInclude>
     <ClInclude Include="GuGridSizeDlg.h">
@@ -113,6 +119,9 @@
     <ClCompile Include="model\GuProject.cpp">
       <Filter>model</Filter>
     </ClCompile>
+    <ClCompile Include="model\GuProjectPath.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
     <ClCompile Include="view\DesignHostWnd.cpp">
       <Filter>view</Filter>
     </ClCompile>
@@ -120,6 +129,9 @@
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="view\GuProjectTreeCtrl.cpp">
+      <Filter>view</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuDesignUnderlayDraw.cpp">
       <Filter>view</Filter>
     </ClCompile>
     <ClCompile Include="GuGridSizeDlg.cpp">

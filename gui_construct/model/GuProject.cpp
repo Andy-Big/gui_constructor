@@ -3,7 +3,9 @@
 #include "stdafx.h"
 #include "GuProject.h"
 #include "GuipFile.h"
+#include "GuProjectPath.h"
 #include "GuTypes.h"
+#include "GuElement.h"
 
 // Единственный проект приложения (синглтон на уровне модуля).
 static GuProject g_guProject;
@@ -411,12 +413,83 @@ BOOL GuProject::SetDisplaySize(UINT width, UINT height)
 	return TRUE;
 }
 
+// Пересчитать одно поле пути: resolve по resolveBase, затем относительный путь к storeBase.
+// Для уже относительных строк важно сначала resolve (иначе GetFullPathName возьмёт CWD процесса).
+static void RebaseAssetField(LPCTSTR resolveBaseGuipPath, LPCTSTR storeBaseGuipPath, CString& field)
+{
+	if (field.IsEmpty())
+		return;
+	CString absolute;
+	GuPathResolveFromProjectDir(resolveBaseGuipPath, field, absolute);
+	CString rel;
+	GuPathMakeRelativeToProjectDir(storeBaseGuipPath, absolute, rel);
+	field = rel;
+}
+
+static void RebaseAllAssetPathsInProject(
+	GuProject& project, LPCTSTR resolveBaseGuipPath, LPCTSTR storeBaseGuipPath)
+{
+	for (size_t si = 0; si < project.GetScreenCount(); ++si)
+	{
+		GuScreen* scr = project.GetScreen(si);
+		if (scr == NULL)
+			continue;
+		CString pathBuf = scr->GetBgImage();
+		RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
+		scr->SetBgImage(pathBuf);
+		pathBuf = scr->GetDesignUnderlayPath();
+		RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
+		scr->SetDesignUnderlayPath(pathBuf);
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			pathBuf = elem->GetBgImageEn();
+			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
+			elem->SetBgImageEn(pathBuf);
+			pathBuf = elem->GetBgImagePress();
+			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
+			elem->SetBgImagePress(pathBuf);
+			pathBuf = elem->GetBgImageDis();
+			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
+			elem->SetBgImageDis(pathBuf);
+			pathBuf = elem->GetBgImageAct();
+			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
+			elem->SetBgImageAct(pathBuf);
+		}
+	}
+}
+
+CString GuProject::NormalizeAssetPathForStorage(const CString& pathFromUi) const
+{
+	CString rel;
+	GuPathMakeRelativeToProjectDir(m_path, pathFromUi, rel);
+	return rel;
+}
+
+CString GuProject::ResolveAssetPath(const CString& storedPath) const
+{
+	CString abs;
+	GuPathResolveFromProjectDir(m_path, storedPath, abs);
+	return abs;
+}
+
+// Нормализация путей относительно текущего m_path (после Open, в т.ч. абсолютные → относительные).
+void GuProject::RelativizeAllAssetPaths()
+{
+	RebaseAllAssetPathsInProject(*this, m_path, m_path);
+}
+
 // Сохранить проект в файл; при успехе запоминаем путь и снимаем флаг «изменён».
 BOOL GuProject::SaveToFile(LPCTSTR path)
 {
+	const CString previousGuipPath = m_path;
+	// Первое сохранение / «Сохранить как»: база resolve — старый .guip (или CWD), store — новый каталог.
+	RebaseAllAssetPathsInProject(*this, previousGuipPath, path);
+	m_path = path;
 	if (!GuipSaveFile(*this, path))
 		return FALSE;
-	m_path = path;
 	m_modified = FALSE;
 	return TRUE;
 }
@@ -454,5 +527,7 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 	m_modified = FALSE;
 	m_selectedElementIndex = -1;
 	EnsureDefaultScreen();
+	// Старые файлы могли содержать абсолютные пути — приводим к относительным в памяти.
+	RelativizeAllAssetPaths();
 	return TRUE;
 }

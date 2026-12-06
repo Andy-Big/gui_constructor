@@ -94,6 +94,9 @@ private:
 		PropScreenCustomCallPaint,	// имя при «Своя» для _callpaint
 		PropScreenCustomCallProcess,
 		PropScreenPrevScreen,		// prevscreen: имя экрана проекта
+		PropScreenDesignUnderlay,	// подложка экрана (PNG/JPG/BMP)
+		PropScreenDesignUnderlayTransparency,	// 0..100
+		PropScreenDesignUnderlayDisabled,		// не рисовать подложку
 
 		// GuTguiConfig (TG_CONFIG), узел «Настройки GUI».
 		PropCfgScrTextColor = 200,

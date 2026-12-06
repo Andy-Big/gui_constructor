@@ -17,6 +17,7 @@
 #include "../model/GuScreen.h"
 #include "../model/GuTguiConfig.h"
 #include "../model/GuRgb565.h"
+#include "GuDesignUnderlayDraw.h"
 #include "../model/GuTypes.h"
 #include "../MainFrm.h"
 
@@ -27,6 +28,25 @@ static COleVariant VariantFromBool(BOOL value)
 	v.vt = VT_BOOL;
 	v.boolVal = (value != FALSE) ? VARIANT_TRUE : VARIANT_FALSE;
 	return v;
+}
+
+// Свойство «файл» с кнопкой обзора (Open). Не использовать перегрузку (имя, путь, TRUE, фильтр) —
+// она выбирает каталог и требует Shell Manager (assert в afxpropertygridctrl.cpp).
+static CMFCPropertyGridFileProperty* NewOpenFileProperty(
+	LPCTSTR pszName,
+	const CString& currentPath,
+	LPCTSTR pszFilter,
+	DWORD_PTR propId)
+{
+	return new CMFCPropertyGridFileProperty(
+		pszName,
+		TRUE,
+		currentPath,
+		NULL,
+		OFN_HIDEREADONLY | OFN_FILEMUSTEXIST,
+		pszFilter,
+		NULL,
+		propId);
 }
 
 // Конструктор панели: property grid создаётся позже, в OnCreate.
@@ -537,6 +557,26 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 	if (scr == NULL)
 		return;
 
+	// Группа «Дизайн» — в начале панели (подложка только редактора).
+	CMFCPropertyGridProperty* pScreenDesign = new CMFCPropertyGridProperty(GU_PROP_STR_SCREEN_DESIGN_GROUP);
+	CMFCPropertyGridFileProperty* pUnderlay = NewOpenFileProperty(
+		GU_PROP_STR_SCREEN_UNDERLAY,
+		scr->GetDesignUnderlayPath(),
+		GU_PROP_STR_SCREEN_UNDERLAY_FILTER,
+		(DWORD_PTR)PropScreenDesignUnderlay);
+	pScreenDesign->AddSubItem(pUnderlay);
+	pScreenDesign->AddSubItem(AddIntProp(
+		GU_PROP_STR_SCREEN_UNDERLAY_TRANSPARENCY,
+		scr->GetDesignUnderlayTransparency(),
+		PropScreenDesignUnderlayTransparency));
+	CMFCPropertyGridProperty* pUnderlayOff = NewListProperty(
+		GU_PROP_STR_SCREEN_UNDERLAY_DISABLE,
+		VariantFromBool(scr->IsDesignUnderlayDisabled()),
+		_T(""),
+		PropScreenDesignUnderlayDisabled);
+	pScreenDesign->AddSubItem(pUnderlayOff);
+	m_wndPropGrid.AddProperty(pScreenDesign);
+
 	CMFCPropertyGridProperty* pScreen = new CMFCPropertyGridProperty(GU_PROP_STR_SCREEN_GROUP);
 	CMFCPropertyGridProperty* pName = new CMFCPropertyGridProperty(
 		GU_PROP_STR_SCREEN_NAME,
@@ -561,9 +601,11 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 
 	CMFCPropertyGridProperty* pBg = new CMFCPropertyGridProperty(GU_PROP_STR_BACK_GROUP);
 	pBg->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_BACK_COLOR, scr->GetBackColor(), PropScreenBackColor));
-	CMFCPropertyGridFileProperty* pBmp = new CMFCPropertyGridFileProperty(
-		GU_PROP_STR_SCREEN_BG_IMAGE, scr->GetBgImage(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmp->SetData((DWORD_PTR)PropScreenBgImage);
+	CMFCPropertyGridFileProperty* pBmp = NewOpenFileProperty(
+		GU_PROP_STR_SCREEN_BG_IMAGE,
+		scr->GetBgImage(),
+		GU_PROP_STR_BMP_FILE_FILTER,
+		(DWORD_PTR)PropScreenBgImage);
 	pBg->AddSubItem(pBmp);
 	m_wndPropGrid.AddProperty(pBg);
 
@@ -775,18 +817,26 @@ void CGuPropertiesPane::RebuildGrid()
 	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, elem->GetBackColorDis(), PropBackColorDis));
 	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, elem->GetBackColorAct(), PropBackColorAct));
 
-	CMFCPropertyGridFileProperty* pBmpEn = new CMFCPropertyGridFileProperty(
-		GU_PROP_STR_BMP_IMAGE_EN, elem->GetBgImageEn(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpEn->SetData((DWORD_PTR)PropBgImageEn);
-	CMFCPropertyGridFileProperty* pBmpPress = new CMFCPropertyGridFileProperty(
-		GU_PROP_STR_BMP_IMAGE_PRESS, elem->GetBgImagePress(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpPress->SetData((DWORD_PTR)PropBgImagePress);
-	CMFCPropertyGridFileProperty* pBmpDis = new CMFCPropertyGridFileProperty(
-		GU_PROP_STR_BMP_IMAGE_DIS, elem->GetBgImageDis(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpDis->SetData((DWORD_PTR)PropBgImageDis);
-	CMFCPropertyGridFileProperty* pBmpAct = new CMFCPropertyGridFileProperty(
-		GU_PROP_STR_BMP_IMAGE_ACT, elem->GetBgImageAct(), TRUE, GU_PROP_STR_BMP_FILE_FILTER);
-	pBmpAct->SetData((DWORD_PTR)PropBgImageAct);
+	CMFCPropertyGridFileProperty* pBmpEn = NewOpenFileProperty(
+		GU_PROP_STR_BMP_IMAGE_EN,
+		elem->GetBgImageEn(),
+		GU_PROP_STR_BMP_FILE_FILTER,
+		(DWORD_PTR)PropBgImageEn);
+	CMFCPropertyGridFileProperty* pBmpPress = NewOpenFileProperty(
+		GU_PROP_STR_BMP_IMAGE_PRESS,
+		elem->GetBgImagePress(),
+		GU_PROP_STR_BMP_FILE_FILTER,
+		(DWORD_PTR)PropBgImagePress);
+	CMFCPropertyGridFileProperty* pBmpDis = NewOpenFileProperty(
+		GU_PROP_STR_BMP_IMAGE_DIS,
+		elem->GetBgImageDis(),
+		GU_PROP_STR_BMP_FILE_FILTER,
+		(DWORD_PTR)PropBgImageDis);
+	CMFCPropertyGridFileProperty* pBmpAct = NewOpenFileProperty(
+		GU_PROP_STR_BMP_IMAGE_ACT,
+		elem->GetBgImageAct(),
+		GU_PROP_STR_BMP_FILE_FILTER,
+		(DWORD_PTR)PropBgImageAct);
 	pBgGroup->AddSubItem(pBmpEn);
 	pBgGroup->AddSubItem(pBmpPress);
 	pBgGroup->AddSubItem(pBmpDis);
@@ -1003,7 +1053,7 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		return TRUE;
 	}
 	case PropScreenBgImage:
-		scr->SetBgImage(str);
+		scr->SetBgImage(project.NormalizeAssetPathForStorage(str));
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropScreenCallPaint:
@@ -1043,6 +1093,29 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 			scr->SetPrevScreenName(_T(""));
 		else
 			scr->SetPrevScreenName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropScreenDesignUnderlay:
+		scr->SetDesignUnderlayPath(project.NormalizeAssetPathForStorage(str));
+		GuDesignUnderlayClearCache();
+		project.SetModified(TRUE);
+		return TRUE;
+	case PropScreenDesignUnderlayTransparency:
+	{
+		int t = VariantToInt(var, scr->GetDesignUnderlayTransparency());
+		scr->SetDesignUnderlayTransparency(t);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropScreenDesignUnderlayDisabled:
+	{
+		BOOL off = FALSE;
+		if (var.vt == VT_BOOL)
+			off = (var.boolVal != VARIANT_FALSE);
+		else
+			off = (VariantToInt(var, 0) != 0);
+		scr->SetDesignUnderlayDisabled(off);
 		project.SetModified(TRUE);
 		return TRUE;
 	}
@@ -1380,19 +1453,19 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return TRUE;
 	}
 	case PropBgImageEn:
-		elem->SetBgImageEn(str);
+		elem->SetBgImageEn(project.NormalizeAssetPathForStorage(str));
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropBgImagePress:
-		elem->SetBgImagePress(str);
+		elem->SetBgImagePress(project.NormalizeAssetPathForStorage(str));
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropBgImageDis:
-		elem->SetBgImageDis(str);
+		elem->SetBgImageDis(project.NormalizeAssetPathForStorage(str));
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropBgImageAct:
-		elem->SetBgImageAct(str);
+		elem->SetBgImageAct(project.NormalizeAssetPathForStorage(str));
 		project.SetModified(TRUE);
 		return TRUE;
 	default:

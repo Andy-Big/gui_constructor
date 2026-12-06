@@ -30,6 +30,18 @@ void GuScreen::ApplyDefaultScreenStyle()
 	m_customCallPaintName.Empty();
 	m_customCallProcessName.Empty();
 	m_prevScreenName.Empty();
+	m_designUnderlayPath.Empty();
+	m_designUnderlayTransparency = kDefaultDesignUnderlayTransparency;
+	m_designUnderlayDisabled = TRUE;
+}
+
+void GuScreen::SetDesignUnderlayTransparency(int percent)
+{
+	if (percent < 0)
+		percent = 0;
+	if (percent > 100)
+		percent = 100;
+	m_designUnderlayTransparency = percent;
 }
 
 void GuScreen::SetCallPaintKind(GuScreenFuncKind kind)

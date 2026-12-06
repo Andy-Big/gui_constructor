@@ -1,7 +1,7 @@
 ﻿// GuipFile.cpp : сериализация проекта в бинарный .guip и обратно.
 //
 // Порядок байт фиксирован (см. GuipFormat.h): заголовок, затем тело с экранами
-// и элементами. Чтение поддерживает все версии v1..v14, запись — только v14.
+// и элементами. Чтение поддерживает все версии v1..v15, запись — только v15.
 
 #include "stdafx.h"
 #include "GuipFile.h"
@@ -122,6 +122,13 @@ static BOOL WriteScreenBlock(CFile& file, const GuScreen& scr)
 		return FALSE;
 	if (!WriteUtf8String(file, scr.GetPrevScreenName()))
 		return FALSE;
+	if (!WriteUtf8String(file, scr.GetDesignUnderlayPath()))
+		return FALSE;
+	GuipScreenDesignV15 design;
+	memset(&design, 0, sizeof(design));
+	design.underlay_transparency = (UINT8)scr.GetDesignUnderlayTransparency();
+	design.underlay_disabled = scr.IsDesignUnderlayDisabled() ? 1 : 0;
+	file.Write(&design, sizeof(design));
 	return TRUE;
 }
 
@@ -160,6 +167,19 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr)
 			scr.SetCustomCallPaintName(paintName);
 			scr.SetCustomCallProcessName(processName);
 			scr.SetPrevScreenName(prevName);
+
+			if (formatVersion >= 15)
+			{
+				CString underlayPath;
+				GuipScreenDesignV15 design;
+				if (!ReadUtf8String(file, underlayPath))
+					return FALSE;
+				if (file.Read(&design, sizeof(design)) != sizeof(design))
+					return FALSE;
+				scr.SetDesignUnderlayPath(underlayPath);
+				scr.SetDesignUnderlayTransparency((int)design.underlay_transparency);
+				scr.SetDesignUnderlayDisabled(design.underlay_disabled != 0);
+			}
 		}
 		else
 		{
@@ -598,7 +618,7 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 	return TRUE;
 }
 
-// Загрузить проект из файла .guip. Понимает v1..v14.
+// Загрузить проект из файла .guip. Понимает v1..v15.
 // Возвращает TRUE при успехе; при любой ошибке — FALSE (проект может быть частично изменён).
 BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 {

@@ -14,7 +14,7 @@
 struct GuipFileHeader
 {
 	char     magic[4];           // 'G','U','I','P' — сигнатура формата
-	UINT16   formatVersion;      // версия формата: 1..14 (см. kGuipFormatVersion)
+	UINT16   formatVersion;      // версия формата: 1..15 (см. kGuipFormatVersion)
 	UINT16   flags;              // зарезервировано, 0
 	UINT16   displayWidth;       // ширина дисплея проекта, px
 	UINT16   displayHeight;      // высота дисплея проекта, px
@@ -79,6 +79,7 @@ struct GuipElementAttrsV3
 // v8: после UTF-8 имени экрана — GuipScreenAttrsV8 и две UTF-8 строки (фон BMP, legacy имя _process).
 // v13: вместо второй строки v8 — GuipScreenFuncsV13 + UTF-8 (custom paint, custom process, prevscreen).
 // v14: после настроек сетки — GuipProjectConfigV14 (TG_CONFIG редактора).
+// v15: после prevscreen экрана — UTF-8 путь подложки + GuipScreenDesignV15 (прозрачность, отключение).
 // v9: после UTF-8 имени элемента (v7) — GuipElementBorderV9 (btnbordercolor_*).
 // v10: GuipElementBorderV10 — v9 + corner_radius + border_width.
 // v11: GuipElementFuncsV11 + 4×UTF-8 имён кастомных funcs (после border, до text).
@@ -186,7 +187,19 @@ struct GuipElementDesignV6
 static const UINT8 kGuipDesignFlagLocked = 0x01;
 
 // Актуальная версия, которую пишет редактор.
-static const UINT kGuipFormatVersion = 14;
+#pragma pack(push, 1)
+
+// Подложка «Дизайн» экрана (v15), только редактор.
+struct GuipScreenDesignV15
+{
+	UINT8 underlay_transparency;	// 0 непрозрачно .. 100 невидимо
+	UINT8 underlay_disabled;		// 1 — не рисовать подложку
+	UINT8 reserved[2];
+};
+
+#pragma pack(pop)
+
+static const UINT kGuipFormatVersion = 15;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 
@@ -195,5 +208,5 @@ static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 inline BOOL GuipHeaderIsValid(const GuipFileHeader& h)
 {
 	return h.magic[0] == 'G' && h.magic[1] == 'U' && h.magic[2] == 'I' && h.magic[3] == 'P'
-		&& (h.formatVersion >= 1 && h.formatVersion <= 14);
+		&& (h.formatVersion >= 1 && h.formatVersion <= 15);
 }

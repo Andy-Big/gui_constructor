@@ -186,9 +186,11 @@
     <ClInclude Include="model\GuipFormat.h" />
     <ClInclude Include="model\GuipFile.h" />
     <ClInclude Include="model\GuProject.h" />
+    <ClInclude Include="model\GuProjectPath.h" />
     <ClInclude Include="view\DesignHostWnd.h" />
     <ClInclude Include="model\GuTguiConfig.h" />
     <ClInclude Include="view\GuProjectTreeCtrl.h" />
+    <ClInclude Include="view\GuDesignUnderlayDraw.h" />
     <ClInclude Include="view\GuPropertiesPane.h" />
     <ClInclude Include="view\GuPropertyGridListProperty.h" />
     <ClInclude Include="view\GuPropertyUiStrings.h" />
@@ -208,9 +210,11 @@
     <ClCompile Include="model\GuTypes.cpp" />
     <ClCompile Include="model\GuipFile.cpp" />
     <ClCompile Include="model\GuProject.cpp" />
+    <ClCompile Include="model\GuProjectPath.cpp" />
     <ClCompile Include="view\DesignHostWnd.cpp" />
     <ClCompile Include="model\GuTguiConfig.cpp" />
     <ClCompile Include="view\GuProjectTreeCtrl.cpp" />
+    <ClCompile Include="view\GuDesignUnderlayDraw.cpp" />
     <ClCompile Include="view\GuPropertiesPane.cpp" />
     <ClCompile Include="view\GuPropertyGridListProperty.cpp" />
     <ClCompile Include="view\GuPropertyUiStrings.cpp" />

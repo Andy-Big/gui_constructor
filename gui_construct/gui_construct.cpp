@@ -5,6 +5,7 @@
 #include "afxdialogex.h"
 #include "gui_construct.h"
 #include "MainFrm.h"
+#include "view/GuDesignUnderlayDraw.h"
 
 
 #ifdef _DEBUG
@@ -62,6 +63,7 @@ BOOL Cgui_constructApp::InitInstance()
 
 	CWinApp::InitInstance();
 
+	GuDesignUnderlayInitGdiplus();
 
 	EnableTaskbarInteraction(FALSE);
 
@@ -107,6 +109,7 @@ BOOL Cgui_constructApp::InitInstance()
 // Завершение приложения: освобождение ресурсов, добавленных вручную.
 int Cgui_constructApp::ExitInstance()
 {
+	GuDesignUnderlayShutdownGdiplus();
 	SaveStdProfileSettings();
 	return CWinApp::ExitInstance();
 }

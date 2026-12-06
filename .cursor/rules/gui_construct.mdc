@@ -15,7 +15,7 @@ alwaysApply: true
 
 ## Продукт
 
-Визуальный конструктор GUI; **ширина/высота экрана — настройка проекта** (в `.guip`), цвет **RGB565**. Проект — один файл **`.guip`** (бинарный, BMP внутри, UTF-8, один язык). Export: **tgui**-совместимый C/C++ + **cimg** (encoder в приложении, порт из `bmp2image/bmp2cimg_conversion`).
+Визуальный конструктор GUI; **ширина/высота экрана — настройка проекта** (в `.guip`), цвет **RGB565**. Проект — один файл **`.guip`** (бинарный, BMP внутри, UTF-8, один язык). **Пути к внешним BMP/подложкам** — относительно каталога `.guip` (`model/GuProjectPath.*`, `GuProject::NormalizeAssetPathForStorage` / `ResolveAssetPath`; см. plan.md §7.1). Export: **tgui**-совместимый C/C++ + **cimg** (encoder в приложении, порт из `bmp2image/bmp2cimg_conversion`).
 
 Полное ТЗ и этапы: **`docs/plan.md`**. Реализуй только текущий этап из §11, если пользователь не просит иначе.
 

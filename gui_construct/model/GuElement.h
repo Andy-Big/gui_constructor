@@ -215,10 +215,10 @@ private:
 	UINT16 m_cornerRadius;		// corner_radius: радиус углов, px
 	UINT16 m_borderWidth;		// border_width: толщина границы внутрь position, px
 
-	CString m_bgImageEn;		// BMP-фон, состояние Enabled
-	CString m_bgImagePress;		// BMP-фон, состояние Pressed
-	CString m_bgImageDis;		// BMP-фон, состояние Disabled
-	CString m_bgImageAct;		// BMP-фон, состояние Active
+	CString m_bgImageEn;		// BMP-фон Enabled; путь относительно каталога .guip
+	CString m_bgImagePress;		// BMP-фон Pressed; относительно .guip
+	CString m_bgImageDis;		// BMP-фон Disabled; относительно .guip
+	CString m_bgImageAct;		// BMP-фон Active; относительно .guip
 
 	CString m_elementName;		// имя элемента на экране (UTF-8 в .guip v7+)
 

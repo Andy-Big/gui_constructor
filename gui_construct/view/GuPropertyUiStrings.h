@@ -57,6 +57,11 @@ enum GuPropUiId
 	GuPropUi_ScreenBackColor,	// цвет фона экрана
 	GuPropUi_ScreenBgImage,		// фоновое изображение экрана
 	GuPropUi_PrevScreen,			// «Род. экран» (TG_SCREEN::prevscreen)
+	GuPropUi_ScreenDesignGroup,		// группа «Дизайн» экрана (подложка)
+	GuPropUi_ScreenUnderlay,		// файл подложки
+	GuPropUi_ScreenUnderlayTransparency,
+	GuPropUi_ScreenUnderlayDisable,
+	GuPropUi_ScreenUnderlayFileFilter,
 	GuPropUi_ConfigRoot,			// корень дерева «Настройки GUI»
 	GuPropUi_ConfigScreenGroup,	// дефолты экрана (TG_CONFIG scr*)
 	GuPropUi_ConfigButtonGroup,	// дефолты элементов (TG_CONFIG btn*)
@@ -130,6 +135,11 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_SCREEN_BACK_COLOR   GuPropUiStr(GuPropUi_ScreenBackColor)
 #define GU_PROP_STR_SCREEN_BG_IMAGE     GuPropUiStr(GuPropUi_ScreenBgImage)
 #define GU_PROP_STR_PREV_SCREEN         GuPropUiStr(GuPropUi_PrevScreen)
+#define GU_PROP_STR_SCREEN_DESIGN_GROUP GuPropUiStr(GuPropUi_ScreenDesignGroup)
+#define GU_PROP_STR_SCREEN_UNDERLAY     GuPropUiStr(GuPropUi_ScreenUnderlay)
+#define GU_PROP_STR_SCREEN_UNDERLAY_TRANSPARENCY GuPropUiStr(GuPropUi_ScreenUnderlayTransparency)
+#define GU_PROP_STR_SCREEN_UNDERLAY_DISABLE GuPropUiStr(GuPropUi_ScreenUnderlayDisable)
+#define GU_PROP_STR_SCREEN_UNDERLAY_FILTER GuPropUiStr(GuPropUi_ScreenUnderlayFileFilter)
 #define GU_PROP_STR_CONFIG_ROOT           GuPropUiStr(GuPropUi_ConfigRoot)
 #define GU_PROP_STR_CONFIG_SCREEN_GROUP   GuPropUiStr(GuPropUi_ConfigScreenGroup)
 #define GU_PROP_STR_CONFIG_BUTTON_GROUP   GuPropUiStr(GuPropUi_ConfigButtonGroup)

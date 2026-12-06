@@ -105,6 +105,16 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Изображение фона");
 	case GuPropUi_PrevScreen:
 		return _T("Род. экран");
+	case GuPropUi_ScreenDesignGroup:
+		return _T("Дизайн");
+	case GuPropUi_ScreenUnderlay:
+		return _T("Подложка");
+	case GuPropUi_ScreenUnderlayTransparency:
+		return _T("Прозрачность подложки");
+	case GuPropUi_ScreenUnderlayDisable:
+		return _T("Отключить подложку");
+	case GuPropUi_ScreenUnderlayFileFilter:
+		return _T("Изображения (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|Все файлы (*.*)|*.*||");
 	case GuPropUi_ConfigRoot:
 		return _T("Настройки GUI");
 	case GuPropUi_ConfigScreenGroup:
