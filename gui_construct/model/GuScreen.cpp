@@ -108,6 +108,38 @@ BOOL GuScreen::RemoveElement(size_t index)
 	return TRUE;
 }
 
+// Переместить элемент на позицию вставки slotIndex (0..count, см. GuScreen.h).
+// Алгоритм: запоминаем элемент и его «Дизайн», удаляем с исходного места,
+// вставляем в новое. Позиция для вставки пересчитывается после erase: если
+// элемент переезжает вниз (fromIndex < slotIndex), индексы ниже исходного
+// сдвигаются на -1, поэтому целевой индекс уменьшается на единицу.
+// Возвращает новый индекс элемента или (size_t)-1, если порядок не изменился.
+size_t GuScreen::MoveElementToSlot(size_t fromIndex, size_t slotIndex)
+{
+	const size_t count = m_elements.size();
+	// Исходный индекс должен существовать, позиция вставки — от 0 до count включительно.
+	if (fromIndex >= count || slotIndex > count)
+		return (size_t)-1;
+	// Вставка на своё же место или сразу за собой порядок не меняет.
+	if (slotIndex == fromIndex || slotIndex == fromIndex + 1)
+		return (size_t)-1;
+
+	// Целевой индекс в списке ПОСЛЕ удаления перемещаемого элемента.
+	size_t toIndex = slotIndex;
+	if (fromIndex < slotIndex)
+		--toIndex;
+
+	// Копии (не ссылки): erase/insert меняют вектор и инвалидируют ссылки.
+	GuElement moved = m_elements[fromIndex];
+	GuElementDesignData movedDesign = m_elementDesign[fromIndex];
+	m_elements.erase(m_elements.begin() + fromIndex);
+	m_elementDesign.erase(m_elementDesign.begin() + fromIndex);
+	m_elements.insert(m_elements.begin() + toIndex, moved);
+	m_elementDesign.insert(m_elementDesign.begin() + toIndex, movedDesign);
+	EnsureDesignSizeSync();
+	return toIndex;
+}
+
 GuVisualState GuScreen::GetElementDesignPreviewState(size_t index) const
 {
 	if (index >= m_elementDesign.size())

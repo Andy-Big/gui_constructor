@@ -32,10 +32,35 @@ public:
 
 protected:
 	afx_msg void OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult);
+	// Начало перетаскивания узла (разрешено только для элементов экрана).
+	afx_msg void OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	// Потеря захвата мыши (Alt+Tab, меню и т.п.) — отмена перетаскивания.
+	afx_msg void OnCaptureChanged(CWnd* pWnd);
+	// Esc во время перетаскивания — отмена без изменения порядка.
+	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
 	DECLARE_MESSAGE_MAP()
 
 private:
 	void OnUserSelection(DWORD_PTR itemData);
+
+	// --- Перетаскивание элементов внутри экрана (порядок отрисовки) ---
+
+	// Обновить позицию вставки и линию-маркер под текущей точкой курсора.
+	void UpdateDropMarker(CPoint point);
+	// Вычислить позицию вставки slot по точке броска (клиентские координаты).
+	// Возвращает FALSE, если бросать в это место нельзя (другой экран, корень и т.п.).
+	BOOL ComputeDropSlot(CPoint point, size_t& slot, HTREEITEM& markerItem, BOOL& markerAfter) const;
+	// Нарисовать линию вставки над/под узлом (2 px, как в Проводнике).
+	void DrawDropMarker(HTREEITEM hItem, BOOL after);
+	// Стереть нарисованную линию вставки (и сбросить её состояние).
+	void EraseDropMarker();
+	// Завершить перетаскивание: убрать «призрак», линию и захват мыши;
+	// при applyDrop == TRUE применить новый порядок в модели и дереве.
+	void EndElementDrag(BOOL applyDrop);
+	// Перестроить ветку элементов экрана после смены порядка (без полного Rebuild).
+	void RebuildElementBranch(size_t screenIndex);
 
 	BOOL EnsureConfigRoot();
 	HTREEITEM GetScreenTreeItem(size_t screenIndex) const;
@@ -48,6 +73,18 @@ private:
 
 	BOOL m_syncingSelection;
 	HTREEITEM m_hConfigRoot;
+
+	// --- Состояние перетаскивания элементов между строками дерева ---
+	BOOL       m_dragActive;		// TRUE — идёт перетаскивание элемента
+	size_t     m_dragScreenIndex;	// индекс экрана перетаскиваемого элемента
+	size_t     m_dragFromIndex;		// исходный индекс элемента на экране
+	CImageList* m_pDragImage;		// «призрак» узла при перетаскивании (владеет класс)
+	BOOL       m_dropAllowed;		// TRUE — бросок в текущую позицию допустим
+	size_t     m_dropSlot;			// позиция вставки (0..GetElementCount) для броска
+	HTREEITEM  m_dropMarkerItem;	// узел, у которого нарисована линия вставки
+	BOOL       m_dropMarkerAfter;	// TRUE — линия под узлом, FALSE — над узлом
+	BOOL       m_dropMarkerValid;	// TRUE — линия сейчас нарисована (нужно стереть)
+	CRect      m_dropMarkerRect;	// прямоугольник линии в клиентских координатах
 };
 
 DWORD_PTR GuProjectTreePackData(GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex);

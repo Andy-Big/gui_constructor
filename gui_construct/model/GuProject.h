@@ -88,6 +88,12 @@ public:
 	size_t AddElementOnActiveScreen(int centerLogicalX, int centerLogicalY);
 	// Удалить выделенный элемент; FALSE — выделения нет.
 	BOOL DeleteSelectedElement();
+	// Переместить элемент экрана screenIndex в позицию вставки slotIndex
+	// (см. GuScreen::MoveElementToSlot: порядок = порядок отрисовки).
+	// Индекс выделения активного экрана пересчитывается, чтобы выделенным
+	// остался тот же элемент. При успехе документ помечается изменённым.
+	// Возвращает TRUE, если порядок элементов действительно изменился.
+	BOOL MoveElement(size_t screenIndex, size_t fromIndex, size_t slotIndex);
 
 	int GetSelectedElementIndex() const { return m_selectedElementIndex; }	// -1 — нет выделения
 	// Выделить элемент по индексу; недопустимый индекс снимает выделение.

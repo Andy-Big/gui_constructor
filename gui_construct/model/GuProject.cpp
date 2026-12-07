@@ -341,6 +341,44 @@ BOOL GuProject::DeleteSelectedElement()
 	return TRUE;
 }
 
+// Переместить элемент экрана (порядок = порядок отрисовки: последний — сверху).
+// screenIndex — индекс экрана, fromIndex — текущий индекс элемента,
+// slotIndex — позиция вставки в текущем списке (0..GetElementCount()).
+// Индекс выделения пересчитывается, чтобы выделение осталось на том же элементе
+// (при перетаскивании выделен сам перемещаемый элемент).
+// Возвращает TRUE, если порядок изменился; FALSE при ошибке или вставке на своё место.
+BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+
+	const size_t newIndex = scr->MoveElementToSlot(fromIndex, slotIndex);
+	if (newIndex == (size_t)-1)
+		return FALSE;
+
+	// Выделение хранится как индекс в активном экране — сдвигаем его вслед за элементами:
+	// удаление перемещаемого элемента сдвигает индексы выше него на -1, вставка на новое
+	// место — индексы от позиции вставки на +1.
+	if (screenIndex == m_activeScreenIndex && m_selectedElementIndex >= 0)
+	{
+		size_t sel = (size_t)m_selectedElementIndex;
+		if (sel == fromIndex)
+			sel = newIndex;		// перемещённый элемент остаётся выделенным
+		else
+		{
+			if (sel > fromIndex)
+				--sel;
+			if (sel >= newIndex)
+				++sel;
+		}
+		m_selectedElementIndex = (int)sel;
+	}
+
+	SetModified(TRUE);
+	return TRUE;
+}
+
 // Выделить элемент активного экрана; недопустимый индекс трактуется как «нет выделения».
 void GuProject::SetSelectedElementIndex(int index)
 {
