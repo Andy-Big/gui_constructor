@@ -234,11 +234,21 @@ void GuElement::SetTextUtf8(const CString& text)
 	m_textUtf8 = text;
 }
 
-// Установить шрифт с проверкой диапазона enum GuFont (защита от мусора из файла).
+// Установить шрифт элемента.
+//
+// Параметр font — LCDUI_FONT_TYPE: номер шрифта из lcd_ui_fonts.h каталога проекта
+// (0..254), kGuFontUnset (255) — «не задан, наследовать у экрана / TG_CONFIG».
+//
+// Почему здесь нет проверки «есть ли такой id в каталоге»: id шрифтов задаются
+// каталогом конкретного проекта, а элемент о проекте не знает (fixes.md P3.25).
+// Раньше стояла проверка `font <= 254`, но она пропускала любое значение класса
+// GuFont (uint8), то есть была пустой. Реальная проверка — при отрисовке и в UI:
+//   * GuProject::ResolveElementDrawFont подбирает ближайший существующий id;
+//   * GuProject::GetFontDisplayName помечает отсутствующий в каталоге id
+//     («id N (нет в каталоге)»), так что мусор из старого .guip виден пользователю.
 void GuElement::SetFont(GuFont font)
 {
-	if (GuFontIsUnset(font) || font <= 254)
-		m_font = font;
+	m_font = font;
 }
 
 // Установить способ заливки фона с проверкой диапазона enum GuBgPaint.

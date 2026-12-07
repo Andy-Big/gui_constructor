@@ -1,4 +1,4 @@
-// GuElementBgBmp.cpp : загрузка растра (GDI+) и кэш RGB565 для превью фона элемента.
+﻿// GuElementBgBmp.cpp : загрузка растра (GDI+) и кэш RGB565 для превью фона элемента.
 
 #include "stdafx.h"
 #include "GuElementBgBmp.h"

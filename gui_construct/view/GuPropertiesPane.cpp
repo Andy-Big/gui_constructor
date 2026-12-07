@@ -17,9 +17,9 @@
 #include "../model/GuScreen.h"
 #include "../model/GuTguiConfig.h"
 #include "../model/GuRgb565.h"
-#include "GuDesignUnderlayDraw.h"
 #include "../model/GuElementBgBmp.h"
 #include "../model/GuTypes.h"
+#include "../model/GuipFile.h"
 #include "../MainFrm.h"
 
 // BOOL для чекбоксов property grid (MFC ожидает VT_BOOL, не C++ bool в variant).
@@ -29,6 +29,38 @@ static COleVariant VariantFromBool(BOOL value)
 	v.vt = VT_BOOL;
 	v.boolVal = (value != FALSE) ? VARIANT_TRUE : VARIANT_FALSE;
 	return v;
+}
+
+// Проверить, что текст свойства влезает в поле длины строки .guip (P2.18).
+// value — введённое значение; fieldName — название поля для сообщения;
+// screenName/elementName — путь объекта, чтобы пользователь знал, что править.
+// При превышении показывает причину и возвращает FALSE (значение не принимается).
+static BOOL CheckPropertyUtf8Length(const CString& value, LPCTSTR fieldName,
+	const CString& screenName, const CString& elementName)
+{
+	const int byteLen = GuipUtf8ByteLength(value);
+	if (byteLen >= 0 && byteLen <= kGuipMaxUtf8StringBytes)
+		return TRUE;
+
+	CString message;
+	if (byteLen < 0)
+	{
+		message.Format(
+			_T("Строка «%s» элемента «%s» экрана «%s» не является корректным текстом.\n")
+			_T("Введите значение заново."),
+			fieldName, (LPCTSTR)elementName, (LPCTSTR)screenName);
+	}
+	else
+	{
+		message.Format(
+			_T("Строка «%s» элемента «%s» экрана «%s» слишком длинная:\n")
+			_T("%d байт UTF-8 при пределе %d.\n\n")
+			_T(".guip не сможет её сохранить — сократите текст."),
+			fieldName, (LPCTSTR)elementName, (LPCTSTR)screenName,
+			byteLen, kGuipMaxUtf8StringBytes);
+	}
+	AfxMessageBox(message, MB_ICONWARNING);
+	return FALSE;
 }
 
 // Свойство «файл» с кнопкой обзора (Open). Не использовать перегрузку (имя, путь, TRUE, фильтр) —
@@ -1045,8 +1077,17 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		if (str.IsEmpty())
 			return FALSE;
 		const size_t activeIdx = project.GetActiveScreenIndex();
-		if (!project.SetScreenName(activeIdx, str))
+		// Модель приводит имя к политике C-идентификатора и уникализирует (P2.10):
+		// показываем в поле фактически записанное значение.
+		const CString applied = project.SetScreenName(activeIdx, str);
+		if (applied.IsEmpty())
 			return FALSE;
+		if (applied != str)
+		{
+			CMFCPropertyGridProperty* pName = FindPropertyById(PropScreenName);
+			if (pName != NULL)
+				pName->SetValue((_variant_t)applied);
+		}
 		project.SetModified(TRUE);
 		return TRUE;
 	}
@@ -1124,8 +1165,10 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		return TRUE;
 	}
 	case PropScreenDesignUnderlay:
+		// Кэш подложек сам заметит новый путь (ключ = путь + ftLastWriteTime),
+		// поэтому полностью сбрасывать его здесь не нужно — иначе подложки других
+		// экранов пришлось бы декодировать заново (fixes.md P2.20).
 		scr->SetDesignUnderlayPath(project.NormalizeAssetPathForStorage(str));
-		GuDesignUnderlayClearCache();
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropScreenDesignUnderlayTransparency:
@@ -1187,36 +1230,67 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	// Текущая геометрия элемента: свойства X/Y/Ш/В правят её по одному полю.
 	GuRect rc = elem->GetPosition();
 
+	// Пределы координат внутри дисплея (включительно): 0..display-1.
+	// Ограничение до записи в модель не даёт ошибочному вводу (например X = 10000)
+	// испортить геометрию: иначе клэмпу пришлось бы «вытаскивать» элемент обратно.
+	const int maxX = (project.GetDisplayWidth() > 0) ? (int)project.GetDisplayWidth() - 1 : 0;
+	const int maxY = (project.GetDisplayHeight() > 0) ? (int)project.GetDisplayHeight() - 1 : 0;
+
 	switch (id)
 	{
 	case PropPosX:
 	{
 		// Сдвиг по X: правую границу пересчитываем от ширины.
 		const int w = elem->GetWidth();
-		rc.left = (INT16)VariantToInt(var, rc.left);
-		rc.right = (INT16)((int)rc.left + w - 1);
+		int x = VariantToInt(var, rc.left);
+		// X — только 0..displayWidth-1 (значение за краем дисплея не принимаем).
+		if (x < 0)
+			x = 0;
+		if (x > maxX)
+			x = maxX;
+		rc.left = (INT16)x;
+		rc.right = (INT16)(x + w - 1);
 		break;
 	}
 	case PropPosY:
 	{
 		const int h = elem->GetHeight();
-		rc.top = (INT16)VariantToInt(var, rc.top);
-		rc.bottom = (INT16)((int)rc.top + h - 1);
+		int y = VariantToInt(var, rc.top);
+		// Y — только 0..displayHeight-1.
+		if (y < 0)
+			y = 0;
+		if (y > maxY)
+			y = maxY;
+		rc.top = (INT16)y;
+		rc.bottom = (INT16)(y + h - 1);
 		break;
 	}
 	case PropPosW:
 	{
 		int w = VariantToInt(var, elem->GetWidth());
+		// Ширина не меньше 1 px и не больше остатка дисплея справа от текущего X
+		// (иначе клэмп сдвинул бы элемент влево, «потеряв» введённое значение).
+		int maxW = maxX + 1 - (int)rc.left;
+		if (maxW > maxX + 1)
+			maxW = maxX + 1;
 		if (w < 1)
 			w = 1;
+		if (w > maxW)
+			w = maxW;
 		rc.right = (INT16)((int)rc.left + w - 1);
 		break;
 	}
 	case PropPosH:
 	{
 		int h = VariantToInt(var, elem->GetHeight());
+		// Высота не меньше 1 px и не больше остатка дисплея снизу от текущего Y.
+		int maxH = maxY + 1 - (int)rc.top;
+		if (maxH > maxY + 1)
+			maxH = maxY + 1;
 		if (h < 1)
 			h = 1;
+		if (h > maxH)
+			h = maxH;
 		rc.bottom = (INT16)((int)rc.top + h - 1);
 		break;
 	}
@@ -1259,10 +1333,21 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return TRUE;
 	}
 	case PropTextUtf8:
+	{
+		// P2.18: поле длины строки в .guip — UINT16 (байт UTF-8). Проверяем при вводе,
+		// а не только при сохранении, чтобы пользователь сразу узнал, что текст сократить.
+		if (!CheckPropertyUtf8Length(str, GU_PROP_STR_TEXT,
+				scr->GetName(), elem->GetElementName()))
+		{
+			// Отклонённое значение возвращаем к тому, что уже лежит в модели.
+			pProp->SetValue((_variant_t)elem->GetTextUtf8());
+			return FALSE;
+		}
 		// Текст в UTF-16; в файл/на МК уйдёт как UTF-8.
 		elem->SetTextUtf8(str);
 		project.SetModified(TRUE);
 		return TRUE;
+	}
 	case PropTextFullElement:
 	{
 		// Флаг может прийти как VT_BOOL либо строкой "0"/"1".
@@ -1504,13 +1589,15 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return FALSE;
 	}
 
-	// Сюда попадают только свойства геометрии: нормализуем, ограничиваем дисплеем
-	// и записываем целиком (позиция + размер).
+	// Сюда попадают только свойства геометрии: клэмп внутри нормализует
+	// (left <= right) и сдвигает элемент в дисплей, сохраняя размер.
 	if (id >= PropPosX && id <= PropPosH)
 	{
-		GuRectNormalize(rc);
 		GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
 		elem->SetPosition(rc);
+		// Клэмп мог подправить введённые числа (и привязка «съела» размер) —
+		// возвращаем в панель фактические значения и пересчитываем область текста.
+		SyncGridGeometryFromElement();
 	}
 
 	project.SetModified(TRUE);

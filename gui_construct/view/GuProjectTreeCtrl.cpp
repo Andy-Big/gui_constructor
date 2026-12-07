@@ -8,20 +8,88 @@
 #include "../model/GuScreen.h"
 #include "../model/GuElement.h"
 
+// --- Раскладка упакованных данных узла дерева в DWORD_PTR (64 бита на x64) ---
+// биты  0..23 — индекс элемента на экране со смещением +1 (0 — «узел не элемент»);
+// биты 24..55 — индекс экрана (до 4 294 967 295);
+// биты 56..63 — тип узла GuProjectTreeNodeKind (1..3).
+//
+// Смещение +1 у индекса элемента — чтобы явно отличать «нет элемента» от индекса 0
+// (fixes.md P2.13): раньше -1 паковалось как 0xFFFF, а распаковывалось в 65535,
+// и любая проверка elementIndex < 0 для узла экрана/корня сработала бы неверно.
+// Разрядность расширена: прежние 16 бит на индекс молча схлопывали >65535 узлов.
+static const int kTreeElementIndexBits = 24;
+static const DWORD_PTR kTreeElementIndexMask = (((DWORD_PTR)1) << kTreeElementIndexBits) - 1;
+
+// Упаковать тип узла и индексы в LPARAM дерева (lParam узла CTreeCtrl).
+// kind — тип узла (GuProjectTree_Config/Screen/Element);
+// screenIndex — индекс экрана в проекте (для корня «Настройки GUI» — 0);
+// elementIndex — индекс элемента на экране, -1 — узел не является элементом.
+// Возвращает значение для SetItemData/SetItemDataPtr.
 DWORD_PTR GuProjectTreePackData(GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex)
 {
-	const DWORD_PTR k = (DWORD_PTR)kind & 0xFF;
-	const DWORD_PTR si = screenIndex & 0xFFFF;
-	const DWORD_PTR ei = (DWORD_PTR)(elementIndex & 0xFFFF);
-	return (k << 32) | (si << 16) | ei;
+	// Поле индекса элемента: отрицательный (-1) пишем как 0 (маркер «не элемент»),
+	// иначе храним индекс + 1 и обрезаем по разрядности поля.
+	const DWORD_PTR elementField =
+		(elementIndex < 0) ? 0 : (((DWORD_PTR)elementIndex + 1) & kTreeElementIndexMask);
+	const DWORD_PTR k = ((DWORD_PTR)kind & 0xFF) << 56;
+	const DWORD_PTR si = ((DWORD_PTR)screenIndex & 0xFFFFFFFF) << kTreeElementIndexBits;
+	return k | si | elementField;
 }
 
+// Распаковать данные узла дерева (см. GuProjectTreePackData).
+// kind — тип узла; screenIndex — индекс экрана; elementIndex — индекс элемента
+// или -1, если узел — экран/корень конфигурации.
+// Возвращает TRUE, если тип узла допустим (1..3), иначе FALSE.
 BOOL GuProjectTreeUnpackData(DWORD_PTR packed, GuProjectTreeNodeKind& kind, size_t& screenIndex, int& elementIndex)
 {
-	kind = (GuProjectTreeNodeKind)((packed >> 32) & 0xFF);
-	screenIndex = (size_t)((packed >> 16) & 0xFFFF);
-	elementIndex = (int)(packed & 0xFFFF);
+	kind = (GuProjectTreeNodeKind)((packed >> 56) & 0xFF);
+	screenIndex = (size_t)((packed >> kTreeElementIndexBits) & 0xFFFFFFFF);
+	const DWORD_PTR elementField = packed & kTreeElementIndexMask;
+	elementIndex = (elementField == 0) ? -1 : (int)(elementField - 1);
 	return kind >= GuProjectTree_Config && kind <= GuProjectTree_Element;
+}
+
+// Подтверждение удаления экрана (fixes.md P2.16) — единый диалог для контекстного
+// меню дерева и для пункта «Проект → Удалить экран» (ChildView::OnProjectDeleteScreen).
+// Помимо вопроса об удалении перечисляет зависимые объекты: экраны с prevscreen и
+// элементы с childscreen, указывающие на удаляемый экран, — их ссылки модель обнулит
+// (GuProject::DeleteScreen → ClearScreenReferences), и пользователь должен это видеть.
+// project — документ (только чтение); screenIndex — удаляемый экран.
+// Возвращает TRUE, если пользователь выбрал «Да»; FALSE — «Нет», экрана нет или
+// он единственный в проекте (инвариант «хотя бы один экран»).
+BOOL GuConfirmDeleteScreen(const GuProject& project, size_t screenIndex)
+{
+	const GuScreen* scr = project.GetScreen(screenIndex);
+	if (scr == NULL || project.GetScreenCount() <= 1)
+		return FALSE;
+
+	CString msg;
+	msg.Format(_T("Удалить экран «%s» со всеми элементами?"), (LPCTSTR)scr->GetName());
+
+	// Счётчики ссылок на этот экран в ДРУГИХ экранах/элементах (сам экран не считается).
+	int prevRefs = 0;
+	int childRefs = 0;
+	project.CountScreenReferences(screenIndex, prevRefs, childRefs);
+	if (prevRefs > 0 || childRefs > 0)
+	{
+		msg += _T("\n\nНа этот экран ссылаются другие объекты:");
+		if (prevRefs > 0)
+		{
+			CString line;
+			line.Format(_T("\n- «Род. экран» (prevscreen): %d"), prevRefs);
+			msg += line;
+		}
+		if (childRefs > 0)
+		{
+			CString line;
+			line.Format(_T("\n- «Дочерний экран» (childscreen): %d"), childRefs);
+			msg += line;
+		}
+		msg += _T("\n\nСсылки на удалённый экран будут сброшены.");
+	}
+
+	// DEFBUTTON2: по Enter по умолчанию безопасный ответ «Нет».
+	return AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
 GuProjectTreeCtrl::GuProjectTreeCtrl()
@@ -701,7 +769,8 @@ void GuProjectTreeCtrl::OnCaptureChanged(CWnd* pWnd)
 }
 
 // Esc во время перетаскивания — отмена без изменения порядка элементов;
-// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки на одну позицию.
+// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки на одну позицию;
+// Delete — удаление выделенного экрана/элемента с подтверждением (как в контекстном меню).
 void GuProjectTreeCtrl::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
 	if (m_dragActive && nChar == VK_ESCAPE)
@@ -717,13 +786,65 @@ void GuProjectTreeCtrl::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 	const BOOL ctrlPressed = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
 	if (ctrlPressed && !m_dragActive && (nChar == VK_UP || nChar == VK_DOWN))
 	{
-		MoveSelectedElementByKeyboard(nChar == VK_UP ? -1 : 1);
-		// Клавишу «съедаем» в любом случае: иначе контрол прокрутит список,
-		// и выделение «уедет» из вида при перемещении элемента к краю.
-		return;
+		// Клавишу «съедаем» только если сдвиг действительно выполнен: когда выделен
+		// экран/корень или элемент уже на краю списка, отдаём её контролу, иначе
+		// перестаёт работать обычная прокрутка списка (fixes.md P2.14).
+		if (MoveSelectedElementByKeyboard(nChar == VK_UP ? -1 : 1))
+			return;
+	}
+
+	// Delete: удаляем выделенный узел тем же путём, что и контекстное меню
+	// (одно подтверждение, проверка «последнего экрана» и «замка» элемента).
+	if (nChar == VK_DELETE && !m_dragActive)
+	{
+		if (DeleteSelectedItemByKeyboard())
+			return;
 	}
 
 	CTreeCtrl::OnKeyDown(nChar, nRepCnt, nFlags);
+}
+
+// Удалить выделенный в дереве узел по клавише Delete (fixes.md P2.14).
+// Само удаление выполняет ExecuteContextCommand — тот же код, что и для контекстного
+// меню, поэтому подтверждение и ограничения (последний экран, «замок» элемента)
+// совпадают с меню. Возвращает TRUE, если клавиша обработана (команда запущена,
+// в том числе когда пользователь отказался в диалоге подтверждения);
+// FALSE — удалять нечего: корень «Настройки GUI», единственный экран или
+// зафиксированный элемент (тогда клавиша уходит базовому классу).
+BOOL GuProjectTreeCtrl::DeleteSelectedItemByKeyboard()
+{
+	const HTREEITEM hSel = GetSelectedItem();
+	if (hSel == NULL)
+		return FALSE;
+
+	GuProjectTreeNodeKind kind;
+	size_t screenIndex = 0;
+	int elementIndex = -1;
+	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hSel), kind, screenIndex, elementIndex))
+		return FALSE;
+
+	const GuProject& project = GuGetProject();
+	if (kind == GuProjectTree_Screen)
+	{
+		// Последний экран не удаляется — как серый пункт «Удалить экран» в меню.
+		if (project.GetScreenCount() <= 1)
+			return FALSE;
+		ExecuteContextCommand(GuTreeCmd_DeleteScreen, kind, screenIndex, -1);
+		return TRUE;
+	}
+
+	if (kind == GuProjectTree_Element && elementIndex >= 0)
+	{
+		// Зафиксированный («замок» группы «Дизайн») элемент не удаляется.
+		const GuScreen* scr = project.GetScreen(screenIndex);
+		if (scr == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
+			return FALSE;
+		ExecuteContextCommand(GuTreeCmd_DeleteElement, kind, screenIndex, elementIndex);
+		return TRUE;
+	}
+
+	// Корень «Настройки GUI» (GuProjectTree_Config) удалять нельзя.
+	return FALSE;
 }
 
 // Сдвинуть выделенный элемент по дереву на delta позиций в порядке отрисовки.
@@ -895,9 +1016,7 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 		const GuScreen* scr = project.GetScreen(screenIndex);
 		if (scr == NULL || project.GetScreenCount() <= 1)
 			return;
-		CString msg;
-		msg.Format(_T("Удалить экран «%s» со всеми элементами?"), (LPCTSTR)scr->GetName());
-		if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+		if (!GuConfirmDeleteScreen(project, screenIndex))
 			return;
 		if (!project.DeleteScreen(screenIndex))
 			return;

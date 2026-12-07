@@ -1,8 +1,13 @@
-// GuLogicalPixelDraw.h : один логический пиксель дисплея → device (как на TFT при зуме холста).
+﻿// GuLogicalPixelDraw.h : превью геометрии элемента в логическом растре дисплея.
+//
+// Раньше функции принимали CDC и заливали каждый логический пиксель отдельным
+// FillSolidRect (сотни тысяч вызовов GDI на кадр). Теперь они пишут в
+// GuLogicalSurface — обычную память (fixes.md 2.1); масштабирование и вывод на
+// экран делает ChildView при раскрытии растра в device-координаты.
 
 #pragma once
 
-class CDC;
+class GuLogicalSurface;
 struct GuRect;
 class GuElementBgBmp;
 
@@ -13,22 +18,17 @@ enum GuLogicalFillPattern
 	GuLogicalFill_TransparencyChecker = 1	// бело-серая шахматка (нет BMP), как в Photoshop
 };
 
-// Залить логический пиксель (lx, ly) цветом; границы device — MulDiv как в ChildView::LogicalToDevice.
+// Залить логический пиксель (lx, ly) цветом; вне границ растра — пропуск.
 void GuFillLogicalPixel(
-	CDC& dc,
-	int deviceOriginLeft,
-	int deviceOriginTop,
-	int zoomPercent,
+	GuLogicalSurface& surface,
 	int lx,
 	int ly,
 	COLORREF color);
 
-// Скруглённый TG_RECT (границы inclusive), рамка внутрь на borderWidth px; заливка и рамка — логические пиксели.
+// Скруглённый TG_RECT (границы inclusive), рамка внутрь на borderWidth px;
+// заливка и рамка — логические пиксели растра дисплея.
 void GuDrawRoundRectFillBorderLogical(
-	CDC& dc,
-	int deviceOriginLeft,
-	int deviceOriginTop,
-	int zoomPercent,
+	GuLogicalSurface& surface,
 	const GuRect& outerLogical,
 	int cornerRadiusLogical,
 	int borderWidthLogical,
@@ -37,14 +37,9 @@ void GuDrawRoundRectFillBorderLogical(
 	GuLogicalFillPattern fillPattern = GuLogicalFill_Solid);
 
 // BMP RGB565: левый верх изображения в (anchorLeft, anchorTop), как _tgui_DrawBmpImg(x, y).
-// Обрезка только по границам дисплея проекта; не по position элемента.
+// Обрезка только по границам растра (дисплея проекта); не по position элемента.
 void GuDrawElementBgBmpLogical(
-	CDC& dc,
-	int deviceOriginLeft,
-	int deviceOriginTop,
-	int zoomPercent,
+	GuLogicalSurface& surface,
 	int anchorLeftLogical,
 	int anchorTopLogical,
-	const GuElementBgBmp& bmp,
-	int displayWidthLogical,
-	int displayHeightLogical);
+	const GuElementBgBmp& bmp);

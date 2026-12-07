@@ -8,6 +8,9 @@
 
 #include "model/GuTypes.h"
 #include "view/GuLogicalPixelDraw.h"
+#include "view/GuLogicalSurface.h"
+
+class GuScreen;	// модель экрана: нужна только в объявлении CollectElementVisualRects
 
 class CChildView : public CWnd
 {
@@ -25,6 +28,17 @@ public:
 	// Логические координаты под курсором (FALSE — курсор вне дисплея).
 	BOOL GetCanvasCursor(int& logicalX, int& logicalY) const;
 
+	// «Заморозить» кадр на время перетаскивания разделителя панелей.
+	// Снимает копию клиента в память; пока заморозка активна, OnPaint выводит
+	// этот снимок (сдвинутый под новый размер окна) вместо полной перерисовки —
+	// иначе при SetRedraw(FALSE)/смене размера холст показывал бы фон родителя
+	// (светло-серый COLOR_3DFACE) и «пропадал» до конца перетаскивания.
+	void BeginSplitterFreeze();
+	// Снять заморозку и перерисовать холст нормально (полный кадр).
+	void EndSplitterFreeze();
+	// TRUE — сейчас показывается замороженный снимок.
+	BOOL IsSplitterFrozen() const { return m_freezeActive; }
+
 protected:
 	virtual BOOL PreCreateWindow(CREATESTRUCT& cs);
 
@@ -35,6 +49,7 @@ protected:
 	afx_msg void OnPaint();
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg void OnSize(UINT nType, int cx, int cy);
+	afx_msg void OnDestroy();
 	afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
 	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
@@ -81,11 +96,21 @@ private:
 	void LogicalToDevicePoint(int logicalX, int logicalY, int& deviceX, int& deviceY) const;
 
 	// Нарисовать весь холст: серый фон, дисплей, сетку, элементы, рамку.
-	void DrawDesignCanvas(CDC& dc);
-	// Нарисовать элементы активного экрана и выделение выбранного.
-	void DrawElements(CDC& dc, const CRect& device);
-	// Заливка и рамка элемента — логические пиксели дисплея (превью как на TFT).
-	void DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, const GuRect& logicalOuter,
+	//
+	// targetBits — пиксели целевого буфера кадра (top-down 32bpp DIB размером
+	// targetWidth × targetHeight): в них раскрывается логический растр дисплея.
+	// NULL — буфер не DIB (нет памяти), элементы выводятся только GDI-текстом.
+	void DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, int targetHeight);
+	// Нарисовать элементы активного экрана в логический растр и вывести его в кадр.
+	// targetBits — см. DrawDesignCanvas; при GDI-тексте (нет каталога шрифтов)
+	// накопленный растр выводится и очищается, чтобы надпись легла в правильном
+	// порядке слоёв (fixes.md 2.1).
+	void DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);
+	// Вывести нарисованные пиксели m_logicalSurface в буфер кадра (device-координаты)
+	// и очистить растр. Область ограничивается клипом dc и видимой частью дисплея.
+	void FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);
+	// Заливка и рамка элемента в логическом растре (превью как на TFT).
+	void DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRect& logicalOuter,
 		int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
 		GuLogicalFillPattern fillPattern = GuLogicalFill_Solid) const;
 	// Пунктирная рамка выделения + четыре ручки (lockedFixed — серый стиль).
@@ -108,7 +133,12 @@ private:
 	int m_zoomPercent;							// текущий масштаб холста, %
 	static const int kZoomMinPercent = 25;		// минимальный масштаб, %
 	static const int kZoomMaxPercent = 800;		// максимальный масштаб, %
+	// Запас device-пикселей для пунктирной рамки выделения и ручек: они рисуются
+	// вокруг границ элемента, поэтому полоса инвалидации расширяется на эту величину.
 	static const int kHandleSizePx = 6;			// размер ручки изменения размера, px
+	// Максимум прямоугольников, которые элемент реально занимает на кадре:
+	// границы элемента, область текста, нарисованные глифы, растянутый фон-BMP.
+	static const int kMaxVisualRects = 4;
 	static const int kPanEdgeMarginPx = 50;		// минимальный зазор до края при пане, px
 	static const int kPanWheelStepPx = 40;		// сдвиг пана за один шаг колеса, px
 
@@ -150,4 +180,73 @@ private:
 	CPoint m_middlePanStartClient;	// позиция курсора в начале пана
 	int   m_middlePanStartOffsetX;	// m_panX в начале пана
 	int   m_middlePanStartOffsetY;	// m_panY в начале пана
+
+	// --- Постоянный буфер кадра (fixes.md 2.2) ---
+	//
+	// Раньше OnPaint создавал CDC и CBitmap на каждый WM_PAINT — при drag это
+	// десятки МБ аллокаций в секунду и нагрузка на менеджер GDI-объектов.
+	// Теперь буфер живёт между кадрами и пересоздаётся только при смене размера
+	// клиента (OnSize). В него рисуется ТОЛЬКО запрошенная инвалидацией полоса,
+	// и она же переносится на экран одним BitBlt: остальные пиксели окна уже
+	// актуальны, полный кадр на каждое движение мыши не нужен.
+	//
+	// Гарантировать TRUE — буфер готов к рисованию размера width×height;
+	// FALSE — создать не удалось (мало памяти), вызывающий рисует напрямую в DC окна.
+	BOOL EnsureFrameBuffer(int width, int height);
+	// Освободить DC/битмап постоянного буфера (OnSize, OnDestroy).
+	void ReleaseFrameBuffer();
+
+	// Собрать логические прямоугольники, которые элемент РЕАЛЬНО занимает на кадре
+	// (TG_RECT inclusive), — по ним строится полоса инвалидации.
+	//
+	// Почему не только GetPosition()/GetTextPosition(): текстовый рендер lcd_ui
+	// центрирует надпись по её полной ширине и не урезает до области текста, поэтому
+	// надпись может вылезти за GetTextPosition(); фон-BMP рисуется целиком от левого
+	// верхнего угла и тоже бывает больше элемента. Без учёта этих частей при
+	// перетаскивании от них остаются следы на прежнем месте.
+	//
+	// Параметры: scr — экран элемента (NULL — ничего не добавляется), index — индекс
+	// элемента на экране, outRects — массив не менее kMaxVisualRects элементов.
+	// Возвращает число заполненных прямоугольников (0..kMaxVisualRects).
+	int CollectElementVisualRects(const GuScreen* scr, int index, GuRect outRects[kMaxVisualRects]);
+
+	// Инвалидировать в device-координатах объединение логических прямоугольников
+	// rects[0..count-1] (TG_RECT inclusive). Передаются все прямоугольники, которые
+	// элемент занимает на кадре (см. CollectElementVisualRects) — и в прежнем, и в
+	// новом положении: без этого на экране оставались бы «призраки» надписи.
+	// Запас kHandleSizePx — на пунктирную рамку выделения и ручки: они выходят за
+	// границы элемента, и без запаса оставались бы «хвосты» прежнего положения.
+	// Пустое пересечение с клиентом не инвалидируется.
+	void InvalidateLogicalBand(const GuRect* rects, int count);
+
+	int      m_frameWidth;		// ширина постоянного буфера кадра, px (клиент)
+	int      m_frameHeight;		// высота постоянного буфера кадра, px (клиент)
+	CDC      m_frameDC;			// DC постоянного буфера кадра
+	CBitmap  m_frameBmp;		// DIB-секция постоянного буфера кадра (top-down, 32 bpp)
+	CBitmap* m_frameOldBmp;		// прежний битмап m_frameDC (восстанавливается при освобождении)
+	DWORD*   m_frameBits;		// пиксели m_frameBmp (0x00RRGGBB) или NULL, если буфер не DIB
+
+	// --- Логический растр дисплея (fixes.md 2.1) ---
+	//
+	// Элементы и lcd_ui-текст рисуются в память логического размера дисплея, а не
+	// попиксельным GDI. Растр живёт между кадрами и пересоздаётся только при смене
+	// размера дисплея (EnsureSize в DrawElements).
+	GuLogicalSurface m_logicalSurface;
+
+	// --- Замороженный кадр на время перетаскивания разделителя панелей ---
+	//
+	// Во время drag ширина холста меняется на каждом WM_MOUSEMOVE. Полная
+	// отрисовка (сетка + элементы + текст) десятки раз в секунду не нужна:
+	// снимаем кадр один раз в BeginSplitterFreeze() и выводим его же со сдвигом
+	// на половину прироста клиента — дисплей центрируется, поэтому снимок встаёт
+	// ровно туда, куда его поставила бы настоящая перерисовка.
+	BOOL     m_freezeActive;		// TRUE — OnPaint выводит снимок, а не полный кадр
+	CDC      m_freezeDC;			// совместимый DC со снимком клиента на начало drag
+	CBitmap  m_freezeBmp;			// снимок клиента (DIB, ширина×высота на начало drag)
+	CBitmap* m_freezeOldBmp;		// прежний битмап m_freezeDC (восстанавливается при снятии)
+	DWORD*   m_freezeBits;			// пиксели m_freezeBmp (0x00RRGGBB) или NULL
+	int      m_freezeWidth;			// ширина снимка, px
+	int      m_freezeHeight;		// высота снимка, px
+	// Освободить DC/битмап заморозки (общий код EndSplitterFreeze и деструктора).
+	void ReleaseFreezeFrame();
 };

@@ -281,6 +281,12 @@ BOOL GuLcdUiFontParserLoadFile(LPCTSTR absoluteSourcePath, GuLcdUiFontBitmap& ou
 		GU_PARSER_FAIL("height");
 
 	const UINT16 symCount = (UINT16)width.size();
+#if GU_FILE_TRACE
+	// Размеры запоминаем ДО Assign: он забирает векторы через swap, и после вызова
+	// width/data уже пусты — журнал показывал бы widthN=0 dataBytes=0.
+	const unsigned widthCount = (unsigned)width.size();
+	const unsigned dataBytes = (unsigned)data.size();
+#endif
 	if (!outBitmap.Assign(width, data, height, symCount))
 		GU_PARSER_FAIL("assign");
 #if GU_FILE_TRACE
@@ -289,8 +295,8 @@ BOOL GuLcdUiFontParserLoadFile(LPCTSTR absoluteSourcePath, GuLcdUiFontBitmap& ou
 		absoluteSourcePath,
 		(unsigned)height,
 		(unsigned)symCount,
-		(unsigned)width.size(),
-		(unsigned)data.size());
+		widthCount,
+		dataBytes);
 #endif
 	return TRUE;
 }

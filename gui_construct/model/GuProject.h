@@ -65,15 +65,22 @@ public:
 	// Сделать экран активным; сбрасывает выделение элементов.
 	void SetActiveScreenIndex(size_t index);
 
-	// Активный экран (для изменения); при пустом списке создаёт экран по умолчанию.
+	// Активный экран (для изменения); при пустом списке создаёт экран по умолчанию
+	// (EnsureDefaultScreen). МУТИРУЕТ проект — в путях отрисовки/hit-test использовать
+	// только константную версию ниже (fixes.md P3.25).
 	GuScreen* GetActiveScreen();
 	const GuScreen* GetActiveScreen() const;
 
 	// Подобрать свободное имя вида "Screen_N" (N — минимальное неиспользуемое).
 	CString MakeDefaultScreenName() const;
-	// Переименовать экран по индексу; FALSE — нет экрана или пустое имя.
-	// Обновляет GuElement::childscreen у всех элементов, ссылавшихся на старое имя.
-	BOOL SetScreenName(size_t index, const CString& name);
+	// TRUE — имя занято другим экраном; exceptIndex не учитывается ((size_t)-1 — ни один).
+	BOOL IsScreenNameTaken(const CString& name, size_t exceptIndex) const;
+	// Переименовать экран по индексу. Имя приводится к политике идентификатора C
+	// (GuIdentifierSanitize: транслитерация, допустимые символы, ключевые слова)
+	// и делается уникальным среди экранов (суффикс _1, _2, …).
+	// Обновляет GuElement::childscreen и TG_SCREEN::prevscreen, ссылавшиеся на старое имя.
+	// Возвращает записанное имя; пустая строка — нет экрана или имя пустое.
+	CString SetScreenName(size_t index, const CString& name);
 
 	// Добавить экран и сделать его активным; возвращает индекс нового экрана.
 	size_t AddScreen();
@@ -89,8 +96,17 @@ public:
 	// Удалить активный экран; FALSE — в проекте остался единственный экран.
 	BOOL DeleteActiveScreen();
 	// Удалить экран по индексу (выделение элементов сбрасывается, активный
-	// индекс корректируется). FALSE — индекса нет или экран единственный.
+	// индекс корректируется). Ссылки других объектов на удалённый экран
+	// (TG_SCREEN::prevscreen, TG_BUTTON::childscreen) обнуляются — в generated-коде
+	// E5 не должно остаться ссылок на несуществующий экран.
+	// FALSE — индекса нет или экран единственный.
 	BOOL DeleteScreen(size_t index);
+	// Подсчитать ссылки других объектов на экран index (для предупреждения перед
+	// удалением): prevScreenRefs — сколько экранов имеют prevscreen == имя экрана,
+	// childScreenRefs — сколько элементов имеют childscreen == имя экрана.
+	// Сам экран index не учитывается (он удаляется вместе со своими элементами).
+	// Индекс вне диапазона или пустое имя экрана — оба счётчика 0.
+	void CountScreenReferences(size_t index, int& prevScreenRefs, int& childScreenRefs) const;
 	// Перейти к предыдущему/следующему экрану; FALSE — уже крайний.
 	BOOL SelectPrevScreen();
 	BOOL SelectNextScreen();
@@ -138,8 +154,17 @@ public:
 	BOOL SaveToFile(LPCTSTR path);
 	// Сохранить по текущему пути; FALSE, если путь пуст или запись не удалась.
 	BOOL Save();
-	// Загрузить проект из файла; при ошибке состояние сбрасывается в значения по умолчанию.
+	// Причина последней неудачи SaveToFile по-русски (пусто — ошибки нет).
+	// Для слишком длинной строки .guip содержит путь экрана/элемента и имя поля (P2.18);
+	// используется диалогом «Файл → Сохранить», чтобы показать не только «не удалось».
+	const CString& GetLastSaveError() const { return m_lastSaveError; }
+	// Загрузить проект из файла. Чтение идёт во временный экземпляр: при ошибке
+	// (битый/неподдерживаемый файл) текущий документ не меняется и возвращается FALSE.
 	BOOL LoadFromFile(LPCTSTR path);
+	// После Open: сколько имён экранов/элементов было приведено к политике
+	// идентификаторов C (старый файл с кириллицей/пробелами/дубликатами).
+	// Возвращает счётчик и обнуляет его (0 — предупреждать не о чем).
+	int ConsumeNameNormalizationWarning();
 
 	// Прижать все элементы всех экранов к текущим размерам дисплея.
 	void ClampElementsToDisplay();
@@ -184,6 +209,9 @@ private:
 	void SyncChildScreenReferencesAfterRename(const CString& oldName, const CString& newName);
 	// Обновить TG_SCREEN::prevscreen по всем экранам при переименовании экрана.
 	void SyncPrevScreenReferencesAfterRename(const CString& oldName, const CString& newName);
+	// Обнулить ссылки на удалённый экран по имени: prevscreen других экранов и
+	// childscreen элементов (вызывается из DeleteScreen сразу после erase).
+	void ClearScreenReferences(const CString& screenName);
 
 	UINT    m_displayWidth;			// ширина дисплея проекта, px
 	UINT    m_displayHeight;		// высота дисплея проекта, px
@@ -202,6 +230,8 @@ private:
 	BOOL m_fontCatalogLoaded;		// каталог загружен, combobox шрифтов активен
 	BOOL m_fontCatalogMissingWarn;	// показать сообщение об отсутствии каталога
 	CString m_fontsCatalogResolvedAbs;	// abs-путь при сбое ReloadFontCatalogFromDisk (сообщение пользователю)
+	int     m_nameNormalizeCount;		// имён исправлено при последнем Open (P2.10, для предупреждения)
+	CString m_lastSaveError;			// причина последней неудачи сохранения (P2.18, пусто — нет)
 
 	BOOL ReloadFontCatalogFromDisk(BOOL remapFontIds);
 	void RemapAllFontIdsAfterCatalogChange();

@@ -63,7 +63,8 @@ inline BOOL GuPointInRect(int x, int y, const GuRect& rc)
 void GuRectNormalize(GuRect& rc);
 
 // Ограничить прямоугольник рамками дисплея displayWidth × displayHeight (в px).
-// Гарантирует неотрицательные координаты и минимальную площадь.
+// Внутренние границы переставляются местами, прямоугольник СДВИГАЕТСЯ внутрь
+// с сохранением размера (уменьшается только если больше самого дисплея).
 void GuRectClampToDisplay(GuRect& rc, UINT displayWidth, UINT displayHeight);
 
 // Привязать все четыре границы к сетке с шагом gridStep (изменение размера за угол).
@@ -73,7 +74,8 @@ void GuRectSnapToGrid(GuRect& rc, int gridStep);
 void GuRectSnapMove(GuRect& rc, int gridStep);
 
 // Привязать к сетке границы, прилегающие к перетаскиваемому углу.
-// cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE.
+// cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE. Якорный (противоположный) угол не меняется;
+// нормализация не выполняется — ограничение по якорю делает вызывающий.
 void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex);
 
 // Значение поля font в .guip — LCDUI_FONT_TYPE (uint8_t из lcd_ui_fonts.h каталога проекта).

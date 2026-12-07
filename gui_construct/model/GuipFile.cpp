@@ -1,7 +1,8 @@
 ﻿// GuipFile.cpp : сериализация проекта в бинарный .guip и обратно.
 //
 // Порядок байт фиксирован (см. GuipFormat.h): заголовок, затем тело с экранами
-// и элементами. Чтение поддерживает все версии v1..v16, запись — только v16.
+// и элементами. Чтение поддерживает все версии от v1 до kGuipFormatVersion,
+// запись — только актуальную (kGuipFormatVersion).
 
 #include "stdafx.h"
 #include "GuipFile.h"
@@ -11,11 +12,104 @@
 #include "GuScreen.h"
 #include "GuTguiConfig.h"
 #include "GuTypes.h"
+#include "GuIdentifier.h"
 #include <vector>
 
 // Объявления хелперов работы со строками (определены ниже).
-static BOOL WriteUtf8String(CFile& file, const CString& text);
 static BOOL ReadUtf8String(CFile& file, CString& outText);
+
+// Длина строки в байтах UTF-8 без завершающего нуля.
+// Возвращает -1, если строку нельзя представить в UTF-8 (битая UTF-16 в CString).
+// Нужна и записи файла (предел поля длины UINT16), и панели свойств для раннего отказа.
+int GuipUtf8ByteLength(const CString& text)
+{
+	const int wideLen = text.GetLength();
+	if (wideLen == 0)
+		return 0;
+	const int byteLen = WideCharToMultiByte(
+		CP_UTF8, 0, (LPCWSTR)(LPCTSTR)text, wideLen, NULL, 0, NULL, NULL);
+	return (byteLen > 0) ? byteLen : -1;
+}
+
+// Буферизованный образ файла .guip: все поля копятся в памяти (std::vector<BYTE>),
+// а на диск образ уходит ОДНИМ Write (перф. 2.6: не тысячи WriteFile на проект).
+//
+// Побочная выгода: ошибки подготовки данных (например, строка длиннее 65535 байт)
+// обнаруживаются ДО того, как существующий .guip будет тронут на диске — это часть
+// атомарного сохранения (fixes.md P0.2).
+class GuipImageBuilder
+{
+public:
+	// Добавить блок байт в конец образа (data — начало блока, size — его длина в байтах).
+	void PutBytes(const void* data, size_t size)
+	{
+		if (size == 0)
+			return;
+		const size_t oldSize = m_bytes.size();
+		m_bytes.resize(oldSize + size);
+		memcpy(&m_bytes[oldSize], data, size);
+	}
+
+	// Добавить POD-значение (заголовок, структура, счётчик UINT32) в конец образа.
+	template <typename T>
+	void Put(const T& value)
+	{
+		PutBytes(&value, sizeof(T));
+	}
+
+	// Записать UTF-8 строку с префиксом длины (UINT16, байт); пустая — один UINT16 = 0.
+	// Возвращает FALSE, если конвертация не удалась или строка не влезает в UINT16.
+	BOOL PutUtf8(const CString& text);
+
+	// Забрать образ буфера наружу без копирования (буфер после вызова пуст).
+	void MoveTo(std::vector<BYTE>& out) { out.swap(m_bytes); }
+
+private:
+	std::vector<BYTE> m_bytes;	// накопленный образ файла (заголовок + тело)
+};
+
+// Записать UTF-8 строку в образ с префиксом длины (UINT16, байт).
+// Короткие строки конвертируются в стековый буфер, длинные — во временный std::vector
+// (перф. 2.6: раньше на каждую строку было две аллокации CArray).
+BOOL GuipImageBuilder::PutUtf8(const CString& text)
+{
+	const int wideLen = text.GetLength();
+	if (wideLen == 0)
+	{
+		const UINT16 zero = 0;
+		Put(zero);
+		return TRUE;
+	}
+
+	// Сначала узнаём длину в байтах UTF-8: она нужна и для поля длины, и для буфера.
+	const int byteLen = WideCharToMultiByte(
+		CP_UTF8, 0, (LPCWSTR)(LPCTSTR)text, wideLen, NULL, 0, NULL, NULL);
+	if (byteLen <= 0)
+		return FALSE;
+	if (byteLen > kGuipMaxUtf8StringBytes)
+		return FALSE;	// длина поля — UINT16, такая строка в формат не влезает
+
+	const UINT16 lenField = (UINT16)byteLen;
+	Put(lenField);
+
+	// Подписи кнопок и имена короткие — обычно хватает стекового буфера.
+	static const size_t kStackChars = 256;
+	char stackBuf[kStackChars];
+	std::vector<char> heapBuf;
+	char* dest = stackBuf;
+	if ((size_t)byteLen > kStackChars)
+	{
+		heapBuf.resize((size_t)byteLen);
+		dest = &heapBuf[0];
+	}
+
+	const int written = WideCharToMultiByte(
+		CP_UTF8, 0, (LPCWSTR)(LPCTSTR)text, wideLen, dest, byteLen, NULL, NULL);
+	if (written != byteLen)
+		return FALSE;
+	PutBytes(dest, (size_t)byteLen);
+	return TRUE;
+}
 
 // Заполнить блок v14 из модели GuTguiConfig.
 static void FillGuipConfigFromModel(const GuTguiConfig& cfg, GuipProjectConfigV14& out)
@@ -82,12 +176,11 @@ static void ApplyGuipConfigToModel(const GuipProjectConfigV14& in, GuTguiConfig&
 	cfg.m_mbCaptBackColor = in.mb_capt_backcolor;
 }
 
-static BOOL WriteProjectConfigV14(CFile& file, const GuTguiConfig& cfg)
+static void PutProjectConfigV14(GuipImageBuilder& buf, const GuTguiConfig& cfg)
 {
 	GuipProjectConfigV14 blob;
 	FillGuipConfigFromModel(cfg, blob);
-	file.Write(&blob, sizeof(blob));
-	return TRUE;
+	buf.Put(blob);
 }
 
 static BOOL ReadProjectConfigV14(CFile& file, GuTguiConfig& cfg)
@@ -100,35 +193,36 @@ static BOOL ReadProjectConfigV14(CFile& file, GuTguiConfig& cfg)
 }
 
 // Записать блок атрибутов экрана v13 (после UTF-8 имени экрана).
-static BOOL WriteScreenBlock(CFile& file, const GuScreen& scr)
+// Возвращает FALSE, если какая-то строка не влезает в UINT16-длину.
+static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 {
 	GuipScreenAttrsV8 attrs;
 	memset(&attrs, 0, sizeof(attrs));
 	attrs.backcolor = scr.GetBackColor();
 	attrs.textcolor = scr.GetTextColor();
 	attrs.font = (UINT8)scr.GetFont();
-	file.Write(&attrs, sizeof(attrs));
-	if (!WriteUtf8String(file, scr.GetBgImage()))
+	buf.Put(attrs);
+	if (!buf.PutUtf8(scr.GetBgImage()))
 		return FALSE;
 
 	GuipScreenFuncsV13 funcs;
 	memset(&funcs, 0, sizeof(funcs));
 	funcs.call_paint = (UINT8)scr.GetCallPaintKind();
 	funcs.call_process = (UINT8)scr.GetCallProcessKind();
-	file.Write(&funcs, sizeof(funcs));
-	if (!WriteUtf8String(file, scr.GetCustomCallPaintName()))
+	buf.Put(funcs);
+	if (!buf.PutUtf8(scr.GetCustomCallPaintName()))
 		return FALSE;
-	if (!WriteUtf8String(file, scr.GetCustomCallProcessName()))
+	if (!buf.PutUtf8(scr.GetCustomCallProcessName()))
 		return FALSE;
-	if (!WriteUtf8String(file, scr.GetPrevScreenName()))
+	if (!buf.PutUtf8(scr.GetPrevScreenName()))
 		return FALSE;
-	if (!WriteUtf8String(file, scr.GetDesignUnderlayPath()))
+	if (!buf.PutUtf8(scr.GetDesignUnderlayPath()))
 		return FALSE;
 	GuipScreenDesignV15 design;
 	memset(&design, 0, sizeof(design));
 	design.underlay_transparency = (UINT8)scr.GetDesignUnderlayTransparency();
 	design.underlay_disabled = scr.IsDesignUnderlayDisabled() ? 1 : 0;
-	file.Write(&design, sizeof(design));
+	buf.Put(design);
 	return TRUE;
 }
 
@@ -270,10 +364,10 @@ static void ApplyAttrsToElement(const GuipElementAttrsV3& attrs, GuElement& elem
 	elem.SetTextFullElement(full);
 }
 
-// Записать один элемент в формате v3+ (это же тело пишет актуальная v5).
+// Записать один элемент в формате v3+ (это же тело пишет актуальная kGuipFormatVersion).
 // Формат: GuipElementRecord, GuipElementAttrsV3, затем 5 UTF-8 строк.
-// Возвращает FALSE при ошибке записи строки.
-static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDesignData& design)
+// Возвращает FALSE, если какая-то строка не влезает в UINT16-длину.
+static BOOL PutElementV3(GuipImageBuilder& buf, const GuElement& elem, const GuElementDesignData& design)
 {
 	// 1) Геометрия элемента.
 	const GuRect& rc = elem.GetPosition();
@@ -282,12 +376,12 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDe
 	rec.top = rc.top;
 	rec.right = rc.right;
 	rec.bottom = rc.bottom;
-	file.Write(&rec, sizeof(rec));
+	buf.Put(rec);
 
 	// 2) Цвета, шрифт, выравнивание, id и флаг «Весь элемент».
 	GuipElementAttrsV3 attrs;
 	FillAttrsFromElement(elem, attrs);
-	file.Write(&attrs, sizeof(attrs));
+	buf.Put(attrs);
 
 	// 2b) v6: группа «Дизайн» (предпросмотр и фиксация).
 	GuipElementDesignV6 designV6;
@@ -295,10 +389,10 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDe
 	designV6.previewState = (UINT8)design.previewState;
 	if (design.locked != 0)
 		designV6.flags |= kGuipDesignFlagLocked;
-	file.Write(&designV6, sizeof(designV6));
+	buf.Put(designV6);
 
 	// 2c) v7: имя элемента (UTF-8).
-	if (!WriteUtf8String(file, elem.GetElementName()))
+	if (!buf.PutUtf8(elem.GetElementName()))
 		return FALSE;
 
 	// 2d) v10: граница и форма (btnbordercolor_*, corner_radius, border_width).
@@ -309,7 +403,7 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDe
 	border.bordercolor_act = elem.GetBorderColorAct();
 	border.corner_radius = elem.GetCornerRadius();
 	border.border_width = elem.GetBorderWidth();
-	file.Write(&border, sizeof(border));
+	buf.Put(border);
 
 	// 2e) v11: funcs.* и имена кастомных обработчиков.
 	GuipElementFuncsV11 funcs;
@@ -317,30 +411,30 @@ static BOOL WriteElementV3(CFile& file, const GuElement& elem, const GuElementDe
 	funcs.call_process = (UINT8)elem.GetCallProcess();
 	funcs.call_press = (UINT8)elem.GetCallPress();
 	funcs.call_longpress = (UINT8)elem.GetCallLongpress();
-	file.Write(&funcs, sizeof(funcs));
-	if (!WriteUtf8String(file, elem.GetCustomCallPaintName()))
+	buf.Put(funcs);
+	if (!buf.PutUtf8(elem.GetCustomCallPaintName()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetCustomCallProcessName()))
+	if (!buf.PutUtf8(elem.GetCustomCallProcessName()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetCustomCallPressName()))
+	if (!buf.PutUtf8(elem.GetCustomCallPressName()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetCustomCallLongpressName()))
+	if (!buf.PutUtf8(elem.GetCustomCallLongpressName()))
 		return FALSE;
 
 	// 2f) v12: childscreen — имя экрана проекта (UTF-8, пусто → NULL).
-	if (!WriteUtf8String(file, elem.GetChildScreenName()))
+	if (!buf.PutUtf8(elem.GetChildScreenName()))
 		return FALSE;
 
 	// 3) Строки: текст и BMP-фоны по состояниям (порядок важен при чтении).
-	if (!WriteUtf8String(file, elem.GetTextUtf8()))
+	if (!buf.PutUtf8(elem.GetTextUtf8()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetBgImageEn()))
+	if (!buf.PutUtf8(elem.GetBgImageEn()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetBgImagePress()))
+	if (!buf.PutUtf8(elem.GetBgImagePress()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetBgImageDis()))
+	if (!buf.PutUtf8(elem.GetBgImageDis()))
 		return FALSE;
-	if (!WriteUtf8String(file, elem.GetBgImageAct()))
+	if (!buf.PutUtf8(elem.GetBgImageAct()))
 		return FALSE;
 	return TRUE;
 }
@@ -463,7 +557,7 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, Gu
 		elem.SetChildScreenName(childScreen);
 	}
 
-	// 3) Строки в том же порядке, в каком их пишет WriteElementV3.
+	// 3) Строки в том же порядке, в каком их пишет PutElementV3.
 	CString text;
 	CString bgEn, bgPress, bgDis, bgAct;
 	if (!ReadUtf8String(file, text))
@@ -493,37 +587,9 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, Gu
 	return TRUE;
 }
 
-// Записать строку в UTF-8 с префиксом длины (UINT16, байт).
-// Пустая строка пишется как один UINT16 = 0.
-// Возвращает FALSE, если строка длиннее 65535 байт или конвертация не удалась.
-static BOOL WriteUtf8String(CFile& file, const CString& text)
-{
-	const int wideLen = text.GetLength();
-	if (wideLen == 0)
-	{
-		const UINT16 zero = 0;
-		file.Write(&zero, sizeof(zero));
-		return TRUE;
-	}
-	// Сначала узнаём длину в байтах UTF-8, затем конвертируем в буфер.
-	const int byteLen = WideCharToMultiByte(CP_UTF8, 0, (LPCWSTR)(LPCTSTR)text, wideLen, NULL, 0, NULL, NULL);
-	if (byteLen <= 0)
-		return FALSE;
-	if (byteLen > 0xFFFF)
-		return FALSE;	// длина поля — UINT16
-	const UINT16 lenField = (UINT16)byteLen;
-	file.Write(&lenField, sizeof(lenField));
-	CArray<char, char> utf8;
-	utf8.SetSize(byteLen);
-	const int written = WideCharToMultiByte(CP_UTF8, 0, (LPCWSTR)(LPCTSTR)text, wideLen, utf8.GetData(), byteLen, NULL, NULL);
-	if (written != byteLen)
-		return FALSE;
-	file.Write(utf8.GetData(), byteLen);
-	return TRUE;
-}
-
 // Прочитать UTF-8 строку с префиксом длины (UINT16, байт) в CString.
-// Возвращает FALSE при нехватке данных или некорректном UTF-8.
+// Возвращает FALSE при нехватке данных или некорректном UTF-8 (P2.17):
+// битая последовательность отвергается, а не превращается молча в «?».
 static BOOL ReadUtf8String(CFile& file, CString& outText)
 {
 	UINT16 byteLen = 0;
@@ -534,25 +600,178 @@ static BOOL ReadUtf8String(CFile& file, CString& outText)
 		outText.Empty();
 		return TRUE;
 	}
+
+	// Защита от испорченной длины: строка не должна выходить за конец файла
+	// (иначе CFile::Read вернёт меньше байт, но лучше проверить это заранее).
+	const ULONGLONG pos = file.GetPosition();
+	const ULONGLONG length = file.GetLength();
+	if (pos > length || (ULONGLONG)byteLen > length - pos)
+		return FALSE;
+
 	CArray<char, char> utf8;
 	utf8.SetSize(byteLen);
 	if (file.Read(utf8.GetData(), byteLen) != byteLen)
 		return FALSE;
+
 	// Двухпроходная конвертация UTF-8 → UTF-16.
-	const int wideLen = MultiByteToWideChar(CP_UTF8, 0, utf8.GetData(), byteLen, NULL, 0);
+	// MB_ERR_INVALID_CHARS: некорректный UTF-8 — это ошибка файла, а не «?» в тексте.
+	const int wideLen = MultiByteToWideChar(
+		CP_UTF8, MB_ERR_INVALID_CHARS, utf8.GetData(), byteLen, NULL, 0);
 	if (wideLen <= 0)
 		return FALSE;
 	CArray<WCHAR, WCHAR> wide;
 	wide.SetSize(wideLen);
-	MultiByteToWideChar(CP_UTF8, 0, utf8.GetData(), byteLen, wide.GetData(), wideLen);
+	const int converted = MultiByteToWideChar(
+		CP_UTF8, MB_ERR_INVALID_CHARS, utf8.GetData(), byteLen, wide.GetData(), wideLen);
+	if (converted != wideLen)
+		return FALSE;
+
+	// Встроенный нуль: CString(wide, len) сохранит его внутри, и такая строка
+	// дальше ведёт себя неочевидно (сравнения, вывод, длины видимой части).
+	// Для .guip это признак битого файла — отвергаем.
+	for (int i = 0; i < wideLen; ++i)
+	{
+		if (wide[i] == 0)
+			return FALSE;
+	}
+
 	outText = CString(wide.GetData(), wideLen);
 	return TRUE;
 }
 
-// Сохранить проект в файл .guip (версия kGuipFormatVersion = 5).
-// Возвращает TRUE, если файл записан полностью.
-BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
+// Проверить одну строку на предел длины формата (P2.18).
+// value — проверяемая строка; fieldName — название поля для сообщения;
+// objectPath — «экран "X"» / «экран "X", элемент "Y"»;
+// errorText — выходное описание проблемы (заполняется только при ошибке).
+// Возвращает TRUE, если строку можно записать; FALSE — слишком длинная/битая.
+static BOOL CheckGuipStringLength(const CString& value, LPCTSTR fieldName,
+	const CString& objectPath, CString& errorText)
 {
+	const int byteLen = GuipUtf8ByteLength(value);
+	if (byteLen >= 0 && byteLen <= kGuipMaxUtf8StringBytes)
+		return TRUE;
+	if (byteLen < 0)
+	{
+		errorText.Format(
+			_T("Строка «%s» (%s) не может быть сохранена: текст не является корректным UTF-16.\n")
+			_T("Проверьте строку и введите её заново."),
+			fieldName, (LPCTSTR)objectPath);
+		return FALSE;
+	}
+	// Причина — не «нет прав/места», а конкретное поле: показываем байты и путь объекта,
+	// чтобы пользователь знал, где сократить текст (P2.18).
+	errorText.Format(
+		_T("Строка «%s» (%s) слишком длинная: %d байт UTF-8 при пределе %d.\n\n")
+		_T(".guip хранит длину строки в 16 битах (UINT16), поэтому такой текст не сохранится.\n")
+		_T("Сократите строку минимум на %d байт и повторите сохранение."),
+		fieldName, (LPCTSTR)objectPath, byteLen, kGuipMaxUtf8StringBytes,
+		byteLen - kGuipMaxUtf8StringBytes);
+	return FALSE;
+}
+
+// Путь объекта для сообщений валидации: «экран "X"».
+static CString GuipObjectPath(const CString& screenName)
+{
+	CString path;
+	path.Format(_T("экран «%s»"), (LPCTSTR)screenName);
+	return path;
+}
+
+// Путь объекта для сообщений валидации: «экран "X", элемент "Y"».
+static CString GuipObjectPath(const CString& screenName, const CString& elementName)
+{
+	CString path;
+	path.Format(_T("экран «%s», элемент «%s»"), (LPCTSTR)screenName, (LPCTSTR)elementName);
+	return path;
+}
+
+// Скопировать найденную при проверке ошибку наружу и вернуть FALSE.
+// Общий хвост всех проверок, чтобы не повторять запись errorText на месте.
+static BOOL FailGuipValidation(const CString& errorText, CString* outError)
+{
+	if (outError != NULL)
+		*outError = errorText;
+	return FALSE;
+}
+
+// Проверить все строки, которые PutUtf8 пишет в .guip (P2.18).
+// Порядок проверок повторяет порядок записи файла: сообщение указывает
+// на первый проблемный объект. errorText может быть NULL, если текст ошибки
+// нужен только как признак «нельзя сохранить».
+BOOL GuipValidateProjectStrings(const GuProject& project, CString* errorText)
+{
+	if (errorText != NULL)
+		errorText->Empty();
+
+	CString err;	// описание первой найденной проблемы
+	const CString projectPath(_T("проект"));
+
+	// 1) Строки уровня проекта.
+	if (!CheckGuipStringLength(project.GetFontsCatalogPath(),
+		_T("каталог шрифтов"), projectPath, err))
+		return FailGuipValidation(err, errorText);
+
+	// 2) Экраны: имя и все текстовые поля блока экрана.
+	for (size_t si = 0; si < project.GetScreenCount(); ++si)
+	{
+		const GuScreen* scr = project.GetScreen(si);
+		if (scr == NULL)
+			continue;
+		const CString objectPath = GuipObjectPath(scr->GetName());
+		if (!CheckGuipStringLength(scr->GetName(), _T("имя экрана"), objectPath, err)
+			|| !CheckGuipStringLength(scr->GetBgImage(), _T("фон экрана"), objectPath, err)
+			|| !CheckGuipStringLength(scr->GetCustomCallPaintName(),
+				_T("имя функции отрисовки"), objectPath, err)
+			|| !CheckGuipStringLength(scr->GetCustomCallProcessName(),
+				_T("имя функции экрана"), objectPath, err)
+			|| !CheckGuipStringLength(scr->GetPrevScreenName(),
+				_T("род. экран"), objectPath, err)
+			|| !CheckGuipStringLength(scr->GetDesignUnderlayPath(),
+				_T("подложка"), objectPath, err))
+			return FailGuipValidation(err, errorText);
+
+		// 3) Элементы экрана.
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			const GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			const CString elemPath = GuipObjectPath(scr->GetName(), elem->GetElementName());
+			if (!CheckGuipStringLength(elem->GetElementName(),
+					_T("имя элемента"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetCustomCallPaintName(),
+					_T("имя функции отрисовки"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetCustomCallProcessName(),
+					_T("имя функции обработки"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetCustomCallPressName(),
+					_T("имя функции нажатия"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetCustomCallLongpressName(),
+					_T("имя функции удержания"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetChildScreenName(),
+					_T("дочерний экран"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetTextUtf8(),
+					_T("Значение"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetBgImageEn(),
+					_T("изображение Enabled"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetBgImagePress(),
+					_T("изображение Pressed"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetBgImageDis(),
+					_T("изображение Disabled"), elemPath, err)
+				|| !CheckGuipStringLength(elem->GetBgImageAct(),
+					_T("изображение Active"), elemPath, err))
+				return FailGuipValidation(err, errorText);
+		}
+	}
+	return TRUE;
+}
+
+// Собрать образ файла .guip в памяти: заголовок и тело целиком.
+// Возвращает FALSE, если модель внутренне противоречива (нет экрана/элемента)
+// или какая-то строка не влезает в UINT16-длину.
+static BOOL BuildGuipImage(const GuProject& project, std::vector<BYTE>& outImage)
+{
+	GuipImageBuilder buf;
+
 	// 1) Заголовок: сигнатура, версия, размер дисплея, число экранов.
 	GuipFileHeader header;
 	memset(&header, 0, sizeof(header));
@@ -566,65 +785,130 @@ BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 	header.screenCount = (UINT32)project.GetScreenCount();
 	header.assetCount = 0;
 	header.directoryOffset = (header.screenCount > 0) ? (UINT32)kGuipHeaderSize : 0;
-
-	CFile file;
-	if (!file.Open(path, CFile::modeCreate | CFile::modeWrite | CFile::shareExclusive))
-		return FALSE;
-
-	file.Write(&header, sizeof(header));
+	buf.Put(header);
 
 	// 2) Тело: активный экран, настройки сетки, затем экраны с элементами.
 	if (header.screenCount > 0)
 	{
 		const UINT32 activeIndex = (UINT32)project.GetActiveScreenIndex();
-		file.Write(&activeIndex, sizeof(activeIndex));
+		buf.Put(activeIndex);
 
 		// Настройки редактора: шаг сетки и флаги (в файл как UINT16 0/1).
 		const UINT16 gridSize = (UINT16)project.GetGridSize();
 		const UINT16 gridSnap = project.IsGridSnapEnabled() ? 1 : 0;
 		const UINT16 gridVisible = project.IsGridVisible() ? 1 : 0;
-		file.Write(&gridSize, sizeof(gridSize));
-		file.Write(&gridSnap, sizeof(gridSnap));
-		file.Write(&gridVisible, sizeof(gridVisible));
+		buf.Put(gridSize);
+		buf.Put(gridSnap);
+		buf.Put(gridVisible);
 
-		if (!WriteProjectConfigV14(file, project.GetTguiConfig()))
-			return FALSE;
+		PutProjectConfigV14(buf, project.GetTguiConfig());
 
-		if (!WriteUtf8String(file, project.GetFontsCatalogPath()))
+		if (!buf.PutUtf8(project.GetFontsCatalogPath()))
 			return FALSE;
 
 		for (UINT32 s = 0; s < header.screenCount; ++s)
 		{
-			const GuScreen* scr = project.GetScreen(s);
+			const GuScreen* scr = project.GetScreen((size_t)s);
 			if (scr == NULL)
 				return FALSE;
 			// Имя экрана (UTF-8) и количество элементов.
-			if (!WriteUtf8String(file, scr->GetName()))
+			if (!buf.PutUtf8(scr->GetName()))
 				return FALSE;
-			if (!WriteScreenBlock(file, *scr))
+			if (!PutScreenBlock(buf, *scr))
 				return FALSE;
 
 			const UINT32 elemCount = (UINT32)scr->GetElementCount();
-			file.Write(&elemCount, sizeof(elemCount));
+			buf.Put(elemCount);
 			for (UINT32 e = 0; e < elemCount; ++e)
 			{
-				const GuElement* elem = scr->GetElement(e);
+				const GuElement* elem = scr->GetElement((size_t)e);
 				if (elem == NULL)
 					return FALSE;
-				if (!WriteElementV3(file, *elem, scr->GetElementDesignData(e)))
+				if (!PutElementV3(buf, *elem, scr->GetElementDesignData((size_t)e)))
 					return FALSE;
 			}
 		}
 	}
 
-	file.Close();
+	outImage.clear();
+	buf.MoveTo(outImage);
 	return TRUE;
 }
 
-// Загрузить проект из файла .guip. Понимает v1..v15.
-// Возвращает TRUE при успехе; при любой ошибке — FALSE (проект может быть частично изменён).
-BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
+// Сохранить проект в файл .guip (версия kGuipFormatVersion).
+//
+// Запись атомарная (fixes.md P0.2): данные сначала целиком собираются в памяти,
+// затем пишутся в файл "<path>.tmp", и только после успешной записи временный
+// файл подменяет целевой через MoveFileEx. Поэтому:
+//   - прежняя версия проекта не уничтожается при сбое посреди записи;
+//   - ошибки подготовки данных (длинная строка) не трогают файл на диске;
+//   - CFileException (нет места, файл занят) не выходит наружу.
+// Возвращает TRUE, если файл записан и успешно подменён.
+BOOL GuipSaveFile(const GuProject& project, LPCTSTR path)
 {
+	if (path == NULL || path[0] == 0)
+		return FALSE;
+
+	// 1) Образ файла целиком в памяти (одна запись на диск — перф. 2.6).
+	std::vector<BYTE> image;
+	if (!BuildGuipImage(project, image))
+		return FALSE;
+
+	// 2) Временный файл рядом с целевым (та же папка/том — залог атомарного MoveFileEx).
+	CString tmpPath = path;
+	tmpPath += _T(".tmp");
+
+	try
+	{
+		CFile file;
+		file.Open(tmpPath, CFile::modeCreate | CFile::modeWrite | CFile::shareExclusive);
+		if (!image.empty())
+			file.Write(&image[0], (UINT)image.size());
+		file.Close();
+	}
+	catch (CFileException* e)
+	{
+		// Дисковая ошибка: временный файл не нужен, целевой не тронут.
+		e->Delete();
+		::DeleteFile(tmpPath);
+		return FALSE;
+	}
+
+	// 3) Атомарная подмена: старый .guip заменяется только целиком записанным новым.
+	if (!::MoveFileEx(tmpPath, path, MOVEFILE_REPLACE_EXISTING))
+	{
+		::DeleteFile(tmpPath);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+// Найти исправленное имя экрана по имени, прочитанному из .guip (fixes.md P2.10).
+// orig/applied — параллельные списки имён экранов (как в файле / после GuIdentifierSanitize).
+// Если имя не найдено (ссылка в никуда), возвращается исходная строка: поведение
+// не меняется, а диагностику «висячих» ссылок сделает export E5.
+static CString ResolveLoadedScreenName(
+	const std::vector<CString>& orig,
+	const std::vector<CString>& applied,
+	const CString& nameFromFile)
+{
+	for (size_t i = 0; i < orig.size() && i < applied.size(); ++i)
+	{
+		if (orig[i] == nameFromFile)
+			return applied[i];
+	}
+	return nameFromFile;
+}
+
+// Загрузить проект из файла .guip. Понимает v1..kGuipFormatVersion (актуальная запись — она же).
+// normalizedNameCount (может быть NULL) — количество имён, исправленных до политики
+// C-идентификаторов (fixes.md P2.10).
+// Возвращает TRUE при успехе; при любой ошибке — FALSE (проект может быть частично изменён).
+BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
+{
+	if (normalizedNameCount != NULL)
+		*normalizedNameCount = 0;
+
 	CFile file;
 	if (!file.Open(path, CFile::modeRead | CFile::shareDenyWrite))
 		return FALSE;
@@ -716,14 +1000,27 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 	// 3) Экраны: имя, количество элементов, сами элементы.
 	std::vector<GuScreen> screens;
 	screens.reserve(header.screenCount);
+	// Имена экранов — идентификаторы C (fixes.md P2.10). Храним исходные имена из файла
+	// и исправленные параллельно, чтобы после чтения всех экранов правильно обновить
+	// ссылки prevscreen/childscreen (ссылка разрешается по исходному имени экрана).
+	std::vector<CString> loadedOrigNames;	// имена экранов ровно как в файле
+	std::vector<CString> loadedScreenNames;	// уже занятые/исправленные имена (для уникальности)
+	int normalizedCount = 0;
 
 	for (UINT32 s = 0; s < header.screenCount; ++s)
 	{
 		GuScreen scr;
-		CString name;
-		if (!ReadUtf8String(file, name))
+		CString loadedName;
+		if (!ReadUtf8String(file, loadedName))
 			return FALSE;
-		scr.SetName(name);
+		// Транслитерация/замена недопустимых символов + уникальность среди уже прочитанных.
+		const CString appliedName = GuIdentifierMakeUnique(
+			GuIdentifierSanitize(loadedName, _T("Screen")), loadedScreenNames);
+		if (appliedName != loadedName)
+			++normalizedCount;
+		loadedOrigNames.push_back(loadedName);
+		loadedScreenNames.push_back(appliedName);
+		scr.SetName(appliedName);
 		if (!ReadScreenBody(file, header.formatVersion, scr))
 			return FALSE;
 
@@ -740,15 +1037,49 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path)
 			if (!ReadElementBody(file, header.formatVersion, *elem, scr.GetElementDesignData(idx)))
 				return FALSE;
 			if (header.formatVersion < 7 || elem->GetElementName().IsEmpty())
+			{
+				// Старый формат: имена не хранились — выдаём element_N (это не «исправление»).
 				elem->SetElementName(scr.AllocateDefaultElementName());
+			}
 			else
-				elem->SetElementName(scr.MakeUniqueElementName(elem->GetElementName(), idx));
+			{
+				// Имя элемента — идентификатор C и уникально на экране (P2.10).
+				const CString loadedElemName = elem->GetElementName();
+				const CString appliedElemName = scr.MakeUniqueElementName(loadedElemName, idx);
+				if (appliedElemName != loadedElemName)
+					++normalizedCount;
+				elem->SetElementName(appliedElemName);
+			}
 		}
 		screens.push_back(scr);
 	}
 
-	// 4) Применить прочитанные экраны (внутри проверится активный индекс).
+	// 4) Ссылки по имени (prevscreen/childscreen) → исправленные имена экранов.
+	//    Только после чтения ВСЕХ экранов: ссылка может указывать на любой из них,
+	//    а разрешаем её по ИСХОДНОМУ имени — так неоднозначности «новое имя совпало
+	//    со старым» не возникает.
+	for (size_t si = 0; si < screens.size(); ++si)
+	{
+		GuScreen* scr = &screens[si];
+		if (!scr->GetPrevScreenName().IsEmpty())
+		{
+			scr->SetPrevScreenName(ResolveLoadedScreenName(
+				loadedOrigNames, loadedScreenNames, scr->GetPrevScreenName()));
+		}
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL || elem->GetChildScreenName().IsEmpty())
+				continue;
+			elem->SetChildScreenName(ResolveLoadedScreenName(
+				loadedOrigNames, loadedScreenNames, elem->GetChildScreenName()));
+		}
+	}
+
+	// 5) Применить прочитанные экраны (внутри проверится активный индекс).
 	project.AssignScreens(screens, (size_t)activeIndex);
 	file.Close();
+	if (normalizedNameCount != NULL)
+		*normalizedNameCount = normalizedCount;
 	return TRUE;
 }

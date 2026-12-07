@@ -24,7 +24,8 @@ public:
 	GuScreen();
 
 	const CString& GetName() const { return m_name; }
-	// Задать имя экрана (должно быть непустым — проверка в GuProject::SetScreenName).
+	// Задать имя экрана напрямую (проверка политики/уникальности — в GuProject::SetScreenName;
+	// загрузка .guip вызывает SetName после GuIdentifierSanitize).
 	void SetName(const CString& name);
 
 	// --- Поля TG_SCREEN для редактора и export (см. .guip v8) ---
@@ -100,21 +101,26 @@ public:
 	// Сброс «Дизайн» для нового элемента: Enabled, не зафиксирован.
 	void ResetElementDesignDefaults(size_t index);
 	// Данные «Дизайн» для сериализации; индекс должен быть валиден.
+	// При индексе вне диапазона константная версия отдаёт статический дефолт
+	// (Enabled, не зафиксирован), неконстантная — «пустышку» экрана (fixes.md P3.25):
+	// в release ASSERT не срабатывает, и без проверки было бы чтение за концом вектора.
 	const GuElementDesignData& GetElementDesignData(size_t index) const;
 	GuElementDesignData& GetElementDesignData(size_t index);
 
 	// Имя элемента: уникальность на экране (для группы «Дизайн» и export).
 	// exceptIndex — индекс, который не учитывается (текущий элемент); (size_t)-1 — ни один.
 	BOOL IsElementNameTaken(const CString& name, size_t exceptIndex) const;
-	// Подобрать свободное имя element_N (N с 1).
+	// Подобрать свободное имя element_N (N с 1) — допустимый идентификатор C.
 	CString AllocateDefaultElementName() const;
-	// Сделать desired уникальным: при коллизии добавляет _1, _2, … к базе desired.
+	// Привести desired к идентификатору C (GuIdentifierSanitize) и сделать уникальным
+	// на экране: при коллизии добавляет _1, _2, … . selfIndex из проверки исключается.
 	CString MakeUniqueElementName(const CString& desired, size_t selfIndex) const;
-	// Записать имя элементу с проверкой уникальности; возвращает итоговую строку.
+	// Записать имя элементу с проверкой политики/уникальности; возвращает итоговую строку.
 	CString SetElementNameUnique(size_t index, const CString& desired);
 
 private:
 	// Инвариант: m_elementDesign.size() == m_elements.size().
+	// При нарушении «Дизайн» самовосстанавливается (resize), а не только ASSERT.
 	void EnsureDesignSizeSync();
 
 	CString m_name;							// имя экрана (UTF-16 в памяти, UTF-8 в .guip)
@@ -132,4 +138,7 @@ private:
 	BOOL    m_designUnderlayDisabled;		// не рисовать подложку
 	std::vector<GuElement> m_elements;		// элементы экрана в порядке отрисовки
 	std::vector<GuElementDesignData> m_elementDesign;	// «Дизайн» по индексу элемента
+	// Приёмник записи GetElementDesignData() для индекса вне диапазона: вектор
+	// остаётся нетронутым, «пустышка» живёт на экране (fixes.md P3.25).
+	GuElementDesignData m_designFallback;
 };

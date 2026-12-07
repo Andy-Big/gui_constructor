@@ -184,6 +184,7 @@
     <ClInclude Include="model\GuElementBgBmp.h" />
     <ClInclude Include="model\GuScreen.h" />
     <ClInclude Include="model\GuTypes.h" />
+    <ClInclude Include="model\GuIdentifier.h" />
     <ClInclude Include="model\GuipFormat.h" />
     <ClInclude Include="model\GuipFile.h" />
     <ClInclude Include="model\GuProject.h" />
@@ -194,6 +195,7 @@
     <ClInclude Include="model\GuLcdUiFontParser.h" />
     <ClInclude Include="view\GuLcdUiText.h" />
     <ClInclude Include="view\GuLogicalPixelDraw.h" />
+    <ClInclude Include="view\GuLogicalSurface.h" />
     <ClInclude Include="view\DesignHostWnd.h" />
     <ClInclude Include="model\GuTguiConfig.h" />
     <ClInclude Include="view\GuProjectTreeCtrl.h" />
@@ -216,6 +218,7 @@
     <ClCompile Include="model\GuElementBgBmp.cpp" />
     <ClCompile Include="model\GuScreen.cpp" />
     <ClCompile Include="model\GuTypes.cpp" />
+    <ClCompile Include="model\GuIdentifier.cpp" />
     <ClCompile Include="model\GuipFile.cpp" />
     <ClCompile Include="model\GuProject.cpp" />
     <ClCompile Include="model\GuProjectPath.cpp" />
@@ -225,6 +228,7 @@
     <ClCompile Include="model\GuLcdUiFontParser.cpp" />
     <ClCompile Include="view\GuLcdUiText.cpp" />
     <ClCompile Include="view\GuLogicalPixelDraw.cpp" />
+    <ClCompile Include="view\GuLogicalSurface.cpp" />
     <ClCompile Include="view\DesignHostWnd.cpp" />
     <ClCompile Include="model\GuTguiConfig.cpp" />
     <ClCompile Include="view\GuProjectTreeCtrl.cpp" />

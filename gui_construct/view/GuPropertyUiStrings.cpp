@@ -90,13 +90,13 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 	case GuPropUi_DesignElementName:
 		return _T("Имя");
 	case GuPropUi_DesignElementNameDesc:
-		return _T("Уникально на экране; для export в C/C++");
+		return _T("Идентификатор C: [A-Za-z_][A-Za-z0-9_]*; уникален на экране");
 	case GuPropUi_ScreenGroup:
 		return _T("Экран");
 	case GuPropUi_ScreenName:
 		return _T("Имя");
 	case GuPropUi_ScreenNameDesc:
-		return _T("Отображается в списке экранов; для export в C/C++");
+		return _T("Идентификатор C: [A-Za-z_][A-Za-z0-9_]*; уникален; для export");
 	case GuPropUi_ScreenTextColor:
 		return _T("Цвет текста");
 	case GuPropUi_ScreenBackColor:

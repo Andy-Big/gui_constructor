@@ -79,5 +79,7 @@ protected:
 	static LPCTSTR GuipFileFilter();
 	// Загрузить .guip и обновить UI; при успехе — добавить путь в список MRU.
 	BOOL OpenProjectFile(LPCTSTR path);
+	// Показать причину неудачи сохранения из GuProject::GetLastSaveError() (P2.18).
+	void ReportSaveFailure();
 
 };

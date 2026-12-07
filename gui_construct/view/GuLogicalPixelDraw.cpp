@@ -1,7 +1,8 @@
-// GuLogicalPixelDraw.cpp : превью геометрии элемента попиксельно в координатах дисплея проекта.
+﻿// GuLogicalPixelDraw.cpp : превью геометрии элемента в логическом растре дисплея.
 
 #include "stdafx.h"
 #include "GuLogicalPixelDraw.h"
+#include "GuLogicalSurface.h"
 #include "../model/GuTypes.h"
 #include "../model/GuElementBgBmp.h"
 #include "../model/GuRgb565.h"
@@ -75,32 +76,18 @@ static COLORREF TransparencyCheckerColorAt(int lx, int ly)
 } // namespace
 
 void GuFillLogicalPixel(
-	CDC& dc,
-	int deviceOriginLeft,
-	int deviceOriginTop,
-	int zoomPercent,
+	GuLogicalSurface& surface,
 	int lx,
 	int ly,
 	COLORREF color)
 {
-	if (zoomPercent < 1)
-		zoomPercent = 1;
-	const int x0 = deviceOriginLeft + MulDiv(lx, zoomPercent, 100);
-	const int y0 = deviceOriginTop + MulDiv(ly, zoomPercent, 100);
-	const int x1 = deviceOriginLeft + MulDiv(lx + 1, zoomPercent, 100);
-	const int y1 = deviceOriginTop + MulDiv(ly + 1, zoomPercent, 100);
-	const int w = x1 - x0;
-	const int h = y1 - y0;
-	if (w <= 0 || h <= 0)
-		return;
-	dc.FillSolidRect(x0, y0, w, h, color);
+	// Растр сам отсекает пиксели за пределами дисплея: на TFT их физически нет,
+	// поэтому в кадр они попадать не должны (как и раньше — заливка вне клипа).
+	surface.FillPixel(lx, ly, color);
 }
 
 void GuDrawRoundRectFillBorderLogical(
-	CDC& dc,
-	int deviceOriginLeft,
-	int deviceOriginTop,
-	int zoomPercent,
+	GuLogicalSurface& surface,
 	const GuRect& outerLogical,
 	int cornerRadiusLogical,
 	int borderWidthLogical,
@@ -127,12 +114,28 @@ void GuDrawRoundRectFillBorderLogical(
 		&& ((int)inner.right >= (int)inner.left)
 		&& ((int)inner.bottom >= (int)inner.top);
 
+	// Пиксели строки объединяются в горизонтальные пробеги одинакового цвета:
+	// у заливки/рамки это один-два длинных пробега, у шахматки — по 4 px.
+	// Условие попадания в скругление (PointInRoundRectInclusive) остаётся
+	// попиксельным, поэтому внешний вид совпадает с прежней GDI-версией 1:1.
 	for (int y = top; y <= bottom; ++y)
 	{
+		int runLeft = 0;			// начало текущего пробега (логический X)
+		COLORREF runColor = 0;		// цвет текущего пробега
+		BOOL runActive = FALSE;		// TRUE — пробег начат
+
 		for (int x = left; x <= right; ++x)
 		{
 			if (!PointInRoundRectInclusive(x, y, left, top, right, bottom, cornerRadiusLogical))
+			{
+				// Скругление вырезало пиксель — текущий пробег заканчивается.
+				if (runActive)
+				{
+					surface.FillRun(runLeft, y, x - runLeft, runColor);
+					runActive = FALSE;
+				}
 				continue;
+			}
 
 			COLORREF cr = fillColor;
 			if (borderWidthLogical > 0)
@@ -153,24 +156,36 @@ void GuDrawRoundRectFillBorderLogical(
 			else if (fillPattern == GuLogicalFill_TransparencyChecker)
 				cr = TransparencyCheckerColorAt(x, y);
 
-			GuFillLogicalPixel(dc, deviceOriginLeft, deviceOriginTop, zoomPercent, x, y, cr);
+			if (!runActive)
+			{
+				runLeft = x;
+				runColor = cr;
+				runActive = TRUE;
+			}
+			else if (cr != runColor)
+			{
+				surface.FillRun(runLeft, y, x - runLeft, runColor);
+				runLeft = x;
+				runColor = cr;
+			}
 		}
+
+		if (runActive)
+			surface.FillRun(runLeft, y, right - runLeft + 1, runColor);
 	}
 }
 
 void GuDrawElementBgBmpLogical(
-	CDC& dc,
-	int deviceOriginLeft,
-	int deviceOriginTop,
-	int zoomPercent,
+	GuLogicalSurface& surface,
 	int anchorLeftLogical,
 	int anchorTopLogical,
-	const GuElementBgBmp& bmp,
-	int displayWidthLogical,
-	int displayHeightLogical)
+	const GuElementBgBmp& bmp)
 {
 	if (!bmp.IsLoaded())
 		return;
+
+	const int displayWidthLogical = surface.GetWidth();
+	const int displayHeightLogical = surface.GetHeight();
 	if (displayWidthLogical < 1 || displayHeightLogical < 1)
 		return;
 
@@ -188,7 +203,7 @@ void GuDrawElementBgBmpLogical(
 				continue;
 			const UINT16 rgb565 = bmp.GetPixel(x, y);
 			const COLORREF cr = GuRgb565ToColorRef(rgb565);
-			GuFillLogicalPixel(dc, deviceOriginLeft, deviceOriginTop, zoomPercent, lx, ly, cr);
+			surface.FillPixel(lx, ly, cr);
 		}
 	}
 }

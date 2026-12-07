@@ -8,6 +8,7 @@
 #include "GuTypes.h"
 #include "GuElement.h"
 #include "GuElementBgBmp.h"
+#include "GuIdentifier.h"
 
 // Единственный проект приложения (синглтон на уровне модуля).
 static GuProject g_guProject;
@@ -47,6 +48,7 @@ void GuProject::SetDefaults()
 	m_fontCatalogLoaded = FALSE;
 	m_fontCatalogMissingWarn = FALSE;
 	m_fontsCatalogResolvedAbs.Empty();
+	m_nameNormalizeCount = 0;
 	m_tguiConfig.ApplyFirmwareDefaults();
 	EnsureDefaultScreen();
 }
@@ -82,26 +84,75 @@ void GuProject::SetGridVisible(BOOL visible)
 	m_gridVisible = visible;
 }
 
-// Найти минимальное свободное имя "Screen_N" (перебор до 10000 — практический предел).
+// Найти минимальное свободное имя "Screen_N".
+//
+// Граница перебора — count + 1 (принцип Дирихле): имён Screen_N по одному на
+// номер, а экранов count, поэтому среди номеров 1..count+1 хотя бы один свободен,
+// даже если часть экранов переименована в произвольные имена (fixes.md P3.25).
+// Раньше перебор шёл до 10000 и после лимита возвращал «Screen_1» — возможный
+// дубликат; теперь результат всегда уникален.
 CString GuProject::MakeDefaultScreenName() const
 {
-	for (UINT n = 1; n < 10000; ++n)
+	const size_t count = m_screens.size();
+	for (size_t n = 1; n <= count + 1; ++n)
 	{
 		CString candidate;
-		candidate.Format(_T("Screen_%u"), n);
-		BOOL used = FALSE;
-		for (size_t i = 0; i < m_screens.size(); ++i)
-		{
-			if (m_screens[i].GetName() == candidate)
-			{
-				used = TRUE;
-				break;
-			}
-		}
-		if (!used)
+		candidate.Format(_T("Screen_%u"), (unsigned)n);
+		if (!IsScreenNameTaken(candidate, (size_t)-1))
 			return candidate;
 	}
-	return _T("Screen_1");
+	return _T("Screen_1");	// недостижимо: граница перебора гарантирует свободное имя
+}
+
+// TRUE — имя занято другим экраном (exceptIndex не учитывается).
+BOOL GuProject::IsScreenNameTaken(const CString& name, size_t exceptIndex) const
+{
+	if (name.IsEmpty())
+		return FALSE;
+	for (size_t i = 0; i < m_screens.size(); ++i)
+	{
+		if (i == exceptIndex)
+			continue;
+		if (m_screens[i].GetName() == name)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// Подсчитать ссылки других объектов на экран index (fixes.md P2.16).
+// prevScreenRefs — количество экранов, у которых prevscreen совпадает с именем
+// экрана index; childScreenRefs — количество элементов (на любых экранах), у которых
+// childscreen совпадает с этим именем. Элементы самого удаляемого экрана не считаются:
+// они удаляются вместе с ним. Индекс вне диапазона — оба счётчика 0.
+void GuProject::CountScreenReferences(size_t index, int& prevScreenRefs, int& childScreenRefs) const
+{
+	prevScreenRefs = 0;
+	childScreenRefs = 0;
+	if (index >= m_screens.size())
+		return;
+
+	// Экран без имени не может быть целью ссылки (prevscreen/childscreen пустые).
+	const CString name = m_screens[index].GetName();
+	if (name.IsEmpty())
+		return;
+
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		// Собственные ссылки удаляемого экрана на себя исчезнут вместе с ним.
+		if (si == index)
+			continue;
+
+		const GuScreen& scr = m_screens[si];
+		if (scr.GetPrevScreenName() == name)
+			++prevScreenRefs;
+
+		for (size_t ei = 0; ei < scr.GetElementCount(); ++ei)
+		{
+			const GuElement* elem = scr.GetElement(ei);
+			if (elem != NULL && elem->GetChildScreenName() == name)
+				++childScreenRefs;
+		}
+	}
 }
 
 // Заменить TG_SCREEN::prevscreen у всех экранов (точное совпадение имени).
@@ -142,22 +193,72 @@ void GuProject::SyncChildScreenReferencesAfterRename(const CString& oldName, con
 	}
 }
 
-// Переименовать экран: пустое имя и несуществующий индекс отклоняются.
-BOOL GuProject::SetScreenName(size_t index, const CString& name)
+// Обнулить ссылки на удалённый экран по имени (fixes.md P2.16).
+// Вызывается из DeleteScreen после erase: экрана больше нет, поэтому prevscreen
+// других экранов и childscreen элементов, указывавшие на его имя, сбрасываются в
+// пустую строку (в export tgui это NULL / отсутствующий экран). Иначе в generated-коде
+// E5 осталась бы ссылка на несуществующий tguiScreen*.
+// screenName — имя удалённого экрана (UTF-8-строка в модели); пустое — ничего не делаем.
+void GuProject::ClearScreenReferences(const CString& screenName)
+{
+	if (screenName.IsEmpty())
+		return;
+
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen* scr = GetScreen(si);
+		if (scr == NULL)
+			continue;
+		if (scr->GetPrevScreenName() == screenName)
+			scr->SetPrevScreenName(CString());
+
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			if (elem->GetChildScreenName() == screenName)
+				elem->SetChildScreenName(CString());
+		}
+	}
+}
+
+// Переименовать экран. Имя приводится к политике идентификатора C и уникализируется
+// (fixes.md P2.10): старое «Мой экран» → Moj_ehkran, дубликат получает _1, _2, …
+// Пустое имя и несуществующий индекс отклоняются (возвращается пустая строка).
+CString GuProject::SetScreenName(size_t index, const CString& name)
 {
 	GuScreen* scr = GetScreen(index);
-	if (scr == NULL || name.IsEmpty())
-		return FALSE;
+	if (scr == NULL)
+		return CString();
+
+	CString trimmed = name;
+	trimmed.Trim();
+	if (trimmed.IsEmpty())
+		return CString();
+
+	// Транслитерация/допустимые символы + уникальность среди остальных экранов
+	// (сам переименовываемый экран из проверки исключаем).
+	std::vector<CString> taken;
+	taken.reserve(m_screens.size());
+	for (size_t i = 0; i < m_screens.size(); ++i)
+	{
+		if (i == index)
+			continue;
+		taken.push_back(m_screens[i].GetName());
+	}
+	const CString applied = GuIdentifierMakeUnique(
+		GuIdentifierSanitize(trimmed, _T("Screen")), taken);
 
 	const CString oldName = scr->GetName();
-	if (oldName != name)
+	if (oldName != applied)
 	{
-		scr->SetName(name);
-		SyncChildScreenReferencesAfterRename(oldName, name);
-		SyncPrevScreenReferencesAfterRename(oldName, name);
+		scr->SetName(applied);
+		SyncChildScreenReferencesAfterRename(oldName, applied);
+		SyncPrevScreenReferencesAfterRename(oldName, applied);
 	}
 	SetModified(TRUE);
-	return TRUE;
+	return applied;
 }
 
 // Инвариант проекта: хотя бы один экран и валидный активный индекс.
@@ -294,11 +395,19 @@ BOOL GuProject::DeleteScreen(size_t index)
 	if (m_screens.size() <= 1 || index >= m_screens.size())
 		return FALSE;
 
+	// Имя нужно до erase: после удаления по нему ищутся «висячие» ссылки
+	// prevscreen/childscreen в остальных экранах (fixes.md P2.16).
+	const CString deletedName = m_screens[index].GetName();
+
 	m_screens.erase(m_screens.begin() + (ptrdiff_t)index);
 	if (m_activeScreenIndex > index)
 		--m_activeScreenIndex;
 	else if (m_activeScreenIndex >= m_screens.size())
 		m_activeScreenIndex = m_screens.size() - 1;
+	// Ссылки на удалённый экран в других объектах обнуляем: удалять их вместе с
+	// экраном нельзя (они принадлежат другим экранам/элементам), а оставлять —
+	// значит получить в export ссылку на несуществующий tguiScreen*.
+	ClearScreenReferences(deletedName);
 	// Выделение элемента принадлежало экрану (возможно, удалённому) — сбрасываем.
 	m_selectedElementIndex = -1;
 	m_projectConfigSelected = FALSE;
@@ -624,6 +733,69 @@ static void RebaseAllAssetPathsInProject(
 	}
 }
 
+// Собрать снимок всех строк модели, которые пересчитываются при сохранении:
+// фон и подложка каждого экрана, 4 BMP-фона каждого элемента, каталог шрифтов.
+// Порядок обхода строго совпадает с RestoreAssetPathsFromSnapshot и
+// RebaseAllAssetPathsInProject. Нужен для отката модели, если запись .guip не удалась
+// (fixes.md P0.2: проект не должен «смотреть» в каталог, куда сохранить не смогли).
+static void CollectAssetPathsSnapshot(const GuProject& project, std::vector<CString>& outPaths)
+{
+	outPaths.clear();
+	for (size_t si = 0; si < project.GetScreenCount(); ++si)
+	{
+		const GuScreen* scr = project.GetScreen(si);
+		if (scr == NULL)
+			continue;
+		outPaths.push_back(scr->GetBgImage());
+		outPaths.push_back(scr->GetDesignUnderlayPath());
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			const GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			outPaths.push_back(elem->GetBgImageEn());
+			outPaths.push_back(elem->GetBgImagePress());
+			outPaths.push_back(elem->GetBgImageDis());
+			outPaths.push_back(elem->GetBgImageAct());
+		}
+	}
+	outPaths.push_back(project.GetFontsCatalogPath());
+}
+
+// Вернуть в модель строки путей из снимка CollectAssetPathsSnapshot.
+// Если модель успела измениться по структуре (экранов/элементов больше, чем в снимке),
+// лишние строки молча не восстанавливаются: снимок и модель снимаются в одной операции.
+static void RestoreAssetPathsFromSnapshot(GuProject& project, const std::vector<CString>& inPaths)
+{
+	size_t k = 0;
+	for (size_t si = 0; si < project.GetScreenCount(); ++si)
+	{
+		GuScreen* scr = project.GetScreen(si);
+		if (scr == NULL)
+			continue;
+		if (k < inPaths.size())
+			scr->SetBgImage(inPaths[k++]);
+		if (k < inPaths.size())
+			scr->SetDesignUnderlayPath(inPaths[k++]);
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			if (k < inPaths.size())
+				elem->SetBgImageEn(inPaths[k++]);
+			if (k < inPaths.size())
+				elem->SetBgImagePress(inPaths[k++]);
+			if (k < inPaths.size())
+				elem->SetBgImageDis(inPaths[k++]);
+			if (k < inPaths.size())
+				elem->SetBgImageAct(inPaths[k++]);
+		}
+	}
+	if (k < inPaths.size())
+		project.SetFontsCatalogStoragePath(inPaths[k++]);
+}
+
 CString GuProject::NormalizeAssetPathForStorage(const CString& pathFromUi) const
 {
 	CString rel;
@@ -649,22 +821,69 @@ void GuProject::RelativizeAllAssetPaths()
 }
 
 // Сохранить проект в файл; при успехе запоминаем путь и снимаем флаг «изменён».
+//
+// Порядок важен (fixes.md P0.2): пути к ресурсам пересчитываются на каталог нового
+// .guip ДО записи (в файл они попадают уже относительными), но если запись сорвалась —
+// модель откатывается к снимку, а m_path остаётся прежним. Иначе проект «смотрел» бы
+// в каталог, куда сохранить не удалось.
 BOOL GuProject::SaveToFile(LPCTSTR path)
 {
-	const CString previousGuipPath = m_path;
-	// Первое сохранение / «Сохранить как»: resolve по старому .guip (или exe), store — каталог нового .guip.
-	RebaseAllAssetPathsInProject(*this, previousGuipPath, path);
-	CString catalogPath = m_fontsCatalogPath;
-	RebaseAssetField(previousGuipPath, path, catalogPath);
-	GuPathSanitizeRelativeForStorage(catalogPath);
-	m_fontsCatalogPath = catalogPath;
+	// Каждая попытка начинается с пустой причины: иначе пользователь увидит
+	// сообщение от предыдущего неудачного сохранения.
+	m_lastSaveError.Empty();
+
+	if (path == NULL || path[0] == 0)
+	{
+		m_lastSaveError = _T("Не задан путь файла проекта.");
+		return FALSE;
+	}
+
+	// Куда писать: нормализованный путь .guip (добавляет расширение при необходимости).
 	CString fullGuip;
 	if (!GuPathNormalizeGuipFilePath(path, fullGuip))
 		fullGuip = path;
-	m_path = fullGuip;
-	if (!GuipSaveFile(*this, m_path))
+	if (fullGuip.IsEmpty())
+	{
+		m_lastSaveError = _T("Не удалось определить путь файла проекта.");
 		return FALSE;
+	}
+
+	// P2.18: проверить строки до пересчёта путей и записи. Иначе строка длиннее
+	// предела UINT16 валит PutUtf8, и пользователь видит только «Не удалось
+	// сохранить файл», не зная, какой экран/элемент править.
+	CString validateError;
+	if (!GuipValidateProjectStrings(*this, &validateError))
+	{
+		m_lastSaveError = validateError;
+		return FALSE;
+	}
+
+	// Снимок путей до пересчёта — из него откатываемся при ошибке записи.
+	std::vector<CString> savedAssetPaths;
+	CollectAssetPathsSnapshot(*this, savedAssetPaths);
+
+	// Первое сохранение / «Сохранить как»: resolve по старому .guip (или exe), store — каталог нового .guip.
+	RebaseAllAssetPathsInProject(*this, m_path, fullGuip);
+	CString catalogPath = m_fontsCatalogPath;
+	RebaseAssetField(m_path, fullGuip, catalogPath);
+	GuPathSanitizeRelativeForStorage(catalogPath);
+	m_fontsCatalogPath = catalogPath;
+
+	// Запись атомарная: старый файл не пострадает, при сбое вернём и пути, и m_path.
+	if (!GuipSaveFile(*this, fullGuip))
+	{
+		RestoreAssetPathsFromSnapshot(*this, savedAssetPaths);
+		// Здесь попадают только дисковые причины (нет прав/места, файл занят):
+		// строки уже проверены выше, структура модели — в BuildGuipImage.
+		if (m_lastSaveError.IsEmpty())
+			m_lastSaveError = _T("Не удалось записать файл: нет прав, диск заполнен или файл занят.");
+		return FALSE;
+	}
+
+	m_path = fullGuip;
 	m_modified = FALSE;
+	// Исправленные при загрузке имена уже сохранены — предупреждение сбрасываем.
+	m_nameNormalizeCount = 0;
 	return TRUE;
 }
 
@@ -676,42 +895,50 @@ BOOL GuProject::Save()
 	return SaveToFile(m_path);
 }
 
-// Загрузить проект из файла: сначала обнуляем состояние,
-// чтобы при ошибке не осталось смеси старого и нового.
+// Загрузить проект из файла.
+//
+// Чтение идёт во ВРЕМЕННЫЙ экземпляр GuProject (loaded), а текущий документ меняется
+// только после успешного разбора: битый/неподдерживаемый .guip не обнуляет открытую
+// работу. Раньше состояние сбрасывалось до чтения, и при сбое модель становилась пустой,
+// а дерево/холст/панель свойств оставались от старого проекта (упакованные данные узлов
+// дерева ссылались на несуществующие экраны — «висячий» UI, из которого выбирался
+// только первый экран).
+//
+// path — путь к .guip (NULL/пустая строка — ошибка чтения);
+// возвращает TRUE при успехе, FALSE — файл не прочитан, документ остался прежним.
 BOOL GuProject::LoadFromFile(LPCTSTR path)
 {
-	GuElementBgBmpCache::ClearCache();
-	m_path.Empty();
-	m_modified = FALSE;
-	m_displayWidth = kDefaultDisplayWidth;
-	m_displayHeight = kDefaultDisplayHeight;
-	m_gridSize = kDefaultGridSize;
-	m_gridSnapEnabled = TRUE;
-	m_gridVisible = TRUE;
-	m_screens.clear();
-	m_activeScreenIndex = 0;
-	m_selectedElementIndex = -1;
-	m_fontsCatalogPath.Empty();
-	m_fontCatalog.Clear();
-	m_fontCatalogLoaded = FALSE;
-	m_fontCatalogMissingWarn = FALSE;
-	m_fontsCatalogResolvedAbs.Empty();
+	// Временный проект начинает со значений по умолчанию: если файл не задаёт какое-то
+	// поле (старая версия формата), оно останется дефолтным. Присваивание в *this в конце
+	// безопасно: все члены — CString/std::vector/POD.
+	GuProject loaded;
 
-	// Ошибка чтения — состояние откатывается в значения по умолчанию.
-	if (!GuipLoadFile(*this, path))
-	{
-		SetDefaults();
+	// Ошибка чтения — текущий документ не трогаем вообще (путь, экраны, выделение).
+	int normalizedNameCount = 0;
+	if (!GuipLoadFile(loaded, path, &normalizedNameCount))
 		return FALSE;
-	}
+
+	// Нормализованный путь .guip (добавляет расширение при необходимости) нужен до
+	// RelativizeAllAssetPaths: пути ресурсов считаются относительно каталога файла.
 	CString fullGuip;
 	if (!GuPathNormalizeGuipFilePath(path, fullGuip))
 		fullGuip = path;
-	m_path = fullGuip;
-	m_modified = FALSE;
-	m_selectedElementIndex = -1;
-	EnsureDefaultScreen();
+	loaded.m_path = fullGuip;
+	loaded.m_modified = FALSE;
+	// После загрузки не выделено ничего: ни элемент, ни корень «Настройки GUI»
+	// (иначе property grid мог остаться в режиме TG_CONFIG от прошлого документа).
+	loaded.ClearSelection();
+	loaded.EnsureDefaultScreen();
 	// Старые файлы могли содержать абсолютные пути — приводим к относительным в памяти.
-	RelativizeAllAssetPaths();
+	loaded.RelativizeAllAssetPaths();
+
+	// Переносим прочитанное состояние в текущий документ одним присваиванием: каталог
+	// шрифтов в loaded ещё не загружен (GuipLoadFile задаёт только путь), растры старого
+	// проекта освобождает само присваивание.
+	*this = loaded;
+	// Растры элементов прежнего документа больше не нужны (кэш по абсолютным путям).
+	GuElementBgBmpCache::ClearCache();
+
 	m_fontCatalogMissingWarn = FALSE;
 	if (m_fontsCatalogPath.IsEmpty())
 	{
@@ -720,7 +947,22 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 	}
 	else if (!ReloadFontCatalogFromDisk(TRUE))
 		m_fontCatalogMissingWarn = TRUE;
+
+	// P2.10: старый файл мог содержать имена не по политике C-идентификаторов —
+	// они уже исправлены при чтении, но документ нужно пометить изменённым,
+	// иначе исправления потеряются при закрытии без сохранения.
+	m_nameNormalizeCount = normalizedNameCount;
+	if (m_nameNormalizeCount > 0)
+		m_modified = TRUE;
 	return TRUE;
+}
+
+// Счётчик имён, исправленных при Open (см. GuProject.h).
+int GuProject::ConsumeNameNormalizationWarning()
+{
+	const int count = m_nameNormalizeCount;
+	m_nameNormalizeCount = 0;
+	return count;
 }
 
 void GuProject::RemapOneFontId(GuFont& fontId, const GuFontCatalog& catalog)
@@ -889,12 +1131,24 @@ CString GuProject::GetFontsCatalogResolvedAbsolutePath() const
 	return ResolveAssetPath(m_fontsCatalogPath);
 }
 
+// Текст для комбобокса/ячейки шрифта: подпись из каталога проекта.
+// Id, которого нет в каталоге (мусор из старого .guip или проект с другим
+// каталогом), явно помечается — иначе подпись «id N» не отличить от настоящего
+// шрифта, и «неизвестный шрифт» нигде не виден (fixes.md P3.25).
 CString GuProject::GetFontDisplayName(GuFont fontId) const
 {
 	if (GuFontIsUnset(fontId))
 		return CString(_T("(не задан)"));
 	if (m_fontCatalogLoaded)
+	{
+		if (!m_fontCatalog.ContainsId(fontId))
+		{
+			CString s;
+			s.Format(_T("id %u (нет в каталоге)"), (unsigned)fontId);
+			return s;
+		}
 		return m_fontCatalog.GetDisplayName(fontId);
+	}
 	return GuFontDisplayNameLegacy(fontId);
 }
 

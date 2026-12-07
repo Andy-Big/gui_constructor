@@ -14,7 +14,7 @@
 struct GuipFileHeader
 {
 	char     magic[4];           // 'G','U','I','P' — сигнатура формата
-	UINT16   formatVersion;      // версия формата: 1..16 (см. kGuipFormatVersion)
+	UINT16   formatVersion;      // версия формата: 1..kGuipFormatVersion
 	UINT16   flags;              // зарезервировано, 0
 	UINT16   displayWidth;       // ширина дисплея проекта, px
 	UINT16   displayHeight;      // высота дисплея проекта, px
@@ -206,8 +206,10 @@ static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 
 // Проверить сигнатуру и поддерживаемую версию формата.
 // Возвращает TRUE, если файл можно пытаться читать.
+// Верхняя граница версии берётся из kGuipFormatVersion (P2.17): при выпуске v17
+// достаточно поменять одну константу, литерал в проверке не разъедется с записью.
 inline BOOL GuipHeaderIsValid(const GuipFileHeader& h)
 {
 	return h.magic[0] == 'G' && h.magic[1] == 'U' && h.magic[2] == 'I' && h.magic[3] == 'P'
-		&& (h.formatVersion >= 1 && h.formatVersion <= 16);
+		&& (h.formatVersion >= 1 && h.formatVersion <= (UINT16)kGuipFormatVersion);
 }

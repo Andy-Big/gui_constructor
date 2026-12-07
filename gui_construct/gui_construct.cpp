@@ -65,7 +65,9 @@ BOOL Cgui_constructApp::InitInstance()
 
 	CWinApp::InitInstance();
 
-	GuFileTraceInit();	// smoke-test парсера — в gui_construct_trace.log
+	// Журнал диагностики (smoke-тест парсера в него не входит: отдельный флаг
+	// GU_FONT_PARSER_SMOKE_TEST, по умолчанию выключен — fixes.md P3.25).
+	GuFileTraceInit();
 
 	if (afxShellManager == NULL)
 		afxShellManager = new CShellManager;

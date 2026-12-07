@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include "GuScreen.h"
 #include "GuRgb565.h"
+#include "GuIdentifier.h"
 
 // Дефолты группы «Дизайн» для нового узла.
 GuElementDesignData::GuElementDesignData()
@@ -80,10 +81,21 @@ const GuElement* GuScreen::GetElement(size_t index) const
 	return &m_elements[index];
 }
 
-// Проверка согласованности векторов элементов и «Дизайн» (отладочная страховка).
+// Проверка и САМОВОССТАНОВЛЕНИЕ согласованности векторов элементов и «Дизайн».
+//
+// Штатно размеры совпадают (InsertElement/RemoveElement/MoveElementToSlot правят
+// оба вектора). В release ASSERT ничего не делает, и при нарушенном инварианте
+// обращение к m_elementDesign по индексу элемента читало бы за концом вектора.
+// Поэтому «Дизайн» подгоняется под элементы: не хватает записей — добавляются с
+// дефолтами (Enabled, не зафиксирован), лишние — отбрасываются. Потеря настройки
+// «Дизайн» заметно дешевле порчи памяти при выходе за границу.
 void GuScreen::EnsureDesignSizeSync()
 {
-	ASSERT(m_elementDesign.size() == m_elements.size());
+	if (m_elementDesign.size() == m_elements.size())
+		return;
+	// В отладке обязаны сюда попадать только при настоящей ошибке кода.
+	ASSERT(FALSE);
+	m_elementDesign.resize(m_elements.size());
 }
 
 // Добавить элемент в конец списка (то есть поверх остальных).
@@ -189,14 +201,28 @@ void GuScreen::ResetElementDesignDefaults(size_t index)
 
 const GuElementDesignData& GuScreen::GetElementDesignData(size_t index) const
 {
-	ASSERT(index < m_elementDesign.size());
+	// Индекс приходит из UI/файла, поэтому в release нужна реальная проверка
+	// (ASSERT в release не работает — fixes.md P3.25). При выходе за диапазон
+	// отдаём статический дефолт: Enabled, не зафиксирован, без порчи памяти.
+	if (index >= m_elementDesign.size())
+	{
+		ASSERT(FALSE);
+		static const GuElementDesignData kDefaultDesign;
+		return kDefaultDesign;
+	}
 	return m_elementDesign[index];
 }
 
 GuElementDesignData& GuScreen::GetElementDesignData(size_t index)
 {
-	ASSERT(index < m_elementDesign.size());
-	return m_elementDesign[index];
+	// Сначала восстанавливаем инвариант размера (самовосстановление вместо ASSERT).
+	EnsureDesignSizeSync();
+	if (index < m_elementDesign.size())
+		return m_elementDesign[index];
+	// Запись по неверному индексу девать некуда: отдаём «пустышку» экрана,
+	// чтобы вызывающий не испортил вектор и не вышел за его границу.
+	ASSERT(FALSE);
+	return m_designFallback;
 }
 
 // Проверить, занято ли имя другим элементом на этом экране.
@@ -216,35 +242,45 @@ BOOL GuScreen::IsElementNameTaken(const CString& name, size_t exceptIndex) const
 }
 
 // Сгенерировать свободное имя element_1, element_2, …
+//
+// Перебор ограничен count + 1 элементами, и этого достаточно ГАРАНТИРОВАННО:
+// имён вида element_N существует ровно N вариантов, а элементов на экране count,
+// поэтому среди номеров 1..count+1 хотя бы один не занят (принцип Дирихле).
+// Раньше цикл шёл до 1e6 с проверкой каждого имени по всему списку — O(n²) на
+// массовой вставке (fixes.md P3.25), а после лимита возвращалось «element_1»,
+// возможно уже занятое. Имена могут быть произвольными (переименование), но и
+// тогда занятых номеров не больше count, так что граница остаётся верной.
 CString GuScreen::AllocateDefaultElementName() const
 {
-	for (int n = 1; n < 1000000; ++n)
+	const size_t count = m_elements.size();
+	for (size_t n = 1; n <= count + 1; ++n)
 	{
 		CString cand;
-		cand.Format(_T("element_%d"), n);
+		cand.Format(_T("element_%u"), (unsigned)n);
 		if (!IsElementNameTaken(cand, (size_t)-1))
 			return cand;
 	}
-	return _T("element_1");
+	return _T("element_1");	// недостижимо: граница перебора гарантирует свободное имя
 }
 
-// При конфликте добавляет _1, _2, … к строке desired (после Trim).
+// Привести имя к идентификатору C и сделать уникальным на экране (fixes.md P2.10).
+// Сначала GuIdentifierSanitize (транслитерация кириллицы, '_' вместо недопустимых
+// символов, ключевые слова C), затем суффикс _1, _2, … при коллизии с другим
+// элементом; selfIndex из проверки исключается.
 CString GuScreen::MakeUniqueElementName(const CString& desired, size_t selfIndex) const
 {
-	CString base = desired;
-	base.Trim();
-	if (base.IsEmpty())
-		base = _T("element");
-	if (!IsElementNameTaken(base, selfIndex))
-		return base;
-	for (int n = 1; n < 1000000; ++n)
+	const CString base = GuIdentifierSanitize(desired, _T("element"));
+
+	// Занятые имена других элементов экрана (сам переименовываемый не учитываем).
+	std::vector<CString> taken;
+	taken.reserve(m_elements.size());
+	for (size_t i = 0; i < m_elements.size(); ++i)
 	{
-		CString cand;
-		cand.Format(_T("%s_%d"), (LPCTSTR)base, n);
-		if (!IsElementNameTaken(cand, selfIndex))
-			return cand;
+		if (i == selfIndex)
+			continue;
+		taken.push_back(m_elements[i].GetElementName());
 	}
-	return base;
+	return GuIdentifierMakeUnique(base, taken);
 }
 
 // Установить имя с автоматической уникализацией; возвращает записанное значение.

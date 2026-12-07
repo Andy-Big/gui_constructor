@@ -12,6 +12,7 @@
 #include "view/GuLcdUiText.h"
 #include "MainFrm.h"
 #include "view/DesignHostWnd.h"
+#include "view/GuProjectTreeCtrl.h"	// GuConfirmDeleteScreen — общий диалог удаления экрана
 #include "Resource.h"
 #include "model/GuProject.h"
 #include "view/GuDesignUnderlayDraw.h"
@@ -20,11 +21,28 @@
 #include "model/GuRgb565.h"
 #include "model/GuFileTrace.h"
 #include "view/GuLogicalPixelDraw.h"
+#include "view/GuLogicalSurface.h"
 #include "model/GuElementBgBmp.h"
+#include <vector>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #endif
+
+// Цвет фона холста вокруг дисплея (нейтральный серый). Один и тот же в
+// DrawDesignCanvas, в замороженном кадре и при создании буфера кадра —
+// иначе при обновлении полос на стыке были бы видны разные оттенки.
+static const COLORREF kCanvasBackColor = RGB(160, 160, 160);
+
+// Совпадают ли два логических прямоугольника (TG_RECT inclusive).
+// Нужен, чтобы при drag не перерисовывать полосу, если элемент не сдвинулся
+// ни на один логический пиксель (при малом zoom мышь успевает пройти
+// несколько device-пикселей внутри одного логического).
+static BOOL GuRectSame(const GuRect& a, const GuRect& b)
+{
+	return a.left == b.left && a.top == b.top
+		&& a.right == b.right && a.bottom == b.bottom;
+}
 
 // Конструктор: стартовый зум 200 %, ничего не тащим, панорама в нуле.
 CChildView::CChildView()
@@ -43,11 +61,24 @@ CChildView::CChildView()
 	, m_panX(0)
 	, m_panY(0)
 	, m_middlePanActive(FALSE)
+	, m_frameOldBmp(NULL)
+	, m_frameBits(NULL)
+	, m_frameWidth(0)
+	, m_frameHeight(0)
+	, m_freezeActive(FALSE)
+	, m_freezeOldBmp(NULL)
+	, m_freezeBits(NULL)
+	, m_freezeWidth(0)
+	, m_freezeHeight(0)
 {
 }
 
 CChildView::~CChildView()
 {
+	// Снимок заморозки мог остаться от незавершённого drag разделителя,
+	// постоянный буфер кадра — от последней отрисовки.
+	ReleaseFreezeFrame();
+	ReleaseFrameBuffer();
 }
 
 
@@ -55,6 +86,7 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_WM_PAINT()
 	ON_WM_ERASEBKGND()
 	ON_WM_SIZE()
+	ON_WM_DESTROY()
 	ON_WM_MOUSEWHEEL()
 	ON_WM_LBUTTONDOWN()
 	ON_WM_LBUTTONUP()
@@ -77,6 +109,327 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_NEXT_SCREEN, &CChildView::OnUpdateProjectNextScreen)
 END_MESSAGE_MAP()
 
+
+// Снять копию клиента холста для показа во время перетаскивания разделителя панелей.
+//
+// Зачем: при drag ширина холста меняется на каждом движении мыши, а полная
+// отрисовка (сетка + элементы + lcd_ui-текст) слишком дорога для десятков кадров
+// в секунду. Отключать перерисовку (SetRedraw(FALSE)) нельзя: незакрытые пиксели
+// показывает фон родителя (COLOR_3DFACE, светло-серый) — холст «исчезает» до
+// конца перетаскивания. Поэтому запоминаем готовый кадр и выводим его со сдвигом.
+//
+// Параметров и возвращаемого значения нет: при невозможности снять снимок
+// (нет окна/памяти) заморозка просто не включается — холст будет перерисовываться
+// обычным путём.
+void CChildView::BeginSplitterFreeze()
+{
+	if (m_freezeActive || !GetSafeHwnd())
+		return;
+
+	CRect client;
+	GetClientRect(&client);
+	if (client.IsRectEmpty())
+		return;
+
+	// Снимок по размеру текущего клиента. Рисуем кадр в память тем же кодом, что и
+	// OnPaint, а не читаем окно через BitBlt: чтение из window-DC зависит от DWM и
+	// перекрытий и могло вернуть пустое/чужое содержимое.
+	//
+	// Снимок — 32-битный DIB: в него DrawDesignCanvas пишет раскрытый логический
+	// растр напрямую в память (fixes.md 2.1), поэтому у снимка нужен указатель на
+	// пиксели, а не обычный совместимый битмап.
+	ReleaseFreezeFrame();
+
+	CClientDC screenDC(this);
+	if (!m_freezeDC.CreateCompatibleDC(&screenDC))
+		return;
+
+	BITMAPINFO bmi;
+	memset(&bmi, 0, sizeof(bmi));
+	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	bmi.bmiHeader.biWidth = client.Width();
+	bmi.bmiHeader.biHeight = -client.Height();	// top-down
+	bmi.bmiHeader.biPlanes = 1;
+	bmi.bmiHeader.biBitCount = 32;
+	bmi.bmiHeader.biCompression = BI_RGB;
+
+	void* bits = NULL;
+	HBITMAP hbm = ::CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+	if (hbm == NULL || bits == NULL)
+	{
+		if (hbm != NULL)
+			::DeleteObject(hbm);
+		m_freezeDC.DeleteDC();
+		return;
+	}
+
+	m_freezeBmp.Attach(hbm);
+	m_freezeBits = reinterpret_cast<DWORD*>(bits);
+	// В DC должен быть выбран наш битмап (CBitmap без владельца-DC сам не встанет).
+	m_freezeOldBmp = m_freezeDC.SelectObject(&m_freezeBmp);
+	m_freezeWidth = client.Width();
+	m_freezeHeight = client.Height();
+
+	DrawDesignCanvas(m_freezeDC, m_freezeBits, m_freezeWidth, m_freezeHeight);
+	m_freezeActive = TRUE;
+}
+
+// Освободить GDI-объекты заморозки: сначала вернуть DC прежний битмап,
+// иначе DeleteDC с чужим выбранным битмапом — утечка/ошибка GDI.
+void CChildView::ReleaseFreezeFrame()
+{
+	if (m_freezeDC.GetSafeHdc() != NULL && m_freezeOldBmp != NULL)
+		m_freezeDC.SelectObject(m_freezeOldBmp);
+	m_freezeOldBmp = NULL;
+
+	if (m_freezeBmp.GetSafeHandle() != NULL)
+		m_freezeBmp.DeleteObject();
+	if (m_freezeDC.GetSafeHdc() != NULL)
+		m_freezeDC.DeleteDC();
+
+	m_freezeBits = NULL;
+	m_freezeWidth = 0;
+	m_freezeHeight = 0;
+}
+
+// Снять заморозку: освободить снимок и один раз перерисовать холст целиком.
+void CChildView::EndSplitterFreeze()
+{
+	if (!m_freezeActive)
+		return;
+	m_freezeActive = FALSE;
+	ReleaseFreezeFrame();
+	Invalidate(FALSE);
+	// Кадр нужен сразу: после отпускания кнопки разделителя холст не должен
+	// показывать пустую область до следующего WM_PAINT.
+	UpdateWindow();
+}
+
+// Подготовить постоянный буфер кадра размера width×height.
+//
+// Буфер нужен, потому что OnPaint вызывается десятки раз в секунду при drag,
+// панорамировании и движении разделителя: создавать на каждый кадр CDC+CBitmap
+// размером клиента — это десятки мегабайт аллокаций в секунду и рост нагрузки
+// на менеджер GDI-объектов. Здесь объекты создаются один раз и живут до смены
+// размера клиента (OnSize → ReleaseFrameBuffer).
+//
+// Параметры: width/height — размер клиентской области, px (> 0).
+// Возвращает TRUE, если буфер готов к рисованию; FALSE — создать не удалось
+// (нет памяти/DC), тогда вызывающий рисует напрямую в DC окна.
+BOOL CChildView::EnsureFrameBuffer(int width, int height)
+{
+	if (width <= 0 || height <= 0)
+		return FALSE;
+
+	// Размер тот же — пересоздавать нечего (самый частый случай).
+	if (m_frameBmp.GetSafeHandle() != NULL
+		&& m_frameWidth == width && m_frameHeight == height)
+		return TRUE;
+
+	ReleaseFrameBuffer();
+
+	CClientDC screenDC(this);
+	if (!m_frameDC.CreateCompatibleDC(&screenDC))
+		return FALSE;
+
+	// Именно DIB-секция, а не CreateCompatibleBitmap: в её пиксели ChildView
+	// напрямую раскрывает логический растр (m_logicalSurface), не вызывая GDI
+	// на каждый логический пиксель. GDI (сетка, подложка, рамка, выделение)
+	// рисует в этот же DC — DIB для него обычная поверхность.
+	BITMAPINFO bmi;
+	memset(&bmi, 0, sizeof(bmi));
+	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	bmi.bmiHeader.biWidth = width;
+	bmi.bmiHeader.biHeight = -height;	// top-down: строка 0 — верхняя
+	bmi.bmiHeader.biPlanes = 1;
+	bmi.bmiHeader.biBitCount = 32;
+	bmi.bmiHeader.biCompression = BI_RGB;
+
+	void* bits = NULL;
+	HBITMAP hbm = ::CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+	if (hbm == NULL || bits == NULL)
+	{
+		if (hbm != NULL)
+			::DeleteObject(hbm);
+		m_frameDC.DeleteDC();
+		return FALSE;
+	}
+
+	m_frameBmp.Attach(hbm);
+	m_frameBits = reinterpret_cast<DWORD*>(bits);
+	// В DC обязательно выбрать наш битмап, иначе рисование уйдёт в тот, что
+	// достался от CreateCompatibleDC (1×1 монохромный).
+	m_frameOldBmp = m_frameDC.SelectObject(&m_frameBmp);
+	m_frameWidth = width;
+	m_frameHeight = height;
+
+	// Содержимое нового битмапа не определено. Заливаем фон целиком: если первый
+	// кадр окажется частичным (инвалидирован небольшой прямоугольник), в остальной
+	// области буфера не должно остаться мусора, который мог бы попасть на экран
+	// при последующем объединении областей.
+	m_frameDC.FillSolidRect(0, 0, width, height, kCanvasBackColor);
+	return TRUE;
+}
+
+// Освободить постоянный буфер кадра. Сначала возвращаем DC прежний битмап —
+// DeleteDC с чужим выбранным битмапом даёт утечку GDI-объектов.
+void CChildView::ReleaseFrameBuffer()
+{
+	if (m_frameDC.GetSafeHdc() != NULL && m_frameOldBmp != NULL)
+		m_frameDC.SelectObject(m_frameOldBmp);
+	m_frameOldBmp = NULL;
+
+	if (m_frameBmp.GetSafeHandle() != NULL)
+		m_frameBmp.DeleteObject();
+	if (m_frameDC.GetSafeHdc() != NULL)
+		m_frameDC.DeleteDC();
+
+	m_frameBits = NULL;
+	m_frameWidth = 0;
+	m_frameHeight = 0;
+}
+
+// Собрать логические прямоугольники, которые элемент реально занимает на кадре.
+//
+// Параметры: scr — экран элемента (NULL — ничего не добавляется); index — индекс
+// элемента на экране; outRects — массив не менее kMaxVisualRects элементов.
+// Возвращает число заполненных прямоугольников (0..kMaxVisualRects).
+//
+// Почему недостаточно GetPosition() и GetTextPosition(): рендер lcd_ui центрирует
+// надпись по её ПОЛНОЙ ширине (MeasureTextWidth) и не урезает до rectWidth, поэтому
+// при выравнивании Center/Right надпись выходит за область текста. То же с фоном-BMP:
+// он рисуется целиком от левого верхнего угла элемента и может быть больше него.
+// Если инвалидировать только «официальные» прямоугольники, после перетаскивания
+// от этих частей остаются следы на прежнем месте (визуальный баг).
+int CChildView::CollectElementVisualRects(const GuScreen* scr, int index, GuRect outRects[kMaxVisualRects])
+{
+	if (scr == NULL || outRects == NULL || index < 0)
+		return 0;
+	const GuElement* elem = scr->GetElement((size_t)index);
+	if (elem == NULL)
+		return 0;
+
+	int count = 0;
+
+	// 1. Границы элемента: заливка/рамка/скругление рисуются в GetPosition().
+	const GuRect& pos = elem->GetPosition();
+	outRects[count++] = pos;
+
+	// 2. Область текста как таковая (в режиме «Весь элемент» она совпадает с
+	// элементом, но может быть задана и отдельно — за пределами рамки).
+	// Пустую/вывернутую (right < left при нулевой ширине) не добавляем: такой
+	// прямоугольник испортил бы объединение и потерял бы всю инвалидацию.
+	const GuRect textRect = elem->GetTextPosition();
+	if (textRect.right >= textRect.left && textRect.bottom >= textRect.top)
+		outRects[count++] = textRect;
+
+	// Состояние предпросмотра из группы «Дизайн» — то же, что берёт DrawElements.
+	const GuVisualState vis = scr->GetElementDesignPreviewState(index);
+	const GuBgPaint bgPaint = elem->GetBgPaint();
+
+	// 3. Реально занятые глифы. Для lcd_ui спрашиваем точные границы у того же
+	// раскладчика, что и в отрисовке; для GDI-пути DrawText с DT_END_ELLIPSIS
+	// подрезает строку по области текста, поэтому области текста достаточно.
+	const CString& label = elem->GetTextUtf8();
+	if (!label.IsEmpty())
+	{
+		GuProject& project = GuGetProject();
+		const GuFont drawFont = project.ResolveElementDrawFont(elem, scr);
+		const GuLcdUiFontBitmap* pLcdFont = project.GetFontBitmapForDraw(drawFont);
+		if (pLcdFont != NULL && project.IsFontSelectionEnabled())
+		{
+			// Опции должны совпадать с DrawElements: TransBack при фоне не «Заливка»
+			// (на границы глифов это не влияет, но пусть ветки не расходятся).
+			UINT16 lcdOpt = GuLcdUiText_Regular;
+			if (bgPaint != GuBgPaint_Fill)
+				lcdOpt = GuLcdUiText_TransBack;
+
+			GuRect glyphRect;
+			if (GuLcdUiText::MeasureDrawnRect(
+				*pLcdFont, label, textRect,
+				elem->GetTextAlignH(), elem->GetTextAlignV(), lcdOpt,
+				(int)project.GetDisplayWidth(), (int)project.GetDisplayHeight(),
+				glyphRect))
+			{
+				outRects[count++] = glyphRect;
+			}
+		}
+	}
+
+	// 4. Фон-BMP: как на МК рисуется целиком, от левого верхнего угла элемента,
+	// без обрезки по рамке элемента (отсекается только краем дисплея).
+	if (bgPaint == GuBgPaint_Image)
+	{
+		const CString& stored = elem->GetBgImageForVisualState(vis);
+		if (!stored.IsEmpty())
+		{
+			GuProject& project = GuGetProject();
+			const CString absPath = project.ResolveAssetPath(stored);
+			const GuElementBgBmp* pBgBmp = NULL;
+			if (!absPath.IsEmpty())
+				GuElementBgBmpCache::GetOrLoad(absPath, pBgBmp);
+			if (pBgBmp != NULL && pBgBmp->IsLoaded())
+			{
+				// GetWidth/Height — UINT32; в INT16 TG_RECT реалистичные растры влезают,
+				// но пределы ограничиваем, чтобы не получить переполнение.
+				const UINT32 imgW = min(pBgBmp->GetWidth(), 0x7FFF);
+				const UINT32 imgH = min(pBgBmp->GetHeight(), 0x7FFF);
+				GuRect bmpRect;
+				bmpRect.left = pos.left;
+				bmpRect.top = pos.top;
+				bmpRect.right = (INT16)min((int)pos.left + (int)imgW - 1, 0x7FFF);
+				bmpRect.bottom = (INT16)min((int)pos.top + (int)imgH - 1, 0x7FFF);
+				outRects[count++] = bmpRect;
+			}
+		}
+	}
+
+	return count;
+}
+
+// Инвалидировать объединение логических прямоугольников (fixes.md 2.2).
+//
+// Параметры: rects — массив прямоугольников (TG_RECT inclusive), count — их число.
+// Возвращаемого значения нет.
+//
+// Почему массивом: передаются все прямоугольники, которые элемент занимает на
+// кадре (CollectElementVisualRects) — и в прежнем, и в новом положении: при
+// перетаскивании элемент «уезжает» из старого места, значит стереть его нужно и там.
+// Почему запас kHandleSizePx: пунктирная рамка и квадратные ручки рисуются вокруг
+// границ элемента (ручка центрирована на углу), без запаса остались бы «хвосты»
+// от прошлого положения выделения.
+void CChildView::InvalidateLogicalBand(const GuRect* rects, int count)
+{
+	if (rects == NULL || count <= 0)
+		return;
+
+	// Объединение в device-координатах: LogicalToDevice учитывает zoom и панораму.
+	CRect band;
+	BOOL hasBand = FALSE;
+	for (int i = 0; i < count; ++i)
+	{
+		CRect rc;
+		LogicalToDevice(rects[i], rc);
+		if (!hasBand)
+		{
+			band = rc;
+			hasBand = TRUE;
+		}
+		else
+			band.UnionRect(&band, &rc);
+	}
+	if (!hasBand)
+		return;
+
+	band.InflateRect(kHandleSizePx, kHandleSizePx);
+
+	// За пределами клиента перерисовывать нечего.
+	CRect client;
+	GetClientRect(&client);
+	band.IntersectRect(&band, &client);
+	if (!band.IsRectEmpty())
+		InvalidateRect(&band, FALSE);
+}
 
 // Регистрация класса окна холста: двойные клики и собственная перерисовка по размеру.
 BOOL CChildView::PreCreateWindow(CREATESTRUCT& cs)
@@ -328,7 +681,10 @@ void CChildView::LogicalToDevice(const GuRect& logical, CRect& deviceRc) const
 // Возвращает индекс элемента или -1.
 int CChildView::HitTestElement(int lx, int ly) const
 {
-	const GuScreen* scr = GuGetProject().GetActiveScreen();
+	// Только чтение: константный аксессор (неконстантный GetActiveScreen()
+	// вызывает EnsureDefaultScreen() и мутировал бы проект во время отрисовки).
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
 		return -1;
 	for (int i = (int)scr->GetElementCount() - 1; i >= 0; --i)
@@ -386,16 +742,14 @@ void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, color);
 }
 
-// Заливка и рамка в логических px position; на холсте — те же блоки device, что у lcd_ui-текста.
-void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, const GuRect& logicalOuter,
+// Заливка и рамка в логических px position; пишутся в растр дисплея, а на холст
+// попадают раскрытием растра — те же device-блоки, что у lcd_ui-текста.
+void CChildView::DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRect& logicalOuter,
 	int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
 	GuLogicalFillPattern fillPattern) const
 {
 	GuDrawRoundRectFillBorderLogical(
-		dc,
-		devicePanel.left,
-		devicePanel.top,
-		m_zoomPercent,
+		surface,
 		logicalOuter,
 		cornerRadiusLogical,
 		borderWidthLogical,
@@ -404,15 +758,33 @@ void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, con
 		fillPattern);
 }
 
-// Нарисовать элементы активного экрана с учётом designPreviewState каждого;
-// выделенный элемент дополнительно обводится пунктиром.
-void CChildView::DrawElements(CDC& dc, const CRect& device)
+// Нарисовать элементы активного экрана с учётом designPreviewState каждого.
+//
+// Элементы рисуются в m_logicalSurface — растр логического размера дисплея
+// (fixes.md 2.1). Все пиксели «не нарисовано» прозрачны, поэтому элементы с
+// прозрачным фоном не закрывают подложку и сетку, уже нарисованные в кадре.
+//
+// Если каталог шрифтов не загружен (или файла шрифта нет), текст рисуется GDI
+// в device-координатах. Чтобы порядок слоёв не менялся, перед такой надписью
+// накопленный растр выводится в кадр и очищается: следующая надпись ляжет
+// поверх уже выведенных элементов, как и раньше.
+void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight)
 {
-	const GuScreen* scr = GuGetProject().GetActiveScreen();
+	// Активный экран берём через КОНСТАНТНЫЙ аксессор: неконстантный GetActiveScreen()
+	// вызывает EnsureDefaultScreen() и создавал бы экран прямо в отрисовке (fixes.md P3.25).
+	// Создание экрана остаётся в командах (проект всегда инициализируется с экраном).
+	const GuProject& roProject = GuGetProject();
+	const GuScreen* scr = roProject.GetActiveScreen();
 	if (scr == NULL)
 		return;
 
-	const int sel = GuGetProject().GetSelectedElementIndex();
+	// Растр — ровно размер дисплея проекта; при смене размера пересоздаётся.
+	if (!m_logicalSurface.EnsureSize(
+		(int)roProject.GetDisplayWidth(), (int)roProject.GetDisplayHeight()))
+	{
+		return;		// нет памяти: как и буфер кадра, элементы вывести нечем
+	}
+	m_logicalSurface.Clear();
 
 	for (size_t i = 0; i < scr->GetElementCount(); ++i)
 	{
@@ -427,7 +799,7 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		{
 			const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
 			const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
-			DrawElementFillAndBorder(dc, device, elem->GetPosition(),
+			DrawElementFillAndBorder(m_logicalSurface, elem->GetPosition(),
 				(int)elem->GetCornerRadius(), (int)elem->GetBorderWidth(),
 				fillCr, borderCr, GuLogicalFill_Solid);
 		}
@@ -447,21 +819,16 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 			{
 				const GuRect& pos = elem->GetPosition();
 				GuDrawElementBgBmpLogical(
-					dc,
-					device.left,
-					device.top,
-					m_zoomPercent,
+					m_logicalSurface,
 					(int)pos.left,
 					(int)pos.top,
-					*pBgBmp,
-					(int)project.GetDisplayWidth(),
-					(int)project.GetDisplayHeight());
+					*pBgBmp);
 			}
 			else
 			{
 				const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
 				const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
-				DrawElementFillAndBorder(dc, device, elem->GetPosition(),
+				DrawElementFillAndBorder(m_logicalSurface, elem->GetPosition(),
 					(int)elem->GetCornerRadius(), 0,
 					fillCr, borderCr, GuLogicalFill_TransparencyChecker);
 			}
@@ -512,23 +879,22 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 				if (bgPaint != GuBgPaint_Fill)
 					lcdOpt = GuLcdUiText_TransBack;
 				GuLcdUiText::DrawStringInRect(
-					dc,
+					m_logicalSurface,
 					*pLcdFont,
 					label,
 					elem->GetTextPosition(),
 					elem->GetTextAlignH(),
 					elem->GetTextAlignV(),
 					lcdOpt,
-					device.left,
-					device.top,
-					m_zoomPercent,
-					(int)project.GetDisplayWidth(),
-					(int)project.GetDisplayHeight(),
 					tx,
 					backCr);
 			}
 			else
 			{
+				// GDI-текст рисуется в кадр в device-координатах (как раньше):
+				// сначала выводим все элементы, нарисованные до него.
+				FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight);
+
 				CRect trc;
 				LogicalToDevice(elem->GetTextPosition(), trc);
 				const int oldBk = dc.SetBkMode(TRANSPARENT);
@@ -553,13 +919,8 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		}
 	}
 
-	// Выделение рисуем последним, поверх всех элементов.
-	if (sel >= 0)
-	{
-		const GuElement* elem = scr->GetElement((size_t)sel);
-		if (elem != NULL)
-			DrawSelection(dc, elem->GetPosition(), scr->GetElementDesignLocked((size_t)sel));
-	}
+	// Вывести всё, что осталось нарисованным после последнего GDI-текста.
+	FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight);
 }
 
 // Пунктирная рамка выделения и четыре ручки по углам.
@@ -584,14 +945,20 @@ void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed)
 		DrawHandle(dc, corners[i][0], corners[i][1], selColor);
 }
 
-// Полная отрисовка холста: серый фон, белый дисплей, сетка, элементы, рамка.
-void CChildView::DrawDesignCanvas(CDC& dc)
+// Полная отрисовка холста: серый фон, белый дисплей, подложка, сетка, элементы,
+// выделение, рамка.
+//
+// Порядок слоёв НЕ меняется относительно прежней GDI-версии: подложка и сетка
+// рисуются в кадр до элементов. Элементы рисуются в логический растр и затем
+// раскрываются в кадр — их «прозрачные» пиксели (alpha = 0) не закрывают то,
+// что уже нарисовано ниже (fixes.md 2.1).
+void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, int targetHeight)
 {
 	CRect client;
 	GetClientRect(&client);
 
 	// Фон вокруг дисплея — нейтральный серый.
-	dc.FillSolidRect(&client, RGB(160, 160, 160));
+	dc.FillSolidRect(&client, kCanvasBackColor);
 
 	CRect device;
 	GetDeviceRect(device);
@@ -644,7 +1011,17 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 		dc.SelectObject(pOldPen);
 	}
 
-	DrawElements(dc, device);
+	// Элементы в логическом растре и вывод растра в кадр (device-координаты).
+	DrawElements(dc, device, targetBits, targetWidth, targetHeight);
+
+	// Выделение рисуем последним, поверх всех элементов.
+	const int sel = project.GetSelectedElementIndex();
+	if (sel >= 0 && scr != NULL)
+	{
+		const GuElement* elem = scr->GetElement((size_t)sel);
+		if (elem != NULL)
+			DrawSelection(dc, elem->GetPosition(), scr->GetElementDesignLocked((size_t)sel));
+	}
 
 	// Рамка дисплея — тёмная линия в 2 px.
 	CPen penFrame(PS_SOLID, 2, RGB(40, 40, 40));
@@ -656,28 +1033,209 @@ void CChildView::DrawDesignCanvas(CDC& dc)
 	dc.SelectObject(pOldPen);
 }
 
-// Отрисовка через двойную буферизацию: рисуем в память и одним BitBlt
-// переносим на экран — так не видно мерцания при перерисовке.
+// Таблица границ логических пикселей в device-координатах (fixes.md 2.1).
+//
+// out[i] — левая device-граница логического пикселя i, i = 0..count;
+// out[count] — правый край последнего пикселя. Строится один раз на кадр:
+// MulDiv на каждый пиксель в цикле вывода — лишняя арифметика, а формула
+// origin + MulDiv(i, zoom, 100) должна совпадать с LogicalToDevice, иначе
+// границы блоков разъедутся с hit-test/выделением.
+// Масштаб намеренно не зависит от DPI: 100% = 1 логический пиксель дисплея
+// на 1 физический пиксель экрана (см. fixes.md 2.1, «DPI и резкость»).
+static void GuBuildPixelMap(std::vector<int>& out, int count, int origin, int zoomPercent)
+{
+	out.resize((size_t)count + 1);
+	for (int i = 0; i <= count; ++i)
+		out[i] = origin + MulDiv(i, zoomPercent, 100);
+	// При малом масштабе (25%) соседние границы могут совпасть — такой
+	// пиксель даёт нулевую ширину и при выводе пропускается (как и раньше).
+}
+
+// Вывести нарисованные пиксели логического растра в буфер кадра.
+//
+// Параметры: dc — DC буфера кадра (для GetClipBox), device — прямоугольник
+// дисплея в device-координатах, targetBits — пиксели буфера (top-down 32bpp DIB)
+// размера targetWidth × targetHeight. Если буфер не DIB (targetBits == NULL),
+// растр просто очищается: вывести его без прямой записи в память нечем.
+//
+// Пишутся только пиксели с alpha != 0. Область ограничивается клипом dc
+// (частичная инвалидация) и видимой частью дисплея, поэтому раскрывается
+// не весь растр, а только нужные строки/столбцы.
+void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight)
+{
+	const int lcdW = m_logicalSurface.GetWidth();
+	const int lcdH = m_logicalSurface.GetHeight();
+
+	// Нечего выводить (растр не создан) или некуда (буфер не DIB) — только очистка.
+	if (targetBits == NULL || lcdW <= 0 || lcdH <= 0)
+	{
+		m_logicalSurface.Clear();
+		return;
+	}
+
+	CRect clip;
+	dc.GetClipBox(&clip);
+	clip.IntersectRect(&clip, CRect(0, 0, targetWidth, targetHeight));
+	CRect vis;
+	if (!vis.IntersectRect(&clip, &device))
+	{
+		m_logicalSurface.Clear();
+		return;
+	}
+
+	const int zoom = max(1, m_zoomPercent);
+	std::vector<int> xMap;
+	std::vector<int> yMap;
+	GuBuildPixelMap(xMap, lcdW, device.left, zoom);
+	GuBuildPixelMap(yMap, lcdH, device.top, zoom);
+
+	// Диапазон логических пикселей, пересекающих видимую часть. Границы таблицы
+	// монотонны, поэтому достаточно отбросить пустые блоки по краям.
+	int lx0 = 0;
+	while (lx0 < lcdW && xMap[lx0 + 1] <= vis.left)
+		++lx0;
+	int lx1 = lcdW;
+	while (lx1 > 0 && xMap[lx1 - 1] >= vis.right)
+		--lx1;
+	int ly0 = 0;
+	while (ly0 < lcdH && yMap[ly0 + 1] <= vis.top)
+		++ly0;
+	int ly1 = lcdH;
+	while (ly1 > 0 && yMap[ly1 - 1] >= vis.bottom)
+		--ly1;
+
+	for (int ly = ly0; ly < ly1; ++ly)
+	{
+		const int dy0 = max(yMap[ly], vis.top);
+		const int dy1 = min(yMap[ly + 1], vis.bottom);
+		if (dy1 <= dy0)
+			continue;
+
+		const DWORD* srcRow = m_logicalSurface.GetRow(ly);
+		if (srcRow == NULL)
+			continue;
+
+		for (int lx = lx0; lx < lx1; ++lx)
+		{
+			const DWORD px = srcRow[lx];
+			// Старший байт — признак «пиксель нарисован» (0 — не рисовался).
+			if ((px & 0xFF000000u) == 0)
+				continue;
+
+			const int dx0 = max(xMap[lx], vis.left);
+			const int dx1 = min(xMap[lx + 1], vis.right);
+			if (dx1 <= dx0)
+				continue;
+
+			// В кадр пишем только RGB: alpha-канал у обычного битмапа не используется,
+			// а ненулевой alpha мог бы включить альфа-смешивание в GDI+.
+			const DWORD rgb = px & 0x00FFFFFFu;
+			const int w = dx1 - dx0;
+			for (int dy = dy0; dy < dy1; ++dy)
+			{
+				DWORD* dst = targetBits + (size_t)dy * (size_t)targetWidth + (size_t)dx0;
+				for (int i = 0; i < w; ++i)
+					dst[i] = rgb;
+			}
+		}
+	}
+
+	m_logicalSurface.Clear();
+}
+
+// Отрисовка в постоянный буфер кадра с переносом на экран одним BitBlt.
+//
+// Рисуется ТОЛЬКО та полоса, которую запросила инвалидация (GetClipBox), и она же
+// переносится на экран: остальные пиксели окна уже содержат актуальный кадр, а при
+// перетаскивании элемента инвалидируется лишь полоса вокруг него (см.
+// InvalidateLogicalBand), а не весь холст.
 void CChildView::OnPaint()
 {
 	CPaintDC dc(this);
 
 	CRect client;
 	GetClientRect(&client);
-	CDC memDC;
-	CBitmap bmp;
-	if (memDC.CreateCompatibleDC(&dc) && bmp.CreateCompatibleBitmap(&dc, client.Width(), client.Height()))
+	if (client.IsRectEmpty())
+		return;
+
+	// Пока тянут разделитель панелей — выводим замороженный кадр вместо полной
+	// отрисовки (см. BeginSplitterFreeze). Сдвиг (client - snapshot) / 2 возвращает
+	// снимок ровно на место, где дисплей был бы после настоящей перерисовки:
+	// он центрируется в клиенте, значит при приросте клиента на Δ он сдвигается
+	// на Δ/2.
+	//
+	// Почему серый фон заливается ТОЛЬКО в полосах, не закрытых снимком:
+	// заливка всего клиента и затем BitBlt снимка дают промежуточный кадр
+	// «всё светло-серое», который монитор успевает показать — отсюда лёгкое
+	// мерцание холста при каждом движении мыши. Здесь область снимка не
+	// перезаписывается вообще: 0..4 узкие полосы по краям + один BitBlt.
+	if (m_freezeActive && m_freezeBmp.GetSafeHandle() != NULL)
 	{
-		CBitmap* pOldBmp = memDC.SelectObject(&bmp);
-		DrawDesignCanvas(memDC);
-		dc.BitBlt(0, 0, client.Width(), client.Height(), &memDC, 0, 0, SRCCOPY);
-		memDC.SelectObject(pOldBmp);
+		const int dx = (client.Width() - m_freezeWidth) / 2;
+		const int dy = (client.Height() - m_freezeHeight) / 2;
+
+		// Прямоугольник снимка в координатах клиента и его видимая часть
+		// (снимок может вылезти за клиент при сужении окна).
+		CRect dst(dx, dy, dx + m_freezeWidth, dy + m_freezeHeight);
+		CRect vis;
+		const BOOL hasVisible = vis.IntersectRect(&dst, &client) != FALSE;
+
+		// Пустая видимая часть — снимок целиком вне клиента, просто фон.
+		if (!hasVisible)
+		{
+			dc.FillSolidRect(&client, kCanvasBackColor);
+			return;
+		}
+
+		// Полосы фона вокруг снимка; нулевые/отрицательные пропускаем.
+		// Верх и низ — на всю ширину клиента, бока — только между ними.
+		if (vis.top > client.top)
+			dc.FillSolidRect(client.left, client.top,
+				client.Width(), vis.top - client.top, kCanvasBackColor);
+		if (vis.bottom < client.bottom)
+			dc.FillSolidRect(client.left, vis.bottom,
+				client.Width(), client.bottom - vis.bottom, kCanvasBackColor);
+		if (vis.left > client.left)
+			dc.FillSolidRect(client.left, vis.top,
+				vis.left - client.left, vis.Height(), kCanvasBackColor);
+		if (vis.right < client.right)
+			dc.FillSolidRect(vis.right, vis.top,
+				client.right - vis.right, vis.Height(), kCanvasBackColor);
+
+		// Один BitBlt: снимок ставится со сдвигом центра и обрезается по видимой части.
+		dc.BitBlt(vis.left, vis.top, vis.Width(), vis.Height(),
+			&m_freezeDC, vis.left - dx, vis.top - dy, SRCCOPY);
+		return;
 	}
-	else
+
+	// Область перерисовки. При полной инвалидации это весь клиент, при частичной
+	// (drag элемента) — лишь полоса; на неё же ограничивается и рисование.
+	CRect clip;
+	dc.GetClipBox(&clip);
+	clip.IntersectRect(&clip, &client);
+	if (clip.IsRectEmpty())
+		return;
+
+	// Постоянный буфер: создаётся один раз на размер клиента, а не на каждый WM_PAINT.
+	if (!EnsureFrameBuffer(client.Width(), client.Height()))
 	{
-		// Если буфер не создался (мало памяти) — рисуем напрямую.
-		DrawDesignCanvas(dc);
+		// Буфер не создался (мало памяти) — рисуем напрямую в DC окна.
+		// targetBits == NULL: логический растр выводить некуда, элементы
+		// останутся только GDI-текстом (без каталога шрифтов).
+		DrawDesignCanvas(dc, NULL, 0, 0);
+		return;
 	}
+
+	// Ограничиваем рисование полосой: вне неё перерисовывать не нужно, а
+	// DrawDesignCanvas начинает с заливки фона, поэтому «обрезанный» кадр
+	// получается корректным.
+	const int savedDc = m_frameDC.SaveDC();
+	m_frameDC.IntersectClipRect(&clip);
+	DrawDesignCanvas(m_frameDC, m_frameBits, client.Width(), client.Height());
+	m_frameDC.RestoreDC(savedDc);
+
+	dc.BitBlt(clip.left, clip.top, clip.Width(), clip.Height(),
+		&m_frameDC, clip.left, clip.top, SRCCOPY);
 }
 
 // Фон не стираем: OnPaint рисует всё сам (чтобы не было мерцания).
@@ -687,19 +1245,30 @@ BOOL CChildView::OnEraseBkgnd(CDC* /*pDC*/)
 }
 
 // Пересчитать панораму при изменении размера холста.
-// Во время перетаскивания разделителя панели свойств перерисовку откладывает родитель.
+// Перерисовка нужна всегда: во время drag разделителя она дешёвая (вывод
+// замороженного снимка со сдвигом), без неё на месте холста был бы фон родителя.
 void CChildView::OnSize(UINT nType, int cx, int cy)
 {
 	CWnd::OnSize(nType, cx, cy);
 	ClampPan();
-	CWnd* pParent = GetParent();
-	if (pParent != NULL)
-	{
-		CDesignHostWnd* pHost = static_cast<CDesignHostWnd*>(pParent);
-		if (pHost->IsPropSplitterDragging())
-			return;
-	}
+
+	// Постоянный буфер кадра привязан к размеру клиента — при смене размера
+	// освобождаем, иначе держали бы битмап неправильного размера (EnsureFrameBuffer
+	// в OnPaint пересоздаст его под новый клиент). Если размер не изменился
+	// (лишний WM_SIZE), буфер не трогаем: пересоздание — это аллокация на 4K-окне
+	// в десятки мегабайт.
+	if (cx != m_frameWidth || cy != m_frameHeight)
+		ReleaseFrameBuffer();
+
 	Invalidate(FALSE);
+}
+
+// Окно уничтожается: освобождаем GDI-объекты до разрушения HWND.
+void CChildView::OnDestroy()
+{
+	ReleaseFreezeFrame();
+	ReleaseFrameBuffer();
+	CWnd::OnDestroy();
 }
 
 // Колесо мыши: Ctrl — зум, Shift — горизонтальный пан, без модификаторов — вертикальный.
@@ -743,7 +1312,9 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 }
 
 // Пересчитать геометрию элемента по текущему положению курсора.
-// Шаги: смещение → нормализация → минимальный размер → привязка к сетке → клэмп.
+// Перемещение: смещение → привязка к сетке → клэмп внутрь дисплея (сдвигом).
+// Изменение размера: подвижные границы от якоря → привязка к сетке → края дисплея →
+// ограничение якорем и минимальным размером (без нормализации, см. ветку ниже).
 void CChildView::UpdateDrag(const CPoint& clientPt)
 {
 	if (m_dragMode == DragNone || m_dragElementIndex < 0)
@@ -756,6 +1327,13 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	GuElement* elem = scr->GetElement((size_t)m_dragElementIndex);
 	if (elem == NULL)
 		return;
+
+	// Прямоугольники, которые элемент занимает на кадре ДО правки: нужны для
+	// частичной инвалидации (union старого и нового), иначе на экране остался бы
+	// «след» от прежней позиции, а у надписи, выходящей за область текста, — ещё и
+	// «призрак» на старом месте (см. CollectElementVisualRects).
+	GuRect beforeRects[kMaxVisualRects];
+	const int beforeCount = CollectElementVisualRects(scr, m_dragElementIndex, beforeRects);
 
 	// Стартовая точка в логических координатах (нужна для вычисления смещения).
 	int startLx = 0, startLy = 0;
@@ -774,80 +1352,152 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	GuRect rc = m_dragStartRect;
 	if (m_dragMode == DragMove)
 	{
-		// Перемещение: двигаются обе границы.
+		// Перемещение: двигаются обе границы на одно смещение (инверсия невозможна).
 		rc.left = (INT16)((int)m_dragStartRect.left + dx);
 		rc.top = (INT16)((int)m_dragStartRect.top + dy);
 		rc.right = (INT16)((int)m_dragStartRect.right + dx);
 		rc.bottom = (INT16)((int)m_dragStartRect.bottom + dy);
+
+		// Привязка к сетке двигает только левый верхний угол, затем клэмп сдвигает
+		// прямоугольник целиком внутрь дисплея.
+		if (project.IsGridSnapEnabled())
+			GuRectSnapMove(rc, (int)project.GetGridSize());
+		GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
 	}
 	else if (m_dragMode == DragResizeCorner)
 	{
-		// Изменение размера: двигаются только две границы выбранного угла.
+		// Изменение размера: ЯКОРНЫЙ (противоположный) угол неподвижен.
+		//
+		// Почему не «двигать границы + нормализация»: если потянуть NW-угол за правую
+		// сторону, после GuRectNormalize границы менялись местами, элемент зеркально
+		// «перепрыгивал» на другую сторону якоря, а подгонка минимального размера
+		// сдвигала уже не ту границу — прямоугольник ещё и уезжал.
+		// Здесь подвижные границы только приближаются к якорю, но никогда его не
+		// переходят, поэтому инверсии нет и нормализация не нужна.
+		int newLeft = m_dragStartRect.left;
+		int newTop = m_dragStartRect.top;
+		int newRight = m_dragStartRect.right;
+		int newBottom = m_dragStartRect.bottom;
 		switch (m_dragResizeCorner)
 		{
 		case kCornerNW:
-			rc.left = (INT16)((int)m_dragStartRect.left + dx);
-			rc.top = (INT16)((int)m_dragStartRect.top + dy);
+			newLeft = (int)m_dragStartRect.left + dx;
+			newTop = (int)m_dragStartRect.top + dy;
 			break;
 		case kCornerNE:
-			rc.right = (INT16)((int)m_dragStartRect.right + dx);
-			rc.top = (INT16)((int)m_dragStartRect.top + dy);
+			newRight = (int)m_dragStartRect.right + dx;
+			newTop = (int)m_dragStartRect.top + dy;
 			break;
 		case kCornerSW:
-			rc.left = (INT16)((int)m_dragStartRect.left + dx);
-			rc.bottom = (INT16)((int)m_dragStartRect.bottom + dy);
+			newLeft = (int)m_dragStartRect.left + dx;
+			newBottom = (int)m_dragStartRect.bottom + dy;
 			break;
 		case kCornerSE:
 		default:
-			rc.right = (INT16)((int)m_dragStartRect.right + dx);
-			rc.bottom = (INT16)((int)m_dragStartRect.bottom + dy);
+			newRight = (int)m_dragStartRect.right + dx;
+			newBottom = (int)m_dragStartRect.bottom + dy;
+			break;
+		}
+
+		// Границы дисплея (включительно) и минимальный размер в px.
+		// У включительного TG_RECT размер = right - left + 1, поэтому при неподвижном
+		// правом крае минимальный левый край = right - minSize + 1 (и наоборот).
+		const int maxX = (int)project.GetDisplayWidth() - 1;
+		const int maxY = (int)project.GetDisplayHeight() - 1;
+
+		// Минимальный размер элемента — 1 px, как в property grid. От сетки он
+		// не зависит: при включённой привязке подвижные границы уже выровнены
+		// GuRectSnapResizeCorner, и жёсткий минимум = шаг сетки не давал бы сделать
+		// элемент уже шага мышью, хотя панель свойств позволяла 1 px.
+		const int minSize = 1;
+
+		// 1) Прямоугольник для привязки к сетке — только подвижные границы.
+		rc.left = (INT16)newLeft;
+		rc.top = (INT16)newTop;
+		rc.right = (INT16)newRight;
+		rc.bottom = (INT16)newBottom;
+		if (project.IsGridSnapEnabled())
+			GuRectSnapResizeCorner(rc, (int)project.GetGridSize(), m_dragResizeCorner);
+
+		// 2) Ограничение краями дисплея (сетка могла сдвинуть границу за край).
+		// Для resize нельзя пользоваться GuRectClampToDisplay: он СДВИГАЕТ весь
+		// прямоугольник, то есть утащил бы и неподвижный якорный угол.
+		rc.left = (INT16)max(0, min((int)rc.left, maxX));
+		rc.right = (INT16)max(0, min((int)rc.right, maxX));
+		rc.top = (INT16)max(0, min((int)rc.top, maxY));
+		rc.bottom = (INT16)max(0, min((int)rc.bottom, maxY));
+
+		// 3) Не даём подвижным границам перейти якорь (и выдержать минимальный размер).
+		// Только СЖАТИЕ к якорю — якорные right/bottom (или left/top) не трогаем.
+		switch (m_dragResizeCorner)
+		{
+		case kCornerNW:
+			if ((int)rc.left > (int)rc.right - minSize + 1)
+				rc.left = (INT16)max(0, (int)rc.right - minSize + 1);
+			if ((int)rc.top > (int)rc.bottom - minSize + 1)
+				rc.top = (INT16)max(0, (int)rc.bottom - minSize + 1);
+			break;
+		case kCornerNE:
+			if ((int)rc.right < (int)rc.left + minSize - 1)
+				rc.right = (INT16)min(maxX, (int)rc.left + minSize - 1);
+			if ((int)rc.top > (int)rc.bottom - minSize + 1)
+				rc.top = (INT16)max(0, (int)rc.bottom - minSize + 1);
+			break;
+		case kCornerSW:
+			if ((int)rc.left > (int)rc.right - minSize + 1)
+				rc.left = (INT16)max(0, (int)rc.right - minSize + 1);
+			if ((int)rc.bottom < (int)rc.top + minSize - 1)
+				rc.bottom = (INT16)min(maxY, (int)rc.top + minSize - 1);
+			break;
+		case kCornerSE:
+		default:
+			if ((int)rc.right < (int)rc.left + minSize - 1)
+				rc.right = (INT16)min(maxX, (int)rc.left + minSize - 1);
+			if ((int)rc.bottom < (int)rc.top + minSize - 1)
+				rc.bottom = (INT16)min(maxY, (int)rc.top + minSize - 1);
 			break;
 		}
 	}
 
-	// Прямоугольник мог «вывернуться» — нормализуем.
-	GuRectNormalize(rc);
-	// Минимальный размер — шаг сетки (или 1 px), чтобы элемент не исчез.
-	const int minSize = max(1, (int)project.GetGridSize());
-	if (rc.right - rc.left < minSize)
-	{
-		// Тянем левую границу — сдвигаем её к правой, иначе растягиваем правую.
-		if (m_dragMode == DragResizeCorner && (m_dragResizeCorner == kCornerNW || m_dragResizeCorner == kCornerSW))
-			rc.left = (INT16)(rc.right - minSize);
-		else
-			rc.right = (INT16)(rc.left + minSize);
-	}
-	if (rc.bottom - rc.top < minSize)
-	{
-		if (m_dragMode == DragResizeCorner && (m_dragResizeCorner == kCornerNW || m_dragResizeCorner == kCornerNE))
-			rc.top = (INT16)(rc.bottom - minSize);
-		else
-			rc.bottom = (INT16)(rc.top + minSize);
-	}
-
-	// Привязка к сетке (если включена в проекте).
-	if (project.IsGridSnapEnabled())
-	{
-		const int g = (int)project.GetGridSize();
-		if (m_dragMode == DragMove)
-			GuRectSnapMove(rc, g);
-		else if (m_dragMode == DragResizeCorner)
-			GuRectSnapResizeCorner(rc, g, m_dragResizeCorner);
-	}
-
-	// Элемент не может выйти за пределы дисплея.
-	GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
 	elem->SetPosition(rc);
+	// Заголовок окна обновляем только при ПЕРВОМ изменении документа (появляется «*»):
+	// SetWindowText на каждый WM_MOUSEMOVE во время drag — десятки вызовов в секунду
+	// ради неизменного текста (fixes.md P3.25). Дальнейшие изменения заголовка
+	// приходят из команд (сохранение, загрузка и т.п.).
+	const BOOL wasModified = project.IsModified();
 	project.SetModified(TRUE);
-	Invalidate(FALSE);
+
+	// Частичная инвалидация вместо Invalidate(FALSE) (fixes.md 2.2): перерисовывается
+	// только полоса, где элемент был или стал, — включая вылезающую за область текста
+	// надпись и фон-BMP. Если геометрия не изменилась ни на один логический пиксель
+	// (мелкое движение мыши при малом zoom), не инвалидируем вовсе — кадр тот же.
+	if (!GuRectSame(beforeRects[0], rc))
+	{
+		GuRect afterRects[kMaxVisualRects];
+		const int afterCount = CollectElementVisualRects(scr, m_dragElementIndex, afterRects);
+
+		// В одну полосу складываем прежнее и новое состояние: стереть элемент нужно
+		// и на старом месте, и нарисовать на новом.
+		GuRect band[kMaxVisualRects * 2];
+		int bandCount = 0;
+		for (int i = 0; i < beforeCount; ++i)
+			band[bandCount++] = beforeRects[i];
+		for (int i = 0; i < afterCount; ++i)
+			band[bandCount++] = afterRects[i];
+		InvalidateLogicalBand(band, bandCount);
+	}
+
 	RefreshDesignStatusBar();
-	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
-	if (pFrame != NULL)
-		pFrame->UpdateWindowTitle();
+	if (!wasModified)
+	{
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+			pFrame->UpdateWindowTitle();
+	}
 }
 
 // Завершить перетаскивание: освободить мышь, сбросить режим,
-// перерисовать холст и синхронизировать панель свойств.
+// перерисовать полосу элемента и синхронизировать панель свойств.
 void CChildView::EndDrag(const CPoint& clientPt)
 {
 	UNREFERENCED_PARAMETER(clientPt);
@@ -856,9 +1506,20 @@ void CChildView::EndDrag(const CPoint& clientPt)
 
 	if (GetCapture() == this)
 		ReleaseCapture();
+
+	// Последнее положение элемента: рамка выделения и ручки рисуются вокруг него,
+	// поэтому перерисовываем полосу с запасом (см. InvalidateLogicalBand) —
+	// полный кадр холста для этого не нужен (fixes.md 2.2).
+	const GuScreen* scr = GuGetProject().GetActiveScreen();
+	if (scr != NULL && m_dragElementIndex >= 0)
+	{
+		GuRect band[kMaxVisualRects];
+		const int bandCount = CollectElementVisualRects(scr, m_dragElementIndex, band);
+		InvalidateLogicalBand(band, bandCount);
+	}
+
 	m_dragMode = DragNone;
 	m_dragElementIndex = -1;
-	Invalidate(FALSE);
 	NotifyElementGeometryChanged();
 }
 
@@ -881,16 +1542,27 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	// Сначала проверяем ручки выделенного элемента: они приоритетнее перемещения.
 	const int sel = project.GetSelectedElementIndex();
 	GuScreen* activeScr = project.GetActiveScreen();
+
+	// Геометрия текущего выделения ДО смены: после выделения другого элемента
+	// старую рамку с ручками и надпись нужно стереть, новую — нарисовать.
+	// Перерисовываем только эти полосы, а не весь холст (fixes.md 2.2).
+	GuRect oldSelRects[kMaxVisualRects];
+	int oldSelCount = 0;
+
 	if (sel >= 0 && activeScr != NULL)
 	{
 		const GuElement* selElem = activeScr->GetElement((size_t)sel);
-		if (selElem != NULL && !activeScr->GetElementDesignLocked((size_t)sel))
+		if (selElem != NULL)
 		{
-			const int corner = HitTestResizeHandle(point, selElem->GetPosition());
-			if (corner >= 0)
+			oldSelCount = CollectElementVisualRects(activeScr, sel, oldSelRects);
+			if (!activeScr->GetElementDesignLocked((size_t)sel))
 			{
-				BeginDrag(DragResizeCorner, sel, corner, point);
-				return;
+				const int corner = HitTestResizeHandle(point, selElem->GetPosition());
+				if (corner >= 0)
+				{
+					BeginDrag(DragResizeCorner, sel, corner, point);
+					return;
+				}
 			}
 		}
 	}
@@ -902,7 +1574,21 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 		const GuElement* hitElem = activeScr->GetElement((size_t)hit);
 		if (hitElem != NULL && !activeScr->GetElementDesignLocked((size_t)hit))
 			BeginDrag(DragMove, hit, -1, point);
-		Invalidate(FALSE);
+
+		// Выделение не изменилось — перерисовывать нечего (дальше работает drag).
+		if (hit != sel)
+		{
+			// Полоса = прежнее выделение (если было) + новое: элементы заполняются
+			// по факту, чтобы не инвалидировать «пустой» прямоугольник в (0,0).
+			GuRect band[kMaxVisualRects * 2];
+			int bandCount = 0;
+			for (int i = 0; i < oldSelCount; ++i)
+				band[bandCount++] = oldSelRects[i];
+			bandCount += CollectElementVisualRects(
+				activeScr, hit, &band[bandCount]);
+			InvalidateLogicalBand(band, bandCount);
+		}
+
 		RefreshDesignStatusBar();
 		CMainFrame* pFrameSel = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 		if (pFrameSel != NULL)
@@ -910,9 +1596,10 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 		return;
 	}
 
-	// Клик мимо элементов — снимаем выделение.
+	// Клик мимо элементов — снимаем выделение: стереть нужно только старую рамку.
 	project.ClearSelection();
-	Invalidate(FALSE);
+	if (oldSelCount > 0)
+		InvalidateLogicalBand(oldSelRects, oldSelCount);
 	RefreshDesignStatusBar();
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
@@ -1075,10 +1762,15 @@ void CChildView::OnProjectAddScreen()
 }
 
 // «Проект → Удалить экран».
+// Перед удалением — то же подтверждение, что и в контекстном меню дерева
+// (GuConfirmDeleteScreen: с перечнем зависимых prevscreen/childscreen, fixes.md P2.16).
 void CChildView::OnProjectDeleteScreen()
 {
 	GuProject& project = GuGetProject();
 	const size_t removedScr = project.GetActiveScreenIndex();
+	// Отказ пользователя или единственный экран — документ не меняем.
+	if (!GuConfirmDeleteScreen(project, removedScr))
+		return;
 	if (!project.DeleteActiveScreen())
 		return;
 	Invalidate(FALSE);

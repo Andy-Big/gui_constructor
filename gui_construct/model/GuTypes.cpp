@@ -24,8 +24,14 @@ void GuRectNormalize(GuRect& rc)
 }
 
 // Вписать прямоугольник в дисплей displayWidth × displayHeight (px).
-// Сначала нормализуем, затем обрезаем границы по краям; вырожденный
-// прямоугольник расширяем минимум до 2 логических пикселей.
+// Сначала нормализуем, затем СДВИГАЕМ прямоугольник внутрь дисплея, сохраняя
+// его размер (обрезка только если элемент сам больше дисплея).
+//
+// Почему сдвиг, а не обрезка одной стороны: при обрезке right/bottom по краю
+// прямоугольник с left > maxX после нормализации оставался с отрицательной
+// шириной (right < left) — элемент переставал рисоваться, а в .guip уходила
+// мусорная геометрия. Поэтому size фиксируем, а затем прижимаем левый/верхний
+// угол в допустимый диапазон: 0 .. maxX-w+1 / 0 .. maxY-h+1.
 void GuRectClampToDisplay(GuRect& rc, UINT displayWidth, UINT displayHeight)
 {
 	GuRectNormalize(rc);
@@ -33,20 +39,32 @@ void GuRectClampToDisplay(GuRect& rc, UINT displayWidth, UINT displayHeight)
 	const int maxX = (displayWidth > 0) ? (int)displayWidth - 1 : 0;
 	const int maxY = (displayHeight > 0) ? (int)displayHeight - 1 : 0;
 
+	// Размер в логических px: у включительного TG_RECT добавляем 1 к разнице границ.
+	int w = rc.Width() + 1;
+	int h = rc.Height() + 1;
+	if (w < 1)
+		w = 1;
+	if (h < 1)
+		h = 1;
+	// Элемент шире/выше дисплея — только тогда уменьшаем до размера дисплея.
+	if (w > maxX + 1)
+		w = maxX + 1;
+	if (h > maxY + 1)
+		h = maxY + 1;
+
+	// Прижимаем левый/верхний угол в диапазон, где весь прямоугольник влезает.
 	if ((int)rc.left < 0)
 		rc.left = 0;
+	if ((int)rc.left > maxX - w + 1)
+		rc.left = (INT16)(maxX - w + 1);
 	if ((int)rc.top < 0)
 		rc.top = 0;
-	if ((int)rc.right > maxX)
-		rc.right = (INT16)maxX;
-	if ((int)rc.bottom > maxY)
-		rc.bottom = (INT16)maxY;
+	if ((int)rc.top > maxY - h + 1)
+		rc.top = (INT16)(maxY - h + 1);
 
-	// Не допускаем вырождения в точку: включительный прямоугольник должен иметь площадь.
-	if (rc.right <= rc.left)
-		rc.right = (INT16)min(maxX, (int)rc.left + 1);
-	if (rc.bottom <= rc.top)
-		rc.bottom = (INT16)min(maxY, (int)rc.top + 1);
+	// Правый/нижний край восстанавливаем от угла и сохранённого размера.
+	rc.right = (INT16)((int)rc.left + w - 1);
+	rc.bottom = (INT16)((int)rc.top + h - 1);
 }
 
 // Привязать одну координату к сетке с шагом gridStep (округление к ближайшему узлу).
@@ -93,14 +111,24 @@ void GuRectSnapMove(GuRect& rc, int gridStep)
 	rc.bottom = (INT16)(t + h);
 }
 
-// Изменение размера за угол с привязкой к сетке.
-// Тянем только те две границы, которые сходятся в перетаскиваемом угле.
-// cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE
+// Привязать к сетке только те две границы, которые сходятся в перетаскиваемом угле.
+// cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE. Противоположный (якорный) угол не меняется.
+//
+// ВАЖНО: нормализация здесь НЕ выполняется. При привязке подвижная граница может
+// «перескочить» якорь, и нормализация (обмен границ местами) превратила бы элемент
+// в зеркальный. Ограничение относительно якоря и минимального размера выполняет
+// вызывающий (CChildView::UpdateDrag) после привязки.
+//
+// Левая/верхняя граница — это координата ПЕРВОГО пикселя, поэтому её привязываем к
+// узлу сетки напрямую (left = k*gridStep).
+// Правая/нижняя граница — координата ПОСЛЕДНЕГО ВКЛЮЧИТЕЛЬНОГО пикселя (TG_RECT),
+// поэтому к узлу сетки привязывается внешняя граница right+1: right = k*gridStep-1.
+// Без этого -1 размер получался бы на 1 px больше шага сетки (11, 21, 31 …):
+// при left = 0 и сетке 10 элемент должен занимать пиксели 0..9, а не 0..10.
 void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 {
 	if (gridStep <= 1)
 		return;
-	GuRectNormalize(rc);
 	switch (cornerIndex)
 	{
 	case 0:
@@ -109,23 +137,22 @@ void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 		rc.top = (INT16)SnapCoord((int)rc.top, gridStep);
 		break;
 	case 1:
-		// Северо-восточный угол: right и top.
-		rc.right = (INT16)SnapCoord((int)rc.right, gridStep);
+		// Северо-восточный угол: right (внешняя граница) и top.
+		rc.right = (INT16)(SnapCoord((int)rc.right + 1, gridStep) - 1);
 		rc.top = (INT16)SnapCoord((int)rc.top, gridStep);
 		break;
 	case 2:
-		// Юго-западный угол: left и bottom.
+		// Юго-западный угол: left и bottom (внешняя граница).
 		rc.left = (INT16)SnapCoord((int)rc.left, gridStep);
-		rc.bottom = (INT16)SnapCoord((int)rc.bottom, gridStep);
+		rc.bottom = (INT16)(SnapCoord((int)rc.bottom + 1, gridStep) - 1);
 		break;
 	case 3:
 	default:
-		// Юго-восточный угол (и всё неизвестное): right и bottom.
-		rc.right = (INT16)SnapCoord((int)rc.right, gridStep);
-		rc.bottom = (INT16)SnapCoord((int)rc.bottom, gridStep);
+		// Юго-восточный угол (и всё неизвестное): right и bottom (внешние границы).
+		rc.right = (INT16)(SnapCoord((int)rc.right + 1, gridStep) - 1);
+		rc.bottom = (INT16)(SnapCoord((int)rc.bottom + 1, gridStep) - 1);
 		break;
 	}
-	GuRectNormalize(rc);
 }
 
 // Таблица отображаемых имён по устаревшему enum GuFontLegacyIndex.

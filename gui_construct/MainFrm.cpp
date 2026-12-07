@@ -101,11 +101,15 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 // В поле property grid Del должен удалять символ, а не элемент с холста
 // (акселератор VK_DELETE → ID_PROJECT_DELETE_ELEMENT в .rc).
+// В дереве проекта Del обрабатывает само дерево: удаляет выделенный экран/элемент
+// с подтверждением, как контекстное меню (fixes.md P2.14). Поэтому для дерева
+// акселератор не применяем — сообщение уходит в GuProjectTreeCtrl::OnKeyDown.
 BOOL CMainFrame::PreTranslateMessage(MSG* pMsg)
 {
 	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_DELETE)
 	{
-		if (m_wndDesignHost.IsFocusInPropertiesSubtree())
+		if (m_wndDesignHost.IsFocusInPropertiesSubtree()
+			|| m_wndDesignHost.IsFocusInProjectTreeSubtree())
 			return CWnd::PreTranslateMessage(pMsg);
 	}
 	return CFrameWnd::PreTranslateMessage(pMsg);
@@ -279,8 +283,7 @@ BOOL CMainFrame::PromptSaveIfModified()
 		}
 		if (!project.Save())
 		{
-			AfxMessageBox(_T("Не удалось сохранить файл."),
-				MB_ICONERROR);
+			ReportSaveFailure();
 			return FALSE;
 		}
 		RefreshAfterProjectChange();
@@ -315,12 +318,27 @@ BOOL CMainFrame::OpenProjectFile(LPCTSTR path)
 			absolutePath = _T("(не удалось восстановить полный путь)");
 		CString msg;
 		msg.Format(
-			_T("Каталог шрифтов lcd_ui не найден или в нём нет lcd_ui_fonts.h и файлов fnt*.\n\n")
+			_T("Каталог шрифтов lcd_ui не найден, в нём нет lcd_ui_fonts.h и файлов fnt*\n")
+			_T("или ни один шрифт не разобрался (подробности — в gui_construct_trace.log).\n\n")
 			_T("Относительный путь в проекте:\n%s\n\n")
 			_T("Полный путь (восстановленный из относительного):\n%s\n\n")
 			_T("Выбор шрифтов в свойствах отключён. Номера шрифтов в проекте сохранены."),
 			(LPCTSTR)relativePath,
 			(LPCTSTR)absolutePath);
+		AfxMessageBox(msg, MB_ICONWARNING);
+	}
+	// P2.10: имена из старых .guip могли не соответствовать политике идентификаторов C
+	// (кириллица, пробелы, дубликаты) — при чтении они исправлены автоматически.
+	const int normalizedNames = GuGetProject().ConsumeNameNormalizationWarning();
+	if (normalizedNames > 0)
+	{
+		CString msg;
+		msg.Format(
+			_T("В проекте %d имён экранов/элементов не соответствовало правилам\n")
+			_T("идентификаторов C ([A-Za-z_][A-Za-z0-9_]*) или повторялось.\n\n")
+			_T("Имена исправлены автоматически (транслитерация, '_', суффиксы _1, _2 …).\n")
+			_T("Проект помечен изменённым — сохраните его, чтобы записать новые имена."),
+			normalizedNames);
 		AfxMessageBox(msg, MB_ICONWARNING);
 	}
 	theApp.AddRecentProjectPath(path);
@@ -412,7 +430,7 @@ void CMainFrame::OnFileSave()
 	}
 	if (!project.Save())
 	{
-		AfxMessageBox(_T("Не удалось сохранить файл."), MB_ICONERROR);
+		ReportSaveFailure();
 		return;
 	}
 	theApp.AddRecentProjectPath(project.GetPath());
@@ -430,11 +448,26 @@ void CMainFrame::OnFileSaveAs()
 
 	if (!GuGetProject().SaveToFile(dlg.GetPathName()))
 	{
-		AfxMessageBox(_T("Не удалось сохранить файл."), MB_ICONERROR);
+		ReportSaveFailure();
 		return;
 	}
 	theApp.AddRecentProjectPath(dlg.GetPathName());
 	RefreshAfterProjectChange();
+}
+
+// Показать причину неудачи сохранения (P2.18).
+// GuProject::Save/SaveToFile кладут конкретное описание в GetLastSaveError()
+// (например, «строка "Значение" (экран "Main", элемент "btn1") слишком длинная»).
+// Если причины нет — выводим общее сообщение, чтобы диалог не был пустым.
+void CMainFrame::ReportSaveFailure()
+{
+	const CString& reason = GuGetProject().GetLastSaveError();
+	CString message;
+	if (reason.IsEmpty())
+		message = _T("Не удалось сохранить файл.");
+	else
+		message.Format(_T("Не удалось сохранить файл.\n\n%s"), (LPCTSTR)reason);
+	AfxMessageBox(message, MB_ICONERROR);
 }
 
 // «Вид → Сетка → Показать»: переключить отрисовку сетки (сохраняется в .guip v4+).
@@ -444,6 +477,8 @@ void CMainFrame::OnViewGridShow()
 	project.SetGridVisible(!project.IsGridVisible());
 	project.SetModified(TRUE);
 	DesignView().Invalidate(FALSE);
+	// Документ стал изменённым — «*» в заголовке (иначе его обновил бы только drag).
+	UpdateWindowTitle();
 }
 
 // Галочка пункта «Показать» соответствует флагу проекта.
@@ -458,6 +493,8 @@ void CMainFrame::OnViewGridSnap()
 	GuProject& project = GuGetProject();
 	project.SetGridSnapEnabled(!project.IsGridSnapEnabled());
 	project.SetModified(TRUE);
+	// Документ стал изменённым — «*» в заголовке (см. OnViewGridShow).
+	UpdateWindowTitle();
 }
 
 // Галочка пункта «Привязка».

@@ -42,12 +42,19 @@ protected:
 	// Потеря захвата мыши (Alt+Tab, меню и т.п.) — отмена перетаскивания.
 	afx_msg void OnCaptureChanged(CWnd* pWnd);
 	// Esc во время перетаскивания — отмена без изменения порядка;
-	// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки.
+	// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки;
+	// Delete — удаление выделенного экрана/элемента с подтверждением.
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
 	DECLARE_MESSAGE_MAP()
 
 private:
 	void OnUserSelection(DWORD_PTR itemData);
+
+	// Удалить выделенный узел по клавише Delete (через ExecuteContextCommand, чтобы
+	// подтверждение и ограничения совпадали с контекстным меню).
+	// Возвращает TRUE, если клавишу обработали; FALSE — удалять нечего (корень
+	// конфигурации, единственный экран, зафиксированный элемент).
+	BOOL DeleteSelectedItemByKeyboard();
 
 	// Выполнить команду контекстного меню дерева.
 	// cmd — идентификатор из GuProjectTreeContextCmd;
@@ -103,5 +110,19 @@ private:
 	CRect      m_dropMarkerRect;	// прямоугольник линии в клиентских координатах
 };
 
+// Упаковать тип узла и индексы в LPARAM дерева (см. GuProjectTreePackData):
+// kind << 56 | screenIndex << 24 | (elementIndex + 1), 0 в поле элемента — «не элемент».
 DWORD_PTR GuProjectTreePackData(GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex);
+// Распаковать данные узла: elementIndex == -1 для экрана и корня конфигурации.
 BOOL GuProjectTreeUnpackData(DWORD_PTR packed, GuProjectTreeNodeKind& kind, size_t& screenIndex, int& elementIndex);
+
+class GuProject;	// объявление типа для параметра GuConfirmDeleteScreen (модель проекта)
+
+// Подтверждение удаления экрана — общее для контекстного меню дерева и меню
+// «Проект → Удалить экран», поэтому диалог живёт здесь, а не в двух местах.
+// Текст перечисляет зависимые объекты (prevscreen/childscreen), ссылки на удалённый
+// экран модель обнулит (GuProject::DeleteScreen, fixes.md P2.16).
+// project — документ (только чтение); screenIndex — удаляемый экран.
+// Возвращает TRUE, если пользователь подтвердил удаление; FALSE — отказался,
+// экрана нет или он единственный в проекте.
+BOOL GuConfirmDeleteScreen(const GuProject& project, size_t screenIndex);

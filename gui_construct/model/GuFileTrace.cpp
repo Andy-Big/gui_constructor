@@ -5,16 +5,33 @@
 #include "GuProjectPath.h"
 #include "GuLcdUiFontParser.h"
 #include "GuLcdUiFont.h"
+#include <vector>	// буфер под UTF-8 байты одной строки
 
 #if GU_FILE_TRACE
 
 namespace
 {
-CStdioFile g_traceFile;
+CFile g_traceFile;			// журнал: бинарный файл, внутри — UTF-8 (см. TraceWriteLineRaw)
 BOOL g_traceOpen = FALSE;
 CCriticalSection g_traceLock;
 
-// Записать одну строку (без перевода строки в конце — добавляем сами).
+// Записать одну строку в журнал: UTF-8 + CRLF.
+//
+// Почему не CStdioFile::WriteString: в Unicode-сборке MFC передаёт строку в fputws,
+// а поток открыт как ANSI («wt»), поэтому первый же символ, который нельзя свести к
+// текущей локали (любая кириллица), обрывает запись — остаток строки молча терялся
+// («[catalog-scan] skip fnt48num_lcd.cpp: » и всё). Пишем байты UTF-8 напрямую.
+//
+// Почему здесь НЕ вызывается CFile::Flush(): MFC CFile::Flush — это ::FlushFileBuffers,
+// синхронная команда «сбрось на физический носитель». На каждый вызов ОС ждёт
+// завершения записи — десятки миллисекунд, а на загруженном диске (очередь записи,
+// антивирус, вращающийся носитель) до секунд. Именно этот вызов на каждую строку
+// вешал открытие проекта на 2+ секунды: ~40 строк × 30 мс плюс пауза 1.2 с, когда
+// очередь записи была забита. CFile не буферизован: Write сразу отдаёт байты
+// файловому кэшу Windows — строка видна в файле немедленно, физическая запись идёт
+// фоном, без ожидания в потоке UI.
+//
+// Параметры: line — строка без перевода строки (он добавляется здесь).
 static void TraceWriteLineRaw(const CString& line)
 {
 	if (!g_traceOpen)
@@ -22,9 +39,19 @@ static void TraceWriteLineRaw(const CString& line)
 	CSingleLock lock(&g_traceLock, TRUE);
 	try
 	{
-		g_traceFile.WriteString(line);
-		g_traceFile.WriteString(_T("\r\n"));
-		g_traceFile.Flush();
+		CString withEol = line;
+		withEol += _T("\r\n");
+		const int wideLen = withEol.GetLength();
+		if (wideLen <= 0)
+			return;
+
+		// Запас под UTF-8: до 4 байт на каждый UTF-16 символ.
+		std::vector<char> utf8((size_t)wideLen * 4 + 1);
+		const int bytes = WideCharToMultiByte(
+			CP_UTF8, 0, withEol, wideLen, utf8.data(), (int)utf8.size(), NULL, NULL);
+		if (bytes <= 0)
+			return;
+		g_traceFile.Write(utf8.data(), (UINT)bytes);
 	}
 	catch (CFileException*)
 	{
@@ -47,8 +74,12 @@ void GuFileTraceInit()
 
 	try
 	{
-		if (!g_traceFile.Open(logPath, CFile::modeCreate | CFile::modeWrite | CFile::typeText))
+		// Бинарный режим: кодировку задаём сами (UTF-8), перевод строки — в TraceWriteLineRaw.
+		if (!g_traceFile.Open(logPath, CFile::modeCreate | CFile::modeWrite | CFile::typeBinary))
 			return;
+		// BOM, чтобы Notepad/VS открыли журнал как UTF-8, а не как ANSI-кракозябры.
+		const char kBom[3] = { '\xEF', '\xBB', '\xBF' };
+		g_traceFile.Write(kBom, 3);
 	}
 	catch (CFileException*)
 	{
@@ -66,11 +97,17 @@ void GuFileTraceInit()
 		(unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
 	TraceWriteLineRaw(header);
 	GuFileTraceWriteF(_T("log path: %s"), (LPCTSTR)logPath);
+#if GU_FONT_PARSER_SMOKE_TEST
 	GuFileTraceFontParserSmokeTest();
+#endif
 }
 
+// Диагностика парсера lcd_ui: разбирает конкретный fnt14.cpp.
+// Выполняется только при GU_FONT_PARSER_SMOKE_TEST=1 (см. GuFileTrace.h):
+// путь жёстко задан и в обычном запуске приложения смысла не имеет (fixes.md P3.25).
 void GuFileTraceFontParserSmokeTest()
 {
+#if GU_FONT_PARSER_SMOKE_TEST
 	const CString exeDir = GuPathGetExecutableDirectory();
 	if (exeDir.IsEmpty())
 		return;
@@ -88,6 +125,7 @@ void GuFileTraceFontParserSmokeTest()
 		(int)ok,
 		(int)bm.IsLoaded(),
 		(unsigned)bm.GetHeight());
+#endif
 }
 
 void GuFileTraceShutdown()
@@ -97,6 +135,8 @@ void GuFileTraceShutdown()
 	GuFileTraceWriteF(_T("=== shutdown ==="));
 	try
 	{
+		// Принудительный Flush() не нужен и вреден (см. TraceWriteLineRaw): Close()
+		// сам сбрасывает файловый кэш, а FlushFileBuffers на каждую строку тормозил.
 		g_traceFile.Close();
 	}
 	catch (CFileException*)
