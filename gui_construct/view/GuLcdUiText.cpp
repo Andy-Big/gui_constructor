@@ -287,32 +287,40 @@ void GuLcdUiText::DrawStringInRect(
 	if (!WideTextToUtf8Bytes(textWide, utf8))
 		return;
 
-	short tx = (short)textRectLogical.left;
-	short ty = (short)textRectLogical.top;
+	const short textLeft = (short)textRectLogical.left;
+	const short textTop = (short)textRectLogical.top;
 	const short rectRight = (short)textRectLogical.right;
 	const short rectBottom = (short)textRectLogical.bottom;
+	// TG_RECT inclusive: высота/ширина области текста в логических px.
+	const short rectWidth = (short)(rectRight - textLeft + 1);
+	const short rectHeight = (short)(rectBottom - textTop + 1);
+
+	short tx = textLeft;
+	short ty = textTop;
 
 	if (alignH == GuAlignH_Center)
 	{
 		const UINT32 tw = MeasureTextWidth(font, textWide);
-		tx = (short)(textRectLogical.left + ((rectRight - tx) - (int)tw) / 2);
+		tx = (short)(textLeft + ((int)rectWidth - (int)tw) / 2);
 	}
 	else if (alignH == GuAlignH_Right)
 	{
 		const UINT32 tw = MeasureTextWidth(font, textWide);
-		tx = (short)(rectRight - (int)tw);
+		// Последний столбец строки — rectRight (inclusive).
+		tx = (short)(rectRight - (int)tw + 1);
 	}
 
 	if (alignV == GuAlignV_Center)
 	{
+		// Глиф рисуется сверху вниз на font.GetHeight() строк; нижний ряд = ty + th - 1.
 		const short th = (short)font.GetHeight();
-		ty = (short)(textRectLogical.top + ((rectBottom - ty) - th) / 2 + th / 8);
+		ty = (short)(textTop + (rectHeight - th) / 2);
 	}
 	else if (alignV == GuAlignV_Bottom)
 	{
-		// Как _tgui_DrawStringInRect: GetCurrentFontHeight(), не ширина строки.
 		const short th = (short)font.GetHeight();
-		ty = (short)(rectBottom - th + th / 8);
+		// Нижний ряд битмапа совпадает с rectBottom (inclusive), без сдвига th/8 из _tgui_DrawStringInRect.
+		ty = (short)(rectBottom - th + 1);
 	}
 
 	DrawEnv env;
