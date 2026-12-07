@@ -3,6 +3,8 @@
 #include "stdafx.h"
 #include "GuLogicalPixelDraw.h"
 #include "../model/GuTypes.h"
+#include "../model/GuElementBgBmp.h"
+#include "../model/GuRgb565.h"
 
 namespace
 {
@@ -60,6 +62,16 @@ static void ComputeInnerRoundRect(
 	outInnerRadius = innerR;
 }
 
+// Цвет клетки шахматки «прозрачности» в логических координатах дисплея (как в Photoshop).
+static COLORREF TransparencyCheckerColorAt(int lx, int ly)
+{
+	const int cellLogicalPx = 4;
+	const int cx = lx / cellLogicalPx;
+	const int cy = ly / cellLogicalPx;
+	const BOOL lightSquare = (((cx + cy) & 1) == 0);
+	return lightSquare ? RGB(255, 255, 255) : RGB(192, 192, 192);
+}
+
 } // namespace
 
 void GuFillLogicalPixel(
@@ -93,7 +105,8 @@ void GuDrawRoundRectFillBorderLogical(
 	int cornerRadiusLogical,
 	int borderWidthLogical,
 	COLORREF fillColor,
-	COLORREF borderColor)
+	COLORREF borderColor,
+	GuLogicalFillPattern fillPattern)
 {
 	if (cornerRadiusLogical < 0)
 		cornerRadiusLogical = 0;
@@ -128,12 +141,54 @@ void GuDrawRoundRectFillBorderLogical(
 					x, y,
 					(int)inner.left, (int)inner.top, (int)inner.right, (int)inner.bottom,
 					innerRadius))
-					cr = fillColor;
+				{
+					if (fillPattern == GuLogicalFill_TransparencyChecker)
+						cr = TransparencyCheckerColorAt(x, y);
+					else
+						cr = fillColor;
+				}
 				else
 					cr = borderColor;
 			}
+			else if (fillPattern == GuLogicalFill_TransparencyChecker)
+				cr = TransparencyCheckerColorAt(x, y);
 
 			GuFillLogicalPixel(dc, deviceOriginLeft, deviceOriginTop, zoomPercent, x, y, cr);
+		}
+	}
+}
+
+void GuDrawElementBgBmpLogical(
+	CDC& dc,
+	int deviceOriginLeft,
+	int deviceOriginTop,
+	int zoomPercent,
+	int anchorLeftLogical,
+	int anchorTopLogical,
+	const GuElementBgBmp& bmp,
+	int displayWidthLogical,
+	int displayHeightLogical)
+{
+	if (!bmp.IsLoaded())
+		return;
+	if (displayWidthLogical < 1 || displayHeightLogical < 1)
+		return;
+
+	const UINT32 imgW = bmp.GetWidth();
+	const UINT32 imgH = bmp.GetHeight();
+	for (UINT32 y = 0; y < imgH; ++y)
+	{
+		const int ly = anchorTopLogical + (int)y;
+		if (ly < 0 || ly >= displayHeightLogical)
+			continue;
+		for (UINT32 x = 0; x < imgW; ++x)
+		{
+			const int lx = anchorLeftLogical + (int)x;
+			if (lx < 0 || lx >= displayWidthLogical)
+				continue;
+			const UINT16 rgb565 = bmp.GetPixel(x, y);
+			const COLORREF cr = GuRgb565ToColorRef(rgb565);
+			GuFillLogicalPixel(dc, deviceOriginLeft, deviceOriginTop, zoomPercent, lx, ly, cr);
 		}
 	}
 }

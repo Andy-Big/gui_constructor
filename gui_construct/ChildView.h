@@ -7,6 +7,7 @@
 #pragma once
 
 #include "model/GuTypes.h"
+#include "view/GuLogicalPixelDraw.h"
 
 class CChildView : public CWnd
 {
@@ -85,7 +86,8 @@ private:
 	void DrawElements(CDC& dc, const CRect& device);
 	// Заливка и рамка элемента — логические пиксели дисплея (превью как на TFT).
 	void DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, const GuRect& logicalOuter,
-		int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const;
+		int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
+		GuLogicalFillPattern fillPattern = GuLogicalFill_Solid) const;
 	// Пунктирная рамка выделения + четыре ручки (lockedFixed — серый стиль).
 	void DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed);
 	// Одна квадратная ручка изменения размера с центром (cx, cy) и цветом заливки.

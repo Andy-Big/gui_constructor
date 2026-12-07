@@ -7,8 +7,8 @@
 
 // RGB565 как на МК (LCDUI); преобразования для редактора.
 
-// Упаковать 24-битный цвет 0x00RRGGBB в RGB565.
-// rgb24 — цвет в формате COLORREF/RGB (старший байт не используется).
+// Упаковать 24-битный цвет 0x00RRGGBB в RGB565 (как в GuPropertiesPane: R<<16|G<<8|B).
+// Не путать с макросом RGB() / COLORREF (0x00BBGGRR) — для COLORREF сначала разобрать GetR/G/BValue.
 // Возвращает 16-битный RGB565.
 UINT16 GuRgb565FromColor24(UINT32 rgb24);
 

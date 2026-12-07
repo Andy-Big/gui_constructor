@@ -20,11 +20,11 @@
 #include "model/GuRgb565.h"
 #include "model/GuFileTrace.h"
 #include "view/GuLogicalPixelDraw.h"
+#include "model/GuElementBgBmp.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #endif
-
 
 // Конструктор: стартовый зум 200 %, ничего не тащим, панорама в нуле.
 CChildView::CChildView()
@@ -388,7 +388,8 @@ void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 
 // Заливка и рамка в логических px position; на холсте — те же блоки device, что у lcd_ui-текста.
 void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, const GuRect& logicalOuter,
-	int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const
+	int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
+	GuLogicalFillPattern fillPattern) const
 {
 	GuDrawRoundRectFillBorderLogical(
 		dc,
@@ -399,7 +400,8 @@ void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, con
 		cornerRadiusLogical,
 		borderWidthLogical,
 		fillCr,
-		borderCr);
+		borderCr,
+		fillPattern);
 }
 
 // Нарисовать элементы активного экрана с учётом designPreviewState каждого;
@@ -421,13 +423,48 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		const GuVisualState vis = scr->GetElementDesignPreviewState(i);
 		// Заливка без обводки (рамка только у выделенного — DrawSelection).
 		const GuBgPaint bgPaint = elem->GetBgPaint();
-		if (bgPaint == GuBgPaint_Fill || bgPaint == GuBgPaint_Image)
+		if (bgPaint == GuBgPaint_Fill)
 		{
 			const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
 			const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
 			DrawElementFillAndBorder(dc, device, elem->GetPosition(),
 				(int)elem->GetCornerRadius(), (int)elem->GetBorderWidth(),
-				fillCr, borderCr);
+				fillCr, borderCr, GuLogicalFill_Solid);
+		}
+		else if (bgPaint == GuBgPaint_Image)
+		{
+			// Как BGP_IMAGE на МК: BMP от левого верхнего угла position, без рамки и скругления.
+			GuProject& project = GuGetProject();
+			const CString& stored = elem->GetBgImageForVisualState(vis);
+			const GuElementBgBmp* pBgBmp = NULL;
+			if (!stored.IsEmpty())
+			{
+				const CString absPath = project.ResolveAssetPath(stored);
+				if (!absPath.IsEmpty())
+					GuElementBgBmpCache::GetOrLoad(absPath, pBgBmp);
+			}
+			if (pBgBmp != NULL && pBgBmp->IsLoaded())
+			{
+				const GuRect& pos = elem->GetPosition();
+				GuDrawElementBgBmpLogical(
+					dc,
+					device.left,
+					device.top,
+					m_zoomPercent,
+					(int)pos.left,
+					(int)pos.top,
+					*pBgBmp,
+					(int)project.GetDisplayWidth(),
+					(int)project.GetDisplayHeight());
+			}
+			else
+			{
+				const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
+				const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
+				DrawElementFillAndBorder(dc, device, elem->GetPosition(),
+					(int)elem->GetCornerRadius(), 0,
+					fillCr, borderCr, GuLogicalFill_TransparencyChecker);
+			}
 		}
 		else if (bgPaint == GuBgPaint_Screen)
 		{

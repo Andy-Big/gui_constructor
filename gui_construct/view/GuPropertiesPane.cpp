@@ -18,6 +18,7 @@
 #include "../model/GuTguiConfig.h"
 #include "../model/GuRgb565.h"
 #include "GuDesignUnderlayDraw.h"
+#include "../model/GuElementBgBmp.h"
 #include "../model/GuTypes.h"
 #include "../MainFrm.h"
 
@@ -1481,18 +1482,22 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	}
 	case PropBgImageEn:
 		elem->SetBgImageEn(project.NormalizeAssetPathForStorage(str));
+		GuElementBgBmpCache::ClearCache();
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropBgImagePress:
 		elem->SetBgImagePress(project.NormalizeAssetPathForStorage(str));
+		GuElementBgBmpCache::ClearCache();
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropBgImageDis:
 		elem->SetBgImageDis(project.NormalizeAssetPathForStorage(str));
+		GuElementBgBmpCache::ClearCache();
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropBgImageAct:
 		elem->SetBgImageAct(project.NormalizeAssetPathForStorage(str));
+		GuElementBgBmpCache::ClearCache();
 		project.SetModified(TRUE);
 		return TRUE;
 	default:

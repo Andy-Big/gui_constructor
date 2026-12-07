@@ -7,6 +7,7 @@
 #include "GuFileTrace.h"
 #include "GuTypes.h"
 #include "GuElement.h"
+#include "GuElementBgBmp.h"
 
 // Единственный проект приложения (синглтон на уровне модуля).
 static GuProject g_guProject;
@@ -174,6 +175,7 @@ void GuProject::EnsureDefaultScreen()
 // Новый документ: значения по умолчанию, путь очищен, изменений нет.
 void GuProject::NewDocument()
 {
+	GuElementBgBmpCache::ClearCache();
 	SetDefaults();
 	m_path.Empty();
 	m_modified = FALSE;
@@ -525,6 +527,7 @@ BOOL GuProject::Save()
 // чтобы при ошибке не осталось смеси старого и нового.
 BOOL GuProject::LoadFromFile(LPCTSTR path)
 {
+	GuElementBgBmpCache::ClearCache();
 	m_path.Empty();
 	m_modified = FALSE;
 	m_displayWidth = kDefaultDisplayWidth;
