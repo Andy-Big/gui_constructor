@@ -677,7 +677,8 @@ void GuProjectTreeCtrl::OnCaptureChanged(CWnd* pWnd)
 	CTreeCtrl::OnCaptureChanged(pWnd);
 }
 
-// Esc во время перетаскивания — отмена без изменения порядка элементов.
+// Esc во время перетаскивания — отмена без изменения порядка элементов;
+// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки на одну позицию.
 void GuProjectTreeCtrl::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
 	if (m_dragActive && nChar == VK_ESCAPE)
@@ -685,5 +686,78 @@ void GuProjectTreeCtrl::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 		EndElementDrag(FALSE);
 		return;
 	}
+
+	// Ctrl+↑ / Ctrl+↓. Обработчик живёт в дереве, поэтому клавиши срабатывают
+	// только когда клавиатурный фокус действительно в этом списке (не на холсте
+	// и не в полях панели свойств — там свои обработчики).
+	// m_dragActive исключаем: во время перетаскивания порядок применяется мышью.
+	const BOOL ctrlPressed = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+	if (ctrlPressed && !m_dragActive && (nChar == VK_UP || nChar == VK_DOWN))
+	{
+		MoveSelectedElementByKeyboard(nChar == VK_UP ? -1 : 1);
+		// Клавишу «съедаем» в любом случае: иначе контрол прокрутит список,
+		// и выделение «уедет» из вида при перемещении элемента к краю.
+		return;
+	}
+
 	CTreeCtrl::OnKeyDown(nChar, nRepCnt, nFlags);
+}
+
+// Сдвинуть выделенный элемент по дереву на delta позиций в порядке отрисовки.
+// delta — направление: -1 — на одну строку выше (раньше в списке = ниже на холсте),
+// +1 — на одну строку ниже (позже в списке = поверх остальных).
+// Возвращает TRUE, если порядок действительно изменился; FALSE — выделен не элемент,
+// элементов меньше двух или элемент уже на краю списка.
+BOOL GuProjectTreeCtrl::MoveSelectedElementByKeyboard(int delta)
+{
+	if (delta == 0)
+		return FALSE;
+
+	// Переставляем только элементы: корень «Настройки GUI» и заголовки экранов
+	// — статичные узлы иерархии (как и при перетаскивании мышью).
+	const HTREEITEM hSel = GetSelectedItem();
+	if (hSel == NULL)
+		return FALSE;
+
+	GuProjectTreeNodeKind kind;
+	size_t screenIndex = 0;
+	int elementIndex = -1;
+	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hSel), kind, screenIndex, elementIndex))
+		return FALSE;
+	if (kind != GuProjectTree_Element || elementIndex < 0)
+		return FALSE;
+
+	GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+
+	const size_t count = scr->GetElementCount();
+	const size_t fromIndex = (size_t)elementIndex;
+
+	// Новый слот вставки в модели (см. GuScreen::MoveElementToSlot):
+	// вверх — место предыдущего элемента, вниз — сразу за следующим.
+	// На краях списка сдвиг невозможен.
+	if (delta < 0)
+	{
+		if (fromIndex == 0)
+			return FALSE;
+	}
+	else
+	{
+		if (fromIndex + 1 >= count)
+			return FALSE;
+	}
+	const size_t slotIndex = (delta < 0) ? fromIndex - 1 : fromIndex + 2;
+
+	if (!project.MoveElement(screenIndex, fromIndex, slotIndex))
+		return FALSE;
+
+	// Порядок узлов дерева приводим к модели, затем обновляем холст,
+	// панель свойств и строку состояния.
+	RebuildElementBranch(screenIndex);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+	return TRUE;
 }

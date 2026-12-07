@@ -38,7 +38,8 @@ protected:
 	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
 	// Потеря захвата мыши (Alt+Tab, меню и т.п.) — отмена перетаскивания.
 	afx_msg void OnCaptureChanged(CWnd* pWnd);
-	// Esc во время перетаскивания — отмена без изменения порядка.
+	// Esc во время перетаскивания — отмена без изменения порядка;
+	// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки.
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
 	DECLARE_MESSAGE_MAP()
 
@@ -46,6 +47,12 @@ private:
 	void OnUserSelection(DWORD_PTR itemData);
 
 	// --- Перетаскивание элементов внутри экрана (порядок отрисовки) ---
+
+	// Сдвинуть выделенный элемент на delta позиций в порядке отрисовки
+	// (delta = -1 — к началу списка, +1 — к концу). Работает как перетаскивание:
+	// меняет модель, перестраивает ветку экрана и обновляет холст.
+	// Возвращает TRUE, если порядок изменился (или FALSE при неверном узле/на краю).
+	BOOL MoveSelectedElementByKeyboard(int delta);
 
 	// Обновить позицию вставки и линию-маркер под текущей точкой курсора.
 	void UpdateDropMarker(CPoint point);
