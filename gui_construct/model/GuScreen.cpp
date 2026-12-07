@@ -90,10 +90,20 @@ void GuScreen::EnsureDesignSizeSync()
 // Параллельно добавляется запись «Дизайн» с дефолтами. Возвращает индекс.
 size_t GuScreen::AddElement()
 {
-	m_elements.push_back(GuElement());
-	m_elementDesign.push_back(GuElementDesignData());
+	return InsertElement(m_elements.size());
+}
+
+// Вставить элемент в позицию insertIndex (0..count; больше count — в конец).
+// Параллельно вставляется запись «Дизайн» с дефолтами. Возвращает индекс.
+size_t GuScreen::InsertElement(size_t insertIndex)
+{
+	if (insertIndex > m_elements.size())
+		insertIndex = m_elements.size();
+	const ptrdiff_t pos = (ptrdiff_t)insertIndex;
+	m_elements.insert(m_elements.begin() + pos, GuElement());
+	m_elementDesign.insert(m_elementDesign.begin() + pos, GuElementDesignData());
 	EnsureDesignSizeSync();
-	return m_elements.size() - 1;
+	return insertIndex;
 }
 
 // Удалить элемент по индексу; FALSE — такого индекса нет.

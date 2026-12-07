@@ -73,8 +73,12 @@ public:
 	GuElement* GetElement(size_t index);
 	const GuElement* GetElement(size_t index) const;
 
-	// Добавить новый элемент и вернуть его индекс.
+	// Добавить новый элемент в конец списка и вернуть его индекс.
 	size_t AddElement();
+	// Вставить новый элемент в позицию insertIndex (0..GetElementCount();
+	// GetElementCount() — в конец, то есть поверх остальных).
+	// Запись «Дизайн» вставляется параллельно с дефолтами. Возвращает индекс нового элемента.
+	size_t InsertElement(size_t insertIndex);
 	// Удалить элемент по индексу; FALSE, если индекса нет.
 	BOOL RemoveElement(size_t index);
 	// Переместить элемент внутри экрана (порядок в векторе = порядок отрисовки:

@@ -240,26 +240,68 @@ const GuScreen* GuProject::GetActiveScreen() const
 // Добавить экран с уникальным именем и переключиться на него.
 size_t GuProject::AddScreen()
 {
+	return InsertScreenAt(m_screens.size());
+}
+
+// Вставить новый экран в позицию insertIndex (0..count; больше — в конец).
+// Имя подбирается до вставки, чтобы не конфликтовать с существующими экранами.
+size_t GuProject::InsertScreenAt(size_t insertIndex)
+{
+	if (insertIndex > m_screens.size())
+		insertIndex = m_screens.size();
 	GuScreen scr;
 	scr.SetName(MakeDefaultScreenName());
-	m_screens.push_back(scr);
-	m_activeScreenIndex = m_screens.size() - 1;
+	m_screens.insert(m_screens.begin() + (ptrdiff_t)insertIndex, scr);
+	m_activeScreenIndex = insertIndex;
 	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
 	SetModified(TRUE);
-	return m_activeScreenIndex;
+	return insertIndex;
+}
+
+// Дублировать экран: копия вставляется сразу за исходным.
+// prevscreen/childscreen и параметры экрана копируются как есть (это копия,
+// а не новый независимый экран); уникализируется только имя экрана.
+size_t GuProject::DuplicateScreen(size_t screenIndex)
+{
+	const GuScreen* src = GetScreen(screenIndex);
+	if (src == NULL)
+		return (size_t)-1;
+	GuScreen copy = *src;
+	// Имя подбираем до вставки: иначе копия попадёт в перебор MakeDefaultScreenName.
+	copy.SetName(MakeDefaultScreenName());
+	const size_t insertIndex = screenIndex + 1;
+	m_screens.insert(m_screens.begin() + (ptrdiff_t)insertIndex, copy);
+	m_activeScreenIndex = insertIndex;
+	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
+	SetModified(TRUE);
+	return insertIndex;
 }
 
 // Удалить активный экран; при необходимости сдвигает активный индекс на соседний.
 // FALSE — нельзя удалить последний экран (инвариант «хотя бы один экран»).
 BOOL GuProject::DeleteActiveScreen()
 {
-	if (m_screens.size() <= 1)
+	return DeleteScreen(m_activeScreenIndex);
+}
+
+// Удалить экран по индексу.
+// Активный индекс: при удалении экрана выше активного — уменьшается на 1,
+// при удалении самого активного — указывает на следующий (или на последний).
+BOOL GuProject::DeleteScreen(size_t index)
+{
+	if (m_screens.size() <= 1 || index >= m_screens.size())
 		return FALSE;
-	const size_t idx = m_activeScreenIndex;
-	m_screens.erase(m_screens.begin() + (ptrdiff_t)idx);
-	if (m_activeScreenIndex >= m_screens.size())
+
+	m_screens.erase(m_screens.begin() + (ptrdiff_t)index);
+	if (m_activeScreenIndex > index)
+		--m_activeScreenIndex;
+	else if (m_activeScreenIndex >= m_screens.size())
 		m_activeScreenIndex = m_screens.size() - 1;
+	// Выделение элемента принадлежало экрану (возможно, удалённому) — сбрасываем.
 	m_selectedElementIndex = -1;
+	m_projectConfigSelected = FALSE;
 	SetModified(TRUE);
 	return TRUE;
 }
@@ -289,10 +331,25 @@ BOOL GuProject::SelectNextScreen()
 // Возвращает индекс нового элемента или (size_t)-1, если активного экрана нет.
 size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogicalY)
 {
-	GuScreen* scr = GetActiveScreen();
+	// GetActiveScreen гарантирует наличие экрана и корректный активный индекс.
+	if (GetActiveScreen() == NULL)
+		return (size_t)-1;
+	return InsertElementOnScreen(m_activeScreenIndex, centerLogicalX, centerLogicalY, (size_t)-1);
+}
+
+// Вставить элемент 20×20 с центром (centerLogicalX, centerLogicalY) на экране screenIndex
+// в позицию insertIndex (0..GetElementCount(); больше — в конец списка).
+// Экран становится активным, новый элемент — выделенным (важно для команд дерева:
+// пользователь должен сразу увидеть и свойства результата).
+// Возвращает индекс нового элемента или (size_t)-1, если экрана нет.
+size_t GuProject::InsertElementOnScreen(
+	size_t screenIndex, int centerLogicalX, int centerLogicalY, size_t insertIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
 	if (scr == NULL)
 		return (size_t)-1;
-	const size_t index = scr->AddElement();
+
+	const size_t index = scr->InsertElement(insertIndex);
 	GuElement* elem = scr->GetElement(index);
 	if (elem != NULL)
 	{
@@ -315,9 +372,79 @@ size_t GuProject::AddElementOnActiveScreen(int centerLogicalX, int centerLogical
 		// «Дизайн» хранится на экране отдельно; у нового элемента — явные дефолты.
 		scr->ResetElementDesignDefaults(index);
 	}
+	m_activeScreenIndex = screenIndex;
 	m_selectedElementIndex = (int)index;
+	m_projectConfigSelected = FALSE;
 	SetModified(TRUE);
 	return index;
+}
+
+// Дублировать элемент: копия вставляется сразу за исходным (ниже строкой в дереве,
+// выше в порядке отрисовки). Настройки группы «Дизайн» тоже копируются.
+// Имя элемента на экране должно быть уникальным — при совпадении добавляется суффикс.
+size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return (size_t)-1;
+	const GuElement* srcElem = scr->GetElement(elementIndex);
+	if (srcElem == NULL)
+		return (size_t)-1;
+
+	// Копии значений делаем ДО вставки: insert сдвигает элементы после исходного
+	// и инвалидирует указатели/ссылки на них.
+	const GuElement copy = *srcElem;
+	const CString srcName = srcElem->GetElementName();
+	const GuElementDesignData designCopy = scr->GetElementDesignData(elementIndex);
+
+	const size_t newIndex = scr->InsertElement(elementIndex + 1);
+	GuElement* dstElem = scr->GetElement(newIndex);
+	if (dstElem == NULL)
+		return (size_t)-1;
+	*dstElem = copy;
+	scr->GetElementDesignData(newIndex) = designCopy;
+	// Имя уникализируем на экране: element_1 → element_1_1 и т.д.
+	if (srcName.IsEmpty())
+		dstElem->SetElementName(scr->AllocateDefaultElementName());
+	else
+		scr->SetElementNameUnique(newIndex, srcName);
+
+	m_activeScreenIndex = screenIndex;
+	m_selectedElementIndex = (int)newIndex;
+	m_projectConfigSelected = FALSE;
+	SetModified(TRUE);
+	return newIndex;
+}
+
+// Удалить элемент по индексу; индексы элементов после удалённого сдвигаются на -1.
+// Выделение активного экрана корректируется: удалённый элемент заменяется следующим
+// (или последним), иначе индекс выделения просто уменьшается на 1.
+BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+	if (!scr->RemoveElement(elementIndex))
+		return FALSE;
+
+	if (screenIndex == m_activeScreenIndex && m_selectedElementIndex >= 0)
+	{
+		size_t sel = (size_t)m_selectedElementIndex;
+		if (sel > elementIndex)
+			--sel;
+		else if (sel == elementIndex)
+		{
+			// Элемент под выделением удалён: выделяем следующий на его месте,
+			// а если он был последним — предыдущий. Пустой экран — без выделения.
+			if (scr->GetElementCount() == 0)
+				sel = (size_t)-1;
+			else if (sel >= scr->GetElementCount())
+				sel = scr->GetElementCount() - 1;
+		}
+		m_selectedElementIndex = (sel == (size_t)-1) ? -1 : (int)sel;
+	}
+	SetModified(TRUE);
+	return TRUE;
 }
 
 // Удалить выделенный элемент активного экрана.
@@ -326,19 +453,7 @@ BOOL GuProject::DeleteSelectedElement()
 {
 	if (m_selectedElementIndex < 0)
 		return FALSE;
-	GuScreen* scr = GetActiveScreen();
-	if (scr == NULL)
-		return FALSE;
-	const size_t idx = (size_t)m_selectedElementIndex;
-	if (!scr->RemoveElement(idx))
-		return FALSE;
-	// Индекс выделения не должен выйти за новый размер списка.
-	if (scr->GetElementCount() == 0)
-		m_selectedElementIndex = -1;
-	else if ((size_t)m_selectedElementIndex >= scr->GetElementCount())
-		m_selectedElementIndex = (int)scr->GetElementCount() - 1;
-	SetModified(TRUE);
-	return TRUE;
+	return DeleteElement(m_activeScreenIndex, (size_t)m_selectedElementIndex);
 }
 
 // Переместить элемент экрана (порядок = порядок отрисовки: последний — сверху).

@@ -255,7 +255,7 @@
 | Зона | MFC | Назначение |
 |------|-----|------------|
 | Холст | `CChildView` → Design canvas | размер = `displayWidth`×`displayHeight` проекта, zoom, grid, selection |
-| Дерево | `GuProjectTreeCtrl` (слева от холста) | **Настройки GUI** → экраны → элементы; инкрементальные `OnScreen*` / `OnElement*` (без `DeleteAllItems` при выборе и правках); полная `RebuildFromProject` — только новый документ / загрузка `.guip`; **перетаскивание элементов drag-and-drop** внутри экрана и **`Ctrl+↑` / `Ctrl+↓`** при фокусе в дереве — порядок строк = порядок отрисовки (линия вставки, Esc/потеря захвата — отмена) |
+| Дерево | `GuProjectTreeCtrl` (слева от холста) | **Настройки GUI** → экраны → элементы; инкрементальные `OnScreen*` / `OnElement*` (без `DeleteAllItems` при выборе и правках); полная `RebuildFromProject` — только новый документ / загрузка `.guip`; **перетаскивание элементов drag-and-drop** внутри экрана и **`Ctrl+↑` / `Ctrl+↓`** при фокусе в дереве — порядок строк = порядок отрисовки (линия вставки, Esc/потеря захвата — отмена); **контекстное меню** (правая кнопка): экран — «Вставить новый экран», «Дублировать экран», «Вставить новый элемент» (в конец списка), «Удалить экран»; элемент — «Вставить новый элемент» (под ним), «Дублировать элемент», «Удалить элемент» (удаление — с подтверждением; модель: `InsertScreenAt` / `DuplicateScreen` / `DeleteScreen`, `InsertElementOnScreen` / `DuplicateElement` / `DeleteElement`) |
 | Палитра | Pane | Добавить элемент |
 | Свойства | `CMFCPropertyGridCtrl` | Поля RGB565, шрифт, UTF-8 текст, BMP |
 | Меню | `gui_construct.rc` | New, Open, Save, Export |
@@ -348,7 +348,7 @@ flowchart TB
 | **E1** | Холст по размеру проекта, сетка, zoom | ChildView |
 | **E2** | Модель + Load/Save `.guip` | Round-trip без потерь |
 | **E3** | Добавление, move/resize | Hit-test по rect |
-| **E4** | Property grid + дерево проекта | UTF-8, RGB565, шрифт, BMP; `GuTguiConfig` (TG_CONFIG), дерево «Настройки GUI» → экраны → элементы, перестановка элементов drag-and-drop и `Ctrl+↑` / `Ctrl+↓` (порядок отрисовки) |
+| **E4** | Property grid + дерево проекта | UTF-8, RGB565, шрифт, BMP; `GuTguiConfig` (TG_CONFIG), дерево «Настройки GUI» → экраны → элементы, перестановка элементов drag-and-drop и `Ctrl+↑` / `Ctrl+↓` (порядок отрисовки), контекстное меню узлов (вставить/дублировать/удалить экран и элемент) |
 | **E5** | Export `tgui_generated_*` | Сборка firmware |
 | **E6** | Встроенный BMP→cimg | `.cimg` в export |
 | **E7** | Undo, align, press preview | UX |

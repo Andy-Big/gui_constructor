@@ -45,9 +45,23 @@ BEGIN_MESSAGE_MAP(GuProjectTreeCtrl, CTreeCtrl)
 	ON_NOTIFY_REFLECT(TVN_BEGINDRAG, &GuProjectTreeCtrl::OnBegindrag)
 	ON_WM_MOUSEMOVE()
 	ON_WM_LBUTTONUP()
+	// Контекстное меню экранов и элементов дерева.
+	ON_WM_RBUTTONDOWN()
 	ON_WM_CAPTURECHANGED()
 	ON_WM_KEYDOWN()
 END_MESSAGE_MAP()
+
+// Команды контекстного меню дерева. Меню строится программно (не ресурс .rc):
+// состав и доступность пунктов зависят от типа узла (экран / элемент).
+enum GuProjectTreeContextCmd
+{
+	GuTreeCmd_InsertScreen = 1,		// вставить новый экран ниже узла
+	GuTreeCmd_DuplicateScreen = 2,	// дублировать экран ниже узла
+	GuTreeCmd_InsertElement = 3,	// вставить новый элемент
+	GuTreeCmd_DuplicateElement = 4,	// дублировать элемент ниже узла
+	GuTreeCmd_DeleteScreen = 5,		// удалить экран (с подтверждением)
+	GuTreeCmd_DeleteElement = 6		// удалить элемент (с подтверждением)
+};
 
 static HTREEITEM InsertTreeChild(
 	CTreeCtrl& tree, HTREEITEM parent, LPCTSTR text, DWORD_PTR data, HTREEITEM insertAfter = TVI_LAST)
@@ -203,6 +217,15 @@ void GuProjectTreeCtrl::OnScreenAdded(size_t screenIndex)
 			GuProjectTreePackData(GuProjectTree_Element, screenIndex, (int)ei));
 	}
 	Expand(hScr, TVE_EXPAND);
+
+	// Экран мог быть вставлен не в конец списка (контекстное меню «Вставить новый
+	// экран»/«Дублировать экран»): экраны ниже сдвинулись на одну позицию, а в их
+	// узлах хранятся старые индексы. Без переиндексации, например, узел «Экран2»
+	// остаётся с индексом 1, который теперь принадлежит новому «Экран3», и выбор
+	// «Экран2» переключал бы активным чужой экран. Переиндексация затрагивает
+	// только экраны от вставленного и ниже; при новом документе (последовательное
+	// добавление в конец) она ничего не меняет.
+	ReindexScreenBranchesFrom(screenIndex);
 }
 
 void GuProjectTreeCtrl::OnScreenRemoved(size_t removedScreenIndex)
@@ -760,4 +783,188 @@ BOOL GuProjectTreeCtrl::MoveSelectedElementByKeyboard(int delta)
 	if (pFrame != NULL)
 		pFrame->RefreshAfterSelectionChange();
 	return TRUE;
+}
+
+// Правая кнопка мыши в дереве: выделяем узел под курсором (чтобы подсветка
+// соответствовала объекту, к которому относится меню) и показываем контекстное
+// меню для экрана или элемента. Корень «Настройки GUI» меню не имеет.
+// nFlags — состояние клавиш; point — точка нажатия в клиентских координатах.
+void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
+{
+	CTreeCtrl::OnRButtonDown(nFlags, point);
+
+	// Во время перетаскивания элемента меню не показываем: его модальный цикл
+	// конфликтует с захватом мыши и линией вставки.
+	if (m_dragActive)
+		return;
+
+	const HTREEITEM hItem = HitTest(point);
+	if (hItem == NULL)
+		return;
+
+	// Выделение узла переводит выбор в модель (экран/элемент) — команды меню
+	// применяются к тому объекту, на котором вызвано меню.
+	SelectItem(hItem);
+	SetFocus();
+
+	GuProjectTreeNodeKind kind;
+	size_t screenIndex = 0;
+	int elementIndex = -1;
+	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex))
+		return;
+	if (kind != GuProjectTree_Screen && kind != GuProjectTree_Element)
+		return;
+
+	// Меню строится программно: у экранов и элементов разный набор пунктов.
+	CMenu menu;
+	if (!menu.CreatePopupMenu())
+		return;
+
+	const GuProject& project = GuGetProject();
+	if (kind == GuProjectTree_Screen)
+	{
+		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertScreen, _T("Вставить новый экран"));
+		menu.AppendMenu(MF_STRING, GuTreeCmd_DuplicateScreen, _T("Дублировать экран"));
+		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertElement, _T("Вставить новый элемент"));
+		menu.AppendMenu(MF_SEPARATOR);
+		// Последний экран удалять нельзя (инвариант проекта: хотя бы один экран).
+		const UINT deleteFlags = (project.GetScreenCount() > 1)
+			? MF_STRING : (MF_STRING | MF_GRAYED);
+		menu.AppendMenu(deleteFlags, GuTreeCmd_DeleteScreen, _T("Удалить экран"));
+	}
+	else
+	{
+		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertElement, _T("Вставить новый элемент"));
+		menu.AppendMenu(MF_STRING, GuTreeCmd_DuplicateElement, _T("Дублировать элемент"));
+		menu.AppendMenu(MF_SEPARATOR);
+		// Зафиксированный («замок» группы «Дизайн») элемент не удаляем —
+		// как и пункт меню «Проект → Удалить элемент».
+		const GuScreen* scr = project.GetScreen(screenIndex);
+		const BOOL locked = (scr != NULL && elementIndex >= 0)
+			? scr->GetElementDesignLocked((size_t)elementIndex) : FALSE;
+		menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+			GuTreeCmd_DeleteElement, _T("Удалить элемент"));
+	}
+
+	CPoint screenPt = point;
+	ClientToScreen(&screenPt);
+	// Меню должно получить фокус, иначе оно не закроется по клику вне его.
+	SetForegroundWindow();
+	// TPM_RETURNCMD: TrackPopupMenu сам возвращает выбранную команду и не
+	// отправляет WM_COMMAND — отдельные ON_COMMAND-обработчики не нужны.
+	const UINT cmd = (UINT)menu.TrackPopupMenu(
+		TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+		screenPt.x, screenPt.y, this);
+	menu.DestroyMenu();
+
+	if (cmd != 0)
+		ExecuteContextCommand(cmd, kind, screenIndex, elementIndex);
+}
+
+// Выполнить команду контекстного меню дерева.
+// cmd — GuTreeCmd_*; kind/screenIndex/elementIndex — узел, на котором вызвано меню.
+// После изменения модели обновляем только затронутую ветку дерева и связанные панели.
+void GuProjectTreeCtrl::ExecuteContextCommand(
+	UINT cmd, GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex)
+{
+	GuProject& project = GuGetProject();
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	CDesignHostWnd* host = (pFrame != NULL) ? &pFrame->GetDesignHost() : NULL;
+
+	switch (cmd)
+	{
+	case GuTreeCmd_InsertScreen:
+	{
+		// Новый экран — сразу за «этим» (ниже в дереве), он же становится активным.
+		const size_t newIndex = project.InsertScreenAt(screenIndex + 1);
+		if (host != NULL)
+			host->NotifyScreenAdded(newIndex);
+		break;
+	}
+	case GuTreeCmd_DuplicateScreen:
+	{
+		const size_t newIndex = project.DuplicateScreen(screenIndex);
+		if (newIndex == (size_t)-1)
+			return;
+		if (host != NULL)
+			host->NotifyScreenAdded(newIndex);
+		break;
+	}
+	case GuTreeCmd_DeleteScreen:
+	{
+		const GuScreen* scr = project.GetScreen(screenIndex);
+		if (scr == NULL || project.GetScreenCount() <= 1)
+			return;
+		CString msg;
+		msg.Format(_T("Удалить экран «%s» со всеми элементами?"), (LPCTSTR)scr->GetName());
+		if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+			return;
+		if (!project.DeleteScreen(screenIndex))
+			return;
+		if (host != NULL)
+			host->NotifyScreenRemoved(screenIndex);
+		break;
+	}
+	case GuTreeCmd_InsertElement:
+	{
+		// Центр вставки — центр дисплея. Для узла экрана элемент идёт в конец
+		// списка (поверх остальных), для узла элемента — сразу под ним.
+		const size_t insertIndex = (kind == GuProjectTree_Element && elementIndex >= 0)
+			? (size_t)elementIndex + 1 : (size_t)-1;
+		const size_t newIndex = project.InsertElementOnScreen(
+			screenIndex,
+			(int)project.GetDisplayWidth() / 2,
+			(int)project.GetDisplayHeight() / 2,
+			insertIndex);
+		if (newIndex == (size_t)-1)
+			return;
+		if (host != NULL)
+			host->NotifyElementAdded(screenIndex, newIndex);
+		break;
+	}
+	case GuTreeCmd_DuplicateElement:
+	{
+		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		const size_t newIndex = project.DuplicateElement(screenIndex, (size_t)elementIndex);
+		if (newIndex == (size_t)-1)
+			return;
+		if (host != NULL)
+			host->NotifyElementAdded(screenIndex, newIndex);
+		break;
+	}
+	case GuTreeCmd_DeleteElement:
+	{
+		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		const GuScreen* scr = project.GetScreen(screenIndex);
+		const GuElement* elem = (scr != NULL) ? scr->GetElement((size_t)elementIndex) : NULL;
+		if (elem == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
+			return;
+		// Пустое имя элемента в подписи заменяем тем же текстом, что и в дереве.
+		CString name = elem->GetElementName();
+		if (name.IsEmpty())
+			name = _T("(элемент)");
+		CString msg;
+		msg.Format(_T("Удалить элемент «%s»?"), (LPCTSTR)name);
+		if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+			return;
+		if (!project.DeleteElement(screenIndex, (size_t)elementIndex))
+			return;
+		if (host != NULL)
+			host->NotifyElementRemoved(screenIndex, (size_t)elementIndex);
+		break;
+	}
+	default:
+		return;
+	}
+
+	// Холст, свойства, строка состояния и выделение в дереве — по новому состоянию модели.
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+
+	// Новый/соседний узел мог оказаться за пределами видимой части списка.
+	const HTREEITEM hSel = GetSelectedItem();
+	if (hSel != NULL)
+		EnsureVisible(hSel);
 }

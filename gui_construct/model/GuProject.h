@@ -77,8 +77,20 @@ public:
 
 	// Добавить экран и сделать его активным; возвращает индекс нового экрана.
 	size_t AddScreen();
+	// Вставить новый экран в позицию insertIndex (0..GetScreenCount();
+	// GetScreenCount() — в конец списка). Имя — свободное Screen_N.
+	// Новый экран становится активным. Возвращает индекс вставленного экрана.
+	size_t InsertScreenAt(size_t insertIndex);
+	// Дублировать экран screenIndex: копия полей и всех элементов вставляется
+	// сразу за исходным (ниже в дереве) и становится активной.
+	// Имя копии — свободное Screen_N; имена элементов внутри экрана не меняются.
+	// Возвращает индекс копии или (size_t)-1, если исходного экрана нет.
+	size_t DuplicateScreen(size_t screenIndex);
 	// Удалить активный экран; FALSE — в проекте остался единственный экран.
 	BOOL DeleteActiveScreen();
+	// Удалить экран по индексу (выделение элементов сбрасывается, активный
+	// индекс корректируется). FALSE — индекса нет или экран единственный.
+	BOOL DeleteScreen(size_t index);
 	// Перейти к предыдущему/следующему экрану; FALSE — уже крайний.
 	BOOL SelectPrevScreen();
 	BOOL SelectNextScreen();
@@ -86,6 +98,21 @@ public:
 	// и выделить его. При включённой привязке к сетке позиция выравнивается по узлам сетки.
 	// Возвращает индекс элемента или (size_t)-1 при ошибке.
 	size_t AddElementOnActiveScreen(int centerLogicalX, int centerLogicalY);
+	// Вставить элемент 20×20 с центром (centerLogicalX, centerLogicalY) на экране screenIndex
+	// в позицию insertIndex (0..GetElementCount(); больше — в конец списка).
+	// Экран становится активным, новый элемент — выделенным.
+	// Возвращает индекс элемента или (size_t)-1, если экрана нет.
+	size_t InsertElementOnScreen(size_t screenIndex, int centerLogicalX, int centerLogicalY, size_t insertIndex);
+	// Дублировать элемент elementIndex экрана screenIndex: копия полей и настроек
+	// группы «Дизайн» вставляется сразу за исходным (ниже в дереве, выше в порядке
+	// отрисовки). Имя копии делается уникальным на экране (суффикс _1, _2, …).
+	// Экран становится активным, копия — выделенной.
+	// Возвращает индекс копии или (size_t)-1, если исходного элемента нет.
+	size_t DuplicateElement(size_t screenIndex, size_t elementIndex);
+	// Удалить элемент elementIndex экрана screenIndex; выделение активного экрана
+	// корректируется (остаётся на следующем элементе или на последнем).
+	// FALSE — такого экрана/элемента нет.
+	BOOL DeleteElement(size_t screenIndex, size_t elementIndex);
 	// Удалить выделенный элемент; FALSE — выделения нет.
 	BOOL DeleteSelectedElement();
 	// Переместить элемент экрана screenIndex в позицию вставки slotIndex

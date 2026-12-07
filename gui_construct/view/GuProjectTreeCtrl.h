@@ -36,6 +36,9 @@ protected:
 	afx_msg void OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
 	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	// Правая кнопка мыши — контекстное меню экрана/элемента (с предварительным
+	// выделением узла под курсором).
+	afx_msg void OnRButtonDown(UINT nFlags, CPoint point);
 	// Потеря захвата мыши (Alt+Tab, меню и т.п.) — отмена перетаскивания.
 	afx_msg void OnCaptureChanged(CWnd* pWnd);
 	// Esc во время перетаскивания — отмена без изменения порядка;
@@ -45,6 +48,12 @@ protected:
 
 private:
 	void OnUserSelection(DWORD_PTR itemData);
+
+	// Выполнить команду контекстного меню дерева.
+	// cmd — идентификатор из GuProjectTreeContextCmd;
+	// kind/screenIndex/elementIndex — узел, на котором было вызвано меню
+	// (элемент — тот, на котором вызвано, а не обязательно выделенный).
+	void ExecuteContextCommand(UINT cmd, GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex);
 
 	// --- Перетаскивание элементов внутри экрана (порядок отрисовки) ---
 
