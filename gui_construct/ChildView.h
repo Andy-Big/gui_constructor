@@ -83,9 +83,9 @@ private:
 	void DrawDesignCanvas(CDC& dc);
 	// Нарисовать элементы активного экрана и выделение выбранного.
 	void DrawElements(CDC& dc, const CRect& device);
-	// Заливка и граница элемента (скругление, border внутрь position) в device-координатах.
-	void DrawElementFillAndBorder(CDC& dc, const CRect& outerDev, int cornerRadiusLogical,
-		int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const;
+	// Заливка и рамка элемента — логические пиксели дисплея (превью как на TFT).
+	void DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, const GuRect& logicalOuter,
+		int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const;
 	// Пунктирная рамка выделения + четыре ручки (lockedFixed — серый стиль).
 	void DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed);
 	// Одна квадратная ручка изменения размера с центром (cx, cy) и цветом заливки.

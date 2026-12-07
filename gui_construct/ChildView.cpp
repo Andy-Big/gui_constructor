@@ -19,6 +19,7 @@
 #include "model/GuScreen.h"
 #include "model/GuRgb565.h"
 #include "model/GuFileTrace.h"
+#include "view/GuLogicalPixelDraw.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -385,62 +386,20 @@ void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, color);
 }
 
-// Заливка и граница по внешнему прямоугольнику position (TG_RECT inclusive → device).
-// Граница рисуется внутрь на borderWidth px; углы — RoundRect с cornerRadius (логические px).
-void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& outerDev, int cornerRadiusLogical,
-	int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const
+// Заливка и рамка в логических px position; на холсте — те же блоки device, что у lcd_ui-текста.
+void CChildView::DrawElementFillAndBorder(CDC& dc, const CRect& devicePanel, const GuRect& logicalOuter,
+	int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr) const
 {
-	int cornerDev = 0;
-	if (cornerRadiusLogical > 0)
-	{
-		cornerDev = MulDiv(cornerRadiusLogical, m_zoomPercent, 100);
-		if (cornerDev < 1)
-			cornerDev = 1;
-	}
-	int borderDev = 0;
-	if (borderWidthLogical > 0)
-	{
-		borderDev = MulDiv(borderWidthLogical, m_zoomPercent, 100);
-		if (borderDev < 1)
-			borderDev = 1;
-	}
-
-	// Вспомогательная заливка: скруглённый или прямоугольный прямоугольник.
-	auto fillArea = [&dc](const CRect& rc, int ellipseDiameter, COLORREF cr)
-	{
-		if (rc.Width() <= 0 || rc.Height() <= 0)
-			return;
-		if (ellipseDiameter <= 0)
-		{
-			dc.FillSolidRect(&rc, cr);
-			return;
-		}
-		CBrush brush(cr);
-		CBrush* pOldBr = dc.SelectObject(&brush);
-		CPen* pNullPen = CPen::FromHandle((HPEN)GetStockObject(NULL_PEN));
-		CPen* pOldPen = dc.SelectObject(pNullPen);
-		dc.RoundRect(&rc, CPoint(ellipseDiameter, ellipseDiameter));
-		dc.SelectObject(pOldPen);
-		dc.SelectObject(pOldBr);
-	};
-
-	if (borderDev > 0)
-	{
-		fillArea(outerDev, cornerDev * 2, borderCr);
-		CRect inner = outerDev;
-		inner.DeflateRect(borderDev, borderDev);
-		if (inner.Width() > 0 && inner.Height() > 0)
-		{
-			int innerEllipse = 0;
-			if (cornerDev > borderDev)
-				innerEllipse = (cornerDev - borderDev) * 2;
-			else if (cornerDev > 0)
-				innerEllipse = 2;
-			fillArea(inner, innerEllipse, fillCr);
-		}
-	}
-	else
-		fillArea(outerDev, cornerDev * 2, fillCr);
+	GuDrawRoundRectFillBorderLogical(
+		dc,
+		devicePanel.left,
+		devicePanel.top,
+		m_zoomPercent,
+		logicalOuter,
+		cornerRadiusLogical,
+		borderWidthLogical,
+		fillCr,
+		borderCr);
 }
 
 // Нарисовать элементы активного экрана с учётом designPreviewState каждого;
@@ -461,14 +420,13 @@ void CChildView::DrawElements(CDC& dc, const CRect& device)
 		// Состояние предпросмотра из группы «Дизайн» хранится у каждого элемента.
 		const GuVisualState vis = scr->GetElementDesignPreviewState(i);
 		// Заливка без обводки (рамка только у выделенного — DrawSelection).
-		CRect rc;
-		LogicalToDevice(elem->GetPosition(), rc);
 		const GuBgPaint bgPaint = elem->GetBgPaint();
 		if (bgPaint == GuBgPaint_Fill || bgPaint == GuBgPaint_Image)
 		{
 			const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
 			const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
-			DrawElementFillAndBorder(dc, rc, (int)elem->GetCornerRadius(), (int)elem->GetBorderWidth(),
+			DrawElementFillAndBorder(dc, device, elem->GetPosition(),
+				(int)elem->GetCornerRadius(), (int)elem->GetBorderWidth(),
 				fillCr, borderCr);
 		}
 		else if (bgPaint == GuBgPaint_Screen)

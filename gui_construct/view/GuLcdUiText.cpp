@@ -2,6 +2,7 @@
 
 #include "stdafx.h"
 #include "GuLcdUiText.h"
+#include "GuLogicalPixelDraw.h"
 #include <vector>
 
 namespace
@@ -62,21 +63,18 @@ struct DrawEnv
 	UINT16 opt;
 };
 
-// Залить один логический пиксель дисплея; границы device — как у сетки/элементов в ChildView.
-// lx..lx+1 в логике → [MulDiv(lx,z), MulDiv(lx+1,z)), без щелей при zoom 125 %, 225 % и т.д.
 static void FillLogicalPixel(const DrawEnv& env, int lx, int ly, COLORREF color)
 {
 	if (env.pDc == NULL)
 		return;
-	const int x0 = env.deviceLeft + MulDiv(lx, env.zoomPercent, 100);
-	const int y0 = env.deviceTop + MulDiv(ly, env.zoomPercent, 100);
-	const int x1 = env.deviceLeft + MulDiv(lx + 1, env.zoomPercent, 100);
-	const int y1 = env.deviceTop + MulDiv(ly + 1, env.zoomPercent, 100);
-	const int w = x1 - x0;
-	const int h = y1 - y0;
-	if (w <= 0 || h <= 0)
-		return;
-	env.pDc->FillSolidRect(x0, y0, w, h, color);
+	GuFillLogicalPixel(
+		*env.pDc,
+		env.deviceLeft,
+		env.deviceTop,
+		env.zoomPercent,
+		lx,
+		ly,
+		color);
 }
 
 static UINT16 GetCharWidthEnv(const DrawEnv& env, UINT8 ansiCode)
