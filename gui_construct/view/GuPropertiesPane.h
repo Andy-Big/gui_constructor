@@ -137,7 +137,8 @@ private:
 	// Применить изменившееся свойство к модели.
 	// Возвращает TRUE, если изменение принято и нужно перерисовать холст/статус.
 	BOOL ApplyPropertyChange(CMFCPropertyGridProperty* pProp);
-	// Создать свойство-цвет (RGB565 элемента показывается как COLORREF).
+	// Создать свойство-цвет (RGB565 элемента показывается как COLORREF, кнопка
+	// строки открывает диалог с S/V-квадратом и полосой оттенка).
 	static CMFCPropertyGridProperty* AddColorProp(LPCTSTR name, UINT16 rgb565, GuPropId id);
 	// Создать целочисленное свойство, привязанное к GuPropId.
 	static CMFCPropertyGridProperty* AddIntProp(LPCTSTR name, int value, GuPropId id);

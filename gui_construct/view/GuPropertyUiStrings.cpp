@@ -121,6 +121,20 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Экран (по умолчанию)");
 	case GuPropUi_ConfigButtonGroup:
 		return _T("Элементы (по умолчанию)");
+	case GuPropUi_ConfigBtnTextColors:
+		return _T("Цвет текста");
+	case GuPropUi_ConfigBtnBackColors:
+		return _T("Цвет фона");
+	case GuPropUi_ConfigBtnBorderColors:
+		return _T("Цвет рамки");
+	case GuPropUi_StateEn:
+		return _T("Enabled");
+	case GuPropUi_StatePress:
+		return _T("Pressed");
+	case GuPropUi_StateDis:
+		return _T("Disabled");
+	case GuPropUi_StateAct:
+		return _T("Active");
 	case GuPropUi_ConfigMsgBoxGroup:
 		return _T("Всплывающие окна");
 	case GuPropUi_ConfigMbTextFont:
@@ -128,7 +142,7 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 	case GuPropUi_ConfigMbTextColor:
 		return _T("Цвет текста сообщения");
 	case GuPropUi_ConfigMbBoxBackColor:
-		return _T("Цвет фона");
+		return _T("Цвет фона сообщения");
 	case GuPropUi_ConfigMbCaptFont:
 		return _T("Шрифт шапки");
 	case GuPropUi_ConfigMbCaptTextColor:

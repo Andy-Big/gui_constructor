@@ -164,8 +164,10 @@ public:
 	void SetBgImageDisIndex(UINT16 index) { m_bgImageDis = index; }
 	void SetBgImageActIndex(UINT16 index) { m_bgImageAct = index; }
 
-	// После задания position: область текста = элемент (флаг «Весь элемент»), дефолты tgui.
-	// Вызывается при создании элемента пользователем (не при загрузке файла).
+	// После задания position: область текста = элемент (флаг «Весь элемент»), базовый
+	// стиль tgui. Вызывается при создании элемента пользователем (не при загрузке файла);
+	// цвета/шрифт/границу из «Настроек GUI» (TG_CONFIG) затем накладывает
+	// GuProject::InsertElementOnScreen (ApplyTguiConfigToElement).
 	void SyncAfterNewPlacement();
 
 	// Имя элемента в редакторе (уникально на экране); для export в идентификаторы C.

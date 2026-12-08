@@ -10,6 +10,7 @@
 #include "stdafx.h"
 #include "GuPropertiesPane.h"
 #include "GuPropertyGridListProperty.h"
+#include "GuPropertyGridColorProperty.h"
 #include "GuPropertyUiStrings.h"
 #include "../Resource.h"
 #include "../model/GuProject.h"
@@ -322,12 +323,12 @@ CMFCPropertyGridProperty* CGuPropertiesPane::AddIntProp(LPCTSTR name, int value,
 	return p;
 }
 
-// Создать свойство-цвет: RGB565 модели показывается в диалоге как COLORREF.
+// Создать свойство-цвет: RGB565 модели показывается в диалоге как COLORREF,
+// кнопка строки открывает диалог с S/V-квадратом и полосой оттенка
+// (CGuPropertyGridColorProperty вместо палитры из 60 готовых цветов MFC).
 CMFCPropertyGridProperty* CGuPropertiesPane::AddColorProp(LPCTSTR name, UINT16 rgb565, GuPropId id)
 {
-	CMFCPropertyGridColorProperty* p = new CMFCPropertyGridColorProperty(
-		name, GuRgb565ToColorRef(rgb565), NULL, _T(""), (DWORD_PTR)id);
-	return p;
+	return new CGuPropertyGridColorProperty(name, rgb565, (DWORD_PTR)id, _T(""));
 }
 
 // Добавить вариант в выпадающий список свойства; NULL безопасен.
@@ -557,6 +558,21 @@ CMFCPropertyGridProperty* CGuPropertiesPane::CreateImageListProperty(
 	return p;
 }
 
+// Подпись цвета в группе «Элементы (по умолчанию)»: «<предмет> <состояние>».
+//
+// subject — GU_PROP_STR_CONFIG_BTN_TEXT_COLORS / _BACK_ / _BORDER_ («Цвет текста»,
+// «Цвет фона», «Цвет рамки»); state — GU_PROP_STR_STATE_EN/_PRESS/_DIS/_ACT
+// («Enabled», «Pressed», «Disabled», «Active»).
+// Возвращает готовую строку для CMFCPropertyGridProperty («Цвет рамки Pressed»).
+// Зачем: в группе подряд идут три набора цветов, и одинаковая подпись
+// «Цвет Enabled» не давала понять, к чему относится строка.
+static CString MakeConfigColorLabel(LPCTSTR subject, LPCTSTR state)
+{
+	CString label;
+	label.Format(_T("%s %s"), subject, state);
+	return label;
+}
+
 // Построить свойства активного экрана (элемент не выделен).
 // Свойства TG_CONFIG (корень дерева «Настройки GUI»).
 void CGuPropertiesPane::RebuildProjectConfigGrid(const GuProject& project)
@@ -570,18 +586,33 @@ void CGuPropertiesPane::RebuildProjectConfigGrid(const GuProject& project)
 	m_wndPropGrid.AddProperty(pScr);
 
 	CMFCPropertyGridProperty* pBtn = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_BUTTON_GROUP);
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_EN, cfg.m_btnTextColorEn, PropCfgBtnTextEn));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_PRESS, cfg.m_btnTextColorPress, PropCfgBtnTextPress));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_DIS, cfg.m_btnTextColorDis, PropCfgBtnTextDis));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_TEXT_COLOR_ACT, cfg.m_btnTextColorAct, PropCfgBtnTextAct));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_EN, cfg.m_btnBackColorEn, PropCfgBtnBackEn));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, cfg.m_btnBackColorPress, PropCfgBtnBackPress));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, cfg.m_btnBackColorDis, PropCfgBtnBackDis));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, cfg.m_btnBackColorAct, PropCfgBtnBackAct));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_EN, cfg.m_btnBorderColorEn, PropCfgBtnBorderEn));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_PRESS, cfg.m_btnBorderColorPress, PropCfgBtnBorderPress));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, cfg.m_btnBorderColorDis, PropCfgBtnBorderDis));
-	pBtn->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, cfg.m_btnBorderColorAct, PropCfgBtnBorderAct));
+	// Цвета текста (btntextcolor_*).
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_TEXT_COLORS, GU_PROP_STR_STATE_EN), cfg.m_btnTextColorEn, PropCfgBtnTextEn));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_TEXT_COLORS, GU_PROP_STR_STATE_PRESS), cfg.m_btnTextColorPress, PropCfgBtnTextPress));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_TEXT_COLORS, GU_PROP_STR_STATE_DIS), cfg.m_btnTextColorDis, PropCfgBtnTextDis));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_TEXT_COLORS, GU_PROP_STR_STATE_ACT), cfg.m_btnTextColorAct, PropCfgBtnTextAct));
+	// Цвета фона (btnbackcolor_*).
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BACK_COLORS, GU_PROP_STR_STATE_EN), cfg.m_btnBackColorEn, PropCfgBtnBackEn));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BACK_COLORS, GU_PROP_STR_STATE_PRESS), cfg.m_btnBackColorPress, PropCfgBtnBackPress));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BACK_COLORS, GU_PROP_STR_STATE_DIS), cfg.m_btnBackColorDis, PropCfgBtnBackDis));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BACK_COLORS, GU_PROP_STR_STATE_ACT), cfg.m_btnBackColorAct, PropCfgBtnBackAct));
+	// Цвета рамки (btnbordercolor_*) — отдельный набор, а не фон.
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BORDER_COLORS, GU_PROP_STR_STATE_EN), cfg.m_btnBorderColorEn, PropCfgBtnBorderEn));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BORDER_COLORS, GU_PROP_STR_STATE_PRESS), cfg.m_btnBorderColorPress, PropCfgBtnBorderPress));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BORDER_COLORS, GU_PROP_STR_STATE_DIS), cfg.m_btnBorderColorDis, PropCfgBtnBorderDis));
+	pBtn->AddSubItem(AddColorProp(MakeConfigColorLabel(
+		GU_PROP_STR_CONFIG_BTN_BORDER_COLORS, GU_PROP_STR_STATE_ACT), cfg.m_btnBorderColorAct, PropCfgBtnBorderAct));
 	pBtn->AddSubItem(CreateFontListProperty(GU_PROP_STR_FONT, cfg.m_btnFont, PropCfgBtnFont, project));
 	pBtn->AddSubItem(AddIntProp(GU_PROP_STR_CORNER_RADIUS, (int)cfg.m_btnCornerRadius, PropCfgBtnCornerRadius));
 	pBtn->AddSubItem(AddIntProp(GU_PROP_STR_BORDER_WIDTH, (int)cfg.m_btnBorderWidth, PropCfgBtnBorderWidth));

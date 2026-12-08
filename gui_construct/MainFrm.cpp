@@ -52,6 +52,43 @@ static UINT indicators[] =
 	ID_INDICATOR_GU_SELECTION,
 };
 
+// --- Геометрия главного окна (профиль приложения) ---
+//
+// Размер и положение окна — настройка рабочего места, а не проекта: она лежит в
+// профиле приложения (реестр), а не в .guip, чтобы открытие чужого проекта не
+// двигало окно. Запись — одна структура, версия проверяется при чтении.
+
+namespace
+{
+
+// Ключ профиля приложения, под которым лежит запись о положении главного окна.
+static LPCTSTR kProfileMainFrameLayout = _T("Layout\\MainFrame");
+
+// Версия формата записи: при изменении структуры значение увеличивается, а старая
+// запись игнорируется — окно открывается по умолчанию из ресурса IDR_MAINFRAME.
+static const DWORD kMainFrameLayoutVersion = 1;
+
+// Флаг записи: при закрытии окно было развёрнуто (максимизировано).
+static const DWORD kMainFrameLayoutMaximized = 0x1;
+
+// Минимальные размеры, которые принимаются из сохранённой записи: окно меньше этого
+// (или с вывернутыми границами) считаем испорченной записью и не применяем.
+static const int kMainFrameLayoutMinWidth = 640;
+static const int kMainFrameLayoutMinHeight = 480;
+
+// Сохраняемая геометрия главного окна.
+struct MainFrameLayout
+{
+	DWORD m_version;	// версия структуры (kMainFrameLayoutVersion)
+	DWORD m_flags;		// kMainFrameLayoutMaximized, если окно было развёрнуто
+	int m_left;			// границы окна в восстановленном (не максимизированном)
+	int m_top;			// состоянии, координаты экрана, px
+	int m_right;
+	int m_bottom;
+};
+
+} // namespace
+
 // создание/уничтожение CMainFrame
 
 CMainFrame::CMainFrame()
@@ -232,6 +269,77 @@ void CMainFrame::UpdateWindowTitle()
 	CString title;
 	title.Format(_T("GUI_Constructor - %s"), (LPCTSTR)docName);
 	SetWindowText(title);
+}
+
+// Восстановить сохранённые при закрытии размер, положение и состояние окна.
+// Возвращает значение для ShowWindow (SW_SHOWNORMAL или SW_SHOWMAXIMIZED) либо -1,
+// если записи нет, она испорчена или попадает только на отсутствующий монитор:
+// тогда окно остаётся таким, каким его создал LoadFrame по ресурсу IDR_MAINFRAME.
+int CMainFrame::RestoreMainFrameLayout()
+{
+	UINT size = 0;
+	BYTE* data = NULL;
+	if (!AfxGetApp()->GetProfileBinary(_T("Settings"), kProfileMainFrameLayout, &data, &size))
+		return -1;
+
+	// GetProfileBinary выделяет буфер через new[] — освободить его нужно в любом
+	// случае, поэтому сначала копируем запись в локальную структуру.
+	MainFrameLayout layout;
+	const BOOL sizeOk = (data != NULL && size == sizeof(layout));
+	if (sizeOk)
+		memcpy(&layout, data, sizeof(layout));
+	delete[] data;
+
+	if (!sizeOk || layout.m_version != kMainFrameLayoutVersion)
+		return -1;
+	// Вывернутые или слишком маленькие границы — запись непригодна.
+	if (layout.m_right - layout.m_left < kMainFrameLayoutMinWidth
+		|| layout.m_bottom - layout.m_top < kMainFrameLayoutMinHeight)
+		return -1;
+
+	// Монитор, на котором окно было в прошлый раз, могли отключить: сохранённый
+	// прямоугольник обязан пересекаться хотя бы с одним экраном, иначе ставить
+	// окно «за кадр» нельзя — пользователь его не найдёт.
+	const RECT saved = { layout.m_left, layout.m_top, layout.m_right, layout.m_bottom };
+	if (MonitorFromRect(&saved, MONITOR_DEFAULTTONULL) == NULL)
+		return -1;
+
+	WINDOWPLACEMENT wp;
+	wp.length = sizeof(wp);
+	if (!GetWindowPlacement(&wp))
+		return -1;
+	// Развёрнутое окно хранится как «обычные» границы + флаг, поэтому максимизация
+	// восстанавливается независимо от текущих координат окна.
+	wp.rcNormalPosition = saved;
+	wp.showCmd = (layout.m_flags & kMainFrameLayoutMaximized) ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+	if (!SetWindowPlacement(&wp))
+		return -1;
+	return (int)wp.showCmd;
+}
+
+// Запомнить текущие размер, положение и состояние (обычное/развёрнутое) окна.
+// Нормальные границы берутся из GetWindowPlacement, а не из GetWindowRect:
+// у развёрнутого окна GetWindowRect уже равен экрану, и без этого при следующем
+// запуске «обычным» размером окна стал бы размер во весь экран.
+void CMainFrame::SaveMainFrameLayout()
+{
+	WINDOWPLACEMENT wp;
+	wp.length = sizeof(wp);
+	if (!GetWindowPlacement(&wp))
+		return;
+
+	MainFrameLayout layout;
+	layout.m_version = kMainFrameLayoutVersion;
+	// Свёрнутое окно при следующем запуске разворачивать не нужно — пишем
+	// «обычное» состояние, а координаты берём из нормальных границ.
+	layout.m_flags = (wp.showCmd == SW_SHOWMAXIMIZED) ? kMainFrameLayoutMaximized : 0;
+	layout.m_left = wp.rcNormalPosition.left;
+	layout.m_top = wp.rcNormalPosition.top;
+	layout.m_right = wp.rcNormalPosition.right;
+	layout.m_bottom = wp.rcNormalPosition.bottom;
+
+	AfxGetApp()->WriteProfileBinary(_T("Settings"), kProfileMainFrameLayout,
+		reinterpret_cast<LPBYTE>(&layout), (UINT)sizeof(layout));
 }
 
 // Холст, статусбар, property grid и подсветка узла дерева — без DeleteAllItems.
@@ -550,10 +658,12 @@ void CMainFrame::OnAppExit()
 }
 
 // Закрытие окна: без подтверждения сохранения закрытие отменяется.
+// После подтверждения запоминаем геометрию окна (профиль приложения).
 void CMainFrame::OnClose()
 {
 	if (!PromptSaveIfModified())
 		return;
+	SaveMainFrameLayout();
 	CFrameWnd::OnClose();
 }
 

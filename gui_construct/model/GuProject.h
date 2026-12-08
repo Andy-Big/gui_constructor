@@ -237,6 +237,15 @@ public:
 private:
 	// Гарантировать наличие хотя бы одного экрана и корректный активный индекс.
 	void EnsureDefaultScreen();
+	// Стиль нового экрана из TG_CONFIG («Настройки GUI»): цвет фона (scrbackcolor),
+	// цвет текста (scrtextcolor) и шрифт (scrfont). В прошивке эти поля копируются
+	// в TG_SCREEN при _tgui_*ScreenInit, поэтому новый экран редактора выглядит так же,
+	// как окажется на МК, и не тащит палитру Main Screen.
+	void ApplyTguiConfigToScreen(GuScreen& screen) const;
+	// Стиль нового элемента из TG_CONFIG: цвета текста/фона/рамки по состояниям
+	// (en/press/dis/act), шрифт (btnfont), радиус углов и толщину границы (btn*).
+	// Аналог инициализации TG_BUTTON из TG_CONFIG при _tgui_*ScreenInit.
+	void ApplyTguiConfigToElement(GuElement& element) const;
 	// После переименования экрана: childscreen по старому имени → новое (все экраны).
 	void SyncChildScreenReferencesAfterRename(const CString& oldName, const CString& newName);
 	// Обновить TG_SCREEN::prevscreen по всем экранам при переименовании экрана.

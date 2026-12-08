@@ -111,6 +111,58 @@ void GuRectSnapMove(GuRect& rc, int gridStep)
 	rc.bottom = (INT16)(t + h);
 }
 
+// Ближайшая линия сетки СТРОГО правее v (или ниже, если это Y).
+// v может быть и на линии (тогда уходим на следующий узел), и вне её.
+static int SnapCoordNext(int v, int gridStep)
+{
+	// Остаток C++ для отрицательных усекается к нулю, поэтому base = v - v%step
+	// всегда даёт ближайший узел СЛЕВА от v (или сам v, если он на линии).
+	const int base = v - (v % gridStep);
+	return (base > v) ? base : base + gridStep;
+}
+
+// Ближайшая линия сетки СТРОГО левее v (или выше для Y).
+static int SnapCoordPrev(int v, int gridStep)
+{
+	const int base = v - (v % gridStep);
+	return (base < v) ? base : base - gridStep;
+}
+
+// Перемещение стрелками с привязкой к сетке: левый верхний угол встаёт на
+// ближайшую линию в СТОРОНУ движения, размеры не меняются.
+//
+// Почему не SnapCoord (округление к ближайшему): при шаге 10 элемент на left = 13
+// округлением уходил бы на 10 при нажатии ЛЮБОЙ стрелки, то есть стрелка вправо
+// двигала бы элемент влево. Здесь направление учитывается явно: вправо → 20.
+void GuRectSnapMoveDirection(GuRect& rc, int gridStep, int dirX, int dirY)
+{
+	if (gridStep <= 1)
+		return;
+	// Направление по обеим осям нулевое — двигать некуда (у стрелок так не бывает,
+	// но функцию можно вызвать и снаружи).
+	if (dirX == 0 && dirY == 0)
+		return;
+	GuRectNormalize(rc);
+	const int w = rc.Width();
+	const int h = rc.Height();
+	int l = (int)rc.left;
+	int t = (int)rc.top;
+	// Ось с нулевым направлением не трогаем: элемент, стоящий вне сетки по X,
+	// при нажатии стрелки вверх не должен «подтягиваться» по X к линии сетки.
+	if (dirX > 0)
+		l = SnapCoordNext(l, gridStep);
+	else if (dirX < 0)
+		l = SnapCoordPrev(l, gridStep);
+	if (dirY > 0)
+		t = SnapCoordNext(t, gridStep);
+	else if (dirY < 0)
+		t = SnapCoordPrev(t, gridStep);
+	rc.left = (INT16)l;
+	rc.top = (INT16)t;
+	rc.right = (INT16)(l + w);
+	rc.bottom = (INT16)(t + h);
+}
+
 // Привязать к сетке только те две границы, которые сходятся в перетаскиваемом угле.
 // cornerIndex: 0=NW, 1=NE, 2=SW, 3=SE. Противоположный (якорный) угол не меняется.
 //

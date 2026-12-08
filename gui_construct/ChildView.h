@@ -156,6 +156,10 @@ private:
 	int m_dragResizeCorner;		// индекс угла при изменении размера (-1 — нет)
 	GuRect m_dragStartRect;		// геометрия элемента в начале перетаскивания
 	CPoint m_dragStartClient;	// позиция курсора в начале перетаскивания
+	// TRUE — порог сдвига мыши (kDragThresholdPx) пройден, геометрия уже пересчитывается.
+	// FALSE — кнопка нажата, но это ещё не перетаскивание: элемент не двигается и
+	// не привязывается к сетке (иначе клик по элементу вне сетки сразу его «прыгал»).
+	BOOL m_dragActivated;
 
 	BOOL m_canvasCursorValid;	// TRUE — m_canvasCursorX/Y актуальны
 	int  m_canvasCursorX;		// логический X под курсором
@@ -218,6 +222,25 @@ private:
 	// границы элемента, и без запаса оставались бы «хвосты» прежнего положения.
 	// Пустое пересечение с клиентом не инвалидируется.
 	void InvalidateLogicalBand(const GuRect* rects, int count);
+
+	// Перерисовать полосу «было + стало» после правки геометрии элемента:
+	// beforeRects[0..beforeCount-1] — снимок CollectElementVisualRects ДО правки,
+	// после правки прямоугольники собираются заново. Вызывать сразу ПОСЛЕ
+	// SetPosition, пока модель уже обновлена, а кадр ещё показывает старое.
+	// scr — экран элемента, index — индекс элемента на экране.
+	void InvalidateElementVisualChange(const GuScreen* scr, int index,
+		const GuRect* beforeRects, int beforeCount);
+
+	// Сдвинуть выделенный элемент стрелками клавиатуры.
+	// dx/dy — смещение в ЛОГИЧЕСКИХ пикселях дисплея (dy > 0 — вниз); при
+	// snapToGrid = TRUE используются только их ЗНАКИ (направление).
+	// snapToGrid = TRUE (Shift) — левый верхний угол встаёт на ближайшую линию
+	// сетки в сторону движения (GuRectSnapMoveDirection), шаг берётся из проекта;
+	// FALSE — обычный сдвиг ровно на dx/dy (±1 px), привязка к сетке не применяется,
+	// даже если она включена в проекте.
+	// Возвращает TRUE, если клавиша обработана (есть выбранный незафиксированный
+	// элемент); FALSE — двигать нечего.
+	BOOL NudgeSelectedElement(int dx, int dy, BOOL snapToGrid);
 
 	int      m_frameWidth;		// ширина постоянного буфера кадра, px (клиент)
 	int      m_frameHeight;		// высота постоянного буфера кадра, px (клиент)

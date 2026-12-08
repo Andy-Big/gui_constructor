@@ -65,6 +65,17 @@ enum GuPropUiId
 	GuPropUi_ConfigRoot,			// корень дерева «Настройки GUI»
 	GuPropUi_ConfigScreenGroup,	// дефолты экрана (TG_CONFIG scr*)
 	GuPropUi_ConfigButtonGroup,	// дефолты элементов (TG_CONFIG btn*)
+	// В группе «Элементы (по умолчанию)» три набора цветов (текст, фон, рамка)
+	// идут подряд, поэтому подпись собирается из предмета и состояния:
+	// «Цвет текста Enabled», «Цвет фона Pressed», «Цвет рамки Active» и т.д.
+	// Раньше все три набора назывались «Цвет Enabled/Pressed/…» и были неотличимы.
+	GuPropUi_ConfigBtnTextColors,	// «Цвет текста» — предмет подписи
+	GuPropUi_ConfigBtnBackColors,	// «Цвет фона» — предмет подписи
+	GuPropUi_ConfigBtnBorderColors,	// «Цвет рамки» — предмет подписи
+	GuPropUi_StateEn,				// «Enabled» — состояние в подписи
+	GuPropUi_StatePress,			// «Pressed»
+	GuPropUi_StateDis,				// «Disabled»
+	GuPropUi_StateAct,				// «Active»
 	GuPropUi_ConfigMsgBoxGroup,	// message box (TG_CONFIG mb_*)
 	GuPropUi_ConfigMbTextFont,		// mb_text_font
 	GuPropUi_ConfigMbTextColor,		// mb_text_color
@@ -143,6 +154,16 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_CONFIG_ROOT           GuPropUiStr(GuPropUi_ConfigRoot)
 #define GU_PROP_STR_CONFIG_SCREEN_GROUP   GuPropUiStr(GuPropUi_ConfigScreenGroup)
 #define GU_PROP_STR_CONFIG_BUTTON_GROUP   GuPropUiStr(GuPropUi_ConfigButtonGroup)
+// Предметы и состояния для сборки подписей цветов «Настроек GUI»:
+// MakeConfigColorLabel(GU_PROP_STR_CONFIG_BTN_BORDER_COLORS, GU_PROP_STR_STATE_PRESS)
+// даёт «Цвет рамки Pressed».
+#define GU_PROP_STR_CONFIG_BTN_TEXT_COLORS   GuPropUiStr(GuPropUi_ConfigBtnTextColors)
+#define GU_PROP_STR_CONFIG_BTN_BACK_COLORS   GuPropUiStr(GuPropUi_ConfigBtnBackColors)
+#define GU_PROP_STR_CONFIG_BTN_BORDER_COLORS GuPropUiStr(GuPropUi_ConfigBtnBorderColors)
+#define GU_PROP_STR_STATE_EN      GuPropUiStr(GuPropUi_StateEn)
+#define GU_PROP_STR_STATE_PRESS   GuPropUiStr(GuPropUi_StatePress)
+#define GU_PROP_STR_STATE_DIS     GuPropUiStr(GuPropUi_StateDis)
+#define GU_PROP_STR_STATE_ACT     GuPropUiStr(GuPropUi_StateAct)
 #define GU_PROP_STR_CONFIG_MSGBOX_GROUP   GuPropUiStr(GuPropUi_ConfigMsgBoxGroup)
 #define GU_PROP_STR_CONFIG_MB_TEXT_FONT   GuPropUiStr(GuPropUi_ConfigMbTextFont)
 #define GU_PROP_STR_CONFIG_MB_TEXT_COLOR  GuPropUiStr(GuPropUi_ConfigMbTextColor)

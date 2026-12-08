@@ -34,6 +34,15 @@
 // иначе при обновлении полос на стыке были бы видны разные оттенки.
 static const COLORREF kCanvasBackColor = RGB(160, 160, 160);
 
+// Порог начала перетаскивания в ФИЗИЧЕСКИХ (экранных, device) пикселях: пока
+// курсор не сдвинулся от точки нажатия хотя бы на столько по одной из осей,
+// геометрия элемента не пересчитывается. Нужен из-за SetCapture в BeginDrag:
+// WM_MOUSEMOVE приходит уже от «дрожания» мыши на 1 px, а с включённой привязкой
+// к сетке элемент в этот момент сразу прыгал на ближайшие линии сетки, хотя
+// пользователь всего лишь выделял элемент кликом. Порог считается в экранных
+// пикселях (а не логических): он должен ощущаться одинаково при любом zoom.
+static const int kDragThresholdPx = 2;
+
 // Совпадают ли два логических прямоугольника (TG_RECT inclusive).
 // Нужен, чтобы при drag не перерисовывать полосу, если элемент не сдвинулся
 // ни на один логический пиксель (при малом zoom мышь успевает пройти
@@ -50,6 +59,7 @@ CChildView::CChildView()
 	, m_dragMode(DragNone)
 	, m_dragElementIndex(-1)
 	, m_dragResizeCorner(-1)
+	, m_dragActivated(FALSE)
 	, m_canvasCursorValid(FALSE)
 	, m_canvasCursorX(0)
 	, m_canvasCursorY(0)
@@ -431,6 +441,34 @@ void CChildView::InvalidateLogicalBand(const GuRect* rects, int count)
 	band.IntersectRect(&band, &client);
 	if (!band.IsRectEmpty())
 		InvalidateRect(&band, FALSE);
+}
+
+// Перерисовать полосу «было + стало» после правки геометрии элемента.
+//
+// Параметры: scr — экран, на котором лежит элемент; index — его индекс на экране;
+// beforeRects/beforeCount — снимок CollectElementVisualRects ДО правки.
+// Возвращаемого значения нет.
+//
+// В одну полосу складываются прямоугольники прежнего и нового положения: элемент
+// нужно стереть там, где он был, и нарисовать там, где он стал. Вызывать сразу
+// ПОСЛЕ SetPosition — тогда «стало» собирается по уже обновлённой модели, а кадр
+// ещё показывает старое состояние.
+void CChildView::InvalidateElementVisualChange(const GuScreen* scr, int index,
+	const GuRect* beforeRects, int beforeCount)
+{
+	GuRect afterRects[kMaxVisualRects];
+	const int afterCount = CollectElementVisualRects(scr, index, afterRects);
+
+	// Полосы собираются по факту: нулевые/вывернутые прямоугольники (например,
+	// отсутствующий текст или фон-BMP) в массив не добавляются, поэтому band не
+	// содержит «пустышек» в (0,0).
+	GuRect band[kMaxVisualRects * 2];
+	int bandCount = 0;
+	for (int i = 0; i < beforeCount; ++i)
+		band[bandCount++] = beforeRects[i];
+	for (int i = 0; i < afterCount; ++i)
+		band[bandCount++] = afterRects[i];
+	InvalidateLogicalBand(band, bandCount);
 }
 
 // Регистрация класса окна холста: двойные клики и собственная перерисовка по размеру.
@@ -1314,6 +1352,10 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 	m_dragElementIndex = elementIndex;
 	m_dragResizeCorner = cornerIndex;
 	m_dragStartClient = clientPt;
+	// Перетаскивание ещё НЕ началось: сначала мышь должна пройти kDragThresholdPx
+	// (см. UpdateDrag). Иначе достаточно одного WM_MOUSEMOVE — и элемент с
+	// включённой привязкой к сетке перескакивает на ближайшие линии сетки.
+	m_dragActivated = FALSE;
 
 	GuScreen* scr = GuGetProject().GetActiveScreen();
 	if (scr == NULL)
@@ -1333,6 +1375,21 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 {
 	if (m_dragMode == DragNone || m_dragElementIndex < 0)
 		return;
+
+	// Порог активации: пока курсор не ушёл от точки нажатия на kDragThresholdPx,
+	// это всё ещё клик/выделение, а не перетаскивание — геометрию элемента не
+	// трогаем вовсе (в том числе не привязываем к сетке). Проверяется по каждой
+	// оси отдельно, в физических пикселях клиента: при zoom 25 % два экранных
+	// пикселя — меньше одного логического, поэтому порог в логических пикселях
+	// не давал бы никакой защиты на малом масштабе.
+	if (!m_dragActivated)
+	{
+		const int devDx = clientPt.x - m_dragStartClient.x;
+		const int devDy = clientPt.y - m_dragStartClient.y;
+		if (max(abs(devDx), abs(devDy)) < kDragThresholdPx)
+			return;
+		m_dragActivated = TRUE;
+	}
 
 	GuProject& project = GuGetProject();
 	GuScreen* scr = project.GetActiveScreen();
@@ -1486,20 +1543,7 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	// надпись и фон-BMP. Если геометрия не изменилась ни на один логический пиксель
 	// (мелкое движение мыши при малом zoom), не инвалидируем вовсе — кадр тот же.
 	if (!GuRectSame(beforeRects[0], rc))
-	{
-		GuRect afterRects[kMaxVisualRects];
-		const int afterCount = CollectElementVisualRects(scr, m_dragElementIndex, afterRects);
-
-		// В одну полосу складываем прежнее и новое состояние: стереть элемент нужно
-		// и на старом месте, и нарисовать на новом.
-		GuRect band[kMaxVisualRects * 2];
-		int bandCount = 0;
-		for (int i = 0; i < beforeCount; ++i)
-			band[bandCount++] = beforeRects[i];
-		for (int i = 0; i < afterCount; ++i)
-			band[bandCount++] = afterRects[i];
-		InvalidateLogicalBand(band, bandCount);
-	}
+		InvalidateElementVisualChange(scr, m_dragElementIndex, beforeRects, beforeCount);
 
 	RefreshDesignStatusBar();
 	if (!wasModified)
@@ -1534,7 +1578,93 @@ void CChildView::EndDrag(const CPoint& clientPt)
 
 	m_dragMode = DragNone;
 	m_dragElementIndex = -1;
+	m_dragActivated = FALSE;
 	NotifyElementGeometryChanged();
+}
+
+// Сдвинуть выделенный элемент клавиатурой (стрелки на холсте).
+//
+// Параметры: dx, dy — смещение в ЛОГИЧЕСКИХ пикселях дисплея; dy > 0 — вниз
+// (ось Y экрана). При snapToGrid = TRUE значимы только ЗНАКИ dx/dy (направление
+// стрелки), при FALSE — величина смещения (±1 px со стрелки без Shift).
+// Возвращает TRUE, если клавиша обработана (есть выбранный незафиксированный
+// элемент, в том числе когда он упёрся в край дисплея и не сдвинулся), и FALSE —
+// двигать нечего, клавишу можно отдать дальше.
+//
+// Без Shift (snapToGrid = FALSE) элемент двигается ровно на dx/dy, и включённая
+// в проекте привязка (IsGridSnapEnabled) тут НЕ действует: она про перетаскивание
+// мышью, а иначе элемент, стоящий вне сетки, нельзя было бы сдвинуть на 1 px.
+// С Shift (snapToGrid = TRUE) левый верхний угол встаёт на ближайшую линию сетки
+// СТОРОНЫ движения (GuRectSnapMoveDirection): left = 13 при шаге 10 → 20 по стрелке
+// вправо и 10 по стрелке влево. Размер при перемещении не меняется, а
+// GuRectClampToDisplay лишь сдвигает прямоугольник внутрь дисплея.
+BOOL CChildView::NudgeSelectedElement(int dx, int dy, BOOL snapToGrid)
+{
+	if (dx == 0 && dy == 0)
+		return FALSE;
+
+	GuProject& project = GuGetProject();
+	GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedElementIndex();
+	if (scr == NULL || sel < 0)
+		return FALSE;
+
+	GuElement* elem = scr->GetElement((size_t)sel);
+	if (elem == NULL)
+		return FALSE;
+
+	// Зафиксированный элемент не редактируется геометрией — как и при drag.
+	if (scr->GetElementDesignLocked((size_t)sel))
+		return FALSE;
+
+	// Полосы, которые элемент занимает ДО правки, — для частичной инвалидации:
+	// после сдвига нужно стереть и рамку, и надпись/фон на прежнем месте.
+	GuRect beforeRects[kMaxVisualRects];
+	const int beforeCount = CollectElementVisualRects(scr, sel, beforeRects);
+
+	// Шаг сетки ≤ 1 px делает привязку бессмысленной (линии идут через пиксель),
+	// поэтому в этом случае (как и без Shift) — обычный сдвиг.
+	const int gridStep = (int)project.GetGridSize();
+	GuRect rc = elem->GetPosition();
+	if (snapToGrid && gridStep > 1)
+	{
+		// Направление по каждой оси: знак смещения, 0 — ось не двигается.
+		const int dirX = (dx > 0) ? 1 : ((dx < 0) ? -1 : 0);
+		const int dirY = (dy > 0) ? 1 : ((dy < 0) ? -1 : 0);
+		GuRectSnapMoveDirection(rc, gridStep, dirX, dirY);
+	}
+	else
+	{
+		rc.left = (INT16)((int)rc.left + dx);
+		rc.top = (INT16)((int)rc.top + dy);
+		rc.right = (INT16)((int)rc.right + dx);
+		rc.bottom = (INT16)((int)rc.bottom + dy);
+	}
+	GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+
+	// Упёрлись в край дисплея — геометрия не изменилась. Клавишу всё равно считаем
+	// обработанной: иначе она ушла бы в CWnd::OnKeyDown и, например, стрелка
+	// «прокрутила» бы что-то ещё.
+	if (GuRectSame(rc, elem->GetPosition()))
+		return TRUE;
+
+	elem->SetPosition(rc);
+
+	// Заголовок окна обновляем только при ПЕРВОМ изменении документа (появляется
+	// «*») — как в UpdateDrag: SetWindowText на каждое нажатие стрелки не нужен.
+	const BOOL wasModified = project.IsModified();
+	project.SetModified(TRUE);
+
+	InvalidateElementVisualChange(scr, sel, beforeRects, beforeCount);
+	NotifyElementGeometryChanged();
+
+	if (!wasModified)
+	{
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+			pFrame->UpdateWindowTitle();
+	}
+	return TRUE;
 }
 
 // Клик левой кнопкой:
@@ -1716,7 +1846,11 @@ void CChildView::OnMouseLeave()
 	CWnd::OnMouseLeave();
 }
 
-// Delete на холсте удаляет выделенный элемент (только если фокус на холсте).
+// Клавиши холста:
+//   Delete — удалить выделенный элемент;
+//   стрелки — переместить выделенный элемент (только когда фокус на холсте):
+//   без Shift — ровно на 1 логический пиксель (независимо от привязки к сетке),
+//   с Shift — на ближайшую линию сетки в сторону стрелки.
 void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 {
 	if (nKey == VK_DELETE && GetFocus() == this)
@@ -1724,6 +1858,43 @@ void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 		OnProjectDeleteElement();
 		return;
 	}
+
+	if (nKey == VK_LEFT || nKey == VK_RIGHT || nKey == VK_UP || nKey == VK_DOWN)
+	{
+		// Фокус строго на холсте: если клавиша пришла из панели (дерево, ресурсы,
+		// property grid), стрелки принадлежат её контролу — там своя навигация,
+		// и элемент двигать нельзя. Вложенные окна сами обрабатывают стрелки через
+		// DLGC_WANTARROWS, но проверка страхует от прохождения через родителя.
+		if (GetFocus() == this)
+		{
+			// Только Shift переводит стрелки на линии сетки; без него — всегда ровно
+			// 1 логический пиксель, даже при включённой привязке проекта. Почему не
+			// IsGridSnapEnabled(): привязка там — свойство перетаскивания МЫШЬЮ, а
+			// мелкая правка клавиатурой нужна и при включённой привязке (иначе элемент,
+			// стоящий вне сетки, нельзя было бы сдвинуть на 1 px вообще).
+			// IsGridVisible() тоже ни при чём: Shift ведёт по линиям сетки и при
+			// скрытой сетке — важна координатная сетка, а не её отрисовка.
+			const BOOL shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+
+			// Знак направления в координатах дисплея: Y растёт вниз, VK_UP — минус.
+			// При привязке величина не важна (важен только знак), поэтому ±1 годится
+			// для обоих режимов.
+			int dx = 0;
+			int dy = 0;
+			if (nKey == VK_LEFT)
+				dx = -1;
+			else if (nKey == VK_RIGHT)
+				dx = 1;
+			else if (nKey == VK_UP)
+				dy = -1;
+			else
+				dy = 1;
+
+			if (NudgeSelectedElement(dx, dy, shift))
+				return;
+		}
+	}
+
 	CWnd::OnKeyDown(nKey, nRepCnt, nFlags);
 }
 

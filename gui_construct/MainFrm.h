@@ -41,6 +41,14 @@ public:
 	void RefreshPropertiesPane();
 	void SyncPropertiesPaneGeometry();
 
+	// Геометрия главного окна (профиль приложения, в .guip не хранится).
+	// Восстановить сохранённые при закрытии размер, положение и состояние окна.
+	// Возвращает параметр для ShowWindow (SW_SHOWNORMAL или SW_SHOWMAXIMIZED) либо
+	// -1, если записи нет/она непригодна — тогда окно остаётся по ресурсу IDR_MAINFRAME.
+	int RestoreMainFrameLayout();
+	// Запомнить текущий размер, положение и состояние (обычное/развёрнутое) окна.
+	void SaveMainFrameLayout();
+
 	CChildView& DesignView() { return m_wndDesignHost.GetChildView(); }
 	CDesignHostWnd& GetDesignHost() { return m_wndDesignHost; }
 

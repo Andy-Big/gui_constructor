@@ -19,6 +19,9 @@ GuElement::GuElement()
 
 // Значения по умолчанию, аналогичные Main Screen из tgui.cpp:
 // H14, заливка цветом, текст по центру, серо-голубая палитра состояний.
+// Это БАЗОВЫЙ стиль (нужен и при загрузке старых .guip, где поля не записаны);
+// для нового элемента проекта цвета/шрифт/границу перекрывает GuProject
+// значениями из «Настроек GUI» (TG_CONFIG), как _tgui_*ScreenInit в прошивке.
 void GuElement::ApplyDefaultStyle()
 {
 	m_textUtf8.Empty();
@@ -285,7 +288,8 @@ void GuElement::SetGroupId(INT8 id)
 
 // Вызывается после того, как новому элементу задали позицию и размер:
 // включает «Весь элемент» (текст растягивается на весь элемент)
-// и применяет стиль tgui по умолчанию.
+// и применяет базовый стиль tgui. Стиль из «Настроек GUI» (TG_CONFIG)
+// накладывается поверх в GuProject::InsertElementOnScreen.
 void GuElement::SyncAfterNewPlacement()
 {
 	m_textFullElement = TRUE;

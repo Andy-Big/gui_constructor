@@ -69,7 +69,9 @@ public:
 	BOOL IsDesignUnderlayDisabled() const { return m_designUnderlayDisabled; }
 	void SetDesignUnderlayDisabled(BOOL disabled) { m_designUnderlayDisabled = disabled; }
 
-	// Сбросить стиль экрана к дефолтам tgui (как TG_CONFIG / Main Screen).
+	// Сбросить стиль экрана к базовым дефолтам tgui (как Main Screen).
+	// Значения из «Настроек GUI» (TG_CONFIG) накладывает проект при создании
+	// нового экрана — см. GuProject::ApplyTguiConfigToScreen.
 	void ApplyDefaultScreenStyle();
 
 	size_t GetElementCount() const { return m_elements.size(); }

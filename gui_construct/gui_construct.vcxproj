@@ -204,6 +204,8 @@
     <ClInclude Include="view\GuResourcePane.h" />
     <ClInclude Include="view\GuPropertiesPane.h" />
     <ClInclude Include="view\GuPropertyGridListProperty.h" />
+    <ClInclude Include="view\GuPropertyGridColorProperty.h" />
+    <ClInclude Include="view\GuColorPickerDlg.h" />
     <ClInclude Include="view\GuPropertyUiStrings.h" />
     <ClInclude Include="model\GuRgb565.h" />
     <ClInclude Include="GuGridSizeDlg.h" />
@@ -239,6 +241,8 @@
     <ClCompile Include="view\GuResourcePane.cpp" />
     <ClCompile Include="view\GuPropertiesPane.cpp" />
     <ClCompile Include="view\GuPropertyGridListProperty.cpp" />
+    <ClCompile Include="view\GuPropertyGridColorProperty.cpp" />
+    <ClCompile Include="view\GuColorPickerDlg.cpp" />
     <ClCompile Include="view\GuPropertyUiStrings.cpp" />
     <ClCompile Include="model\GuRgb565.cpp" />
     <ClCompile Include="GuGridSizeDlg.cpp" />

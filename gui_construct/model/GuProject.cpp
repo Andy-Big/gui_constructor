@@ -265,10 +265,58 @@ void GuProject::EnsureDefaultScreen()
 	if (m_screens.empty())
 	{
 		m_screens.push_back(GuScreen());
+		// Экран создаётся по настройкам GUI, а не с палитрой Main Screen:
+		// в прошивке поля TG_CONFIG копируются в TG_SCREEN при _tgui_*ScreenInit.
+		ApplyTguiConfigToScreen(m_screens.back());
 		m_activeScreenIndex = 0;
 	}
 	else if (m_activeScreenIndex >= m_screens.size())
 		m_activeScreenIndex = m_screens.size() - 1;
+}
+
+// Стиль нового экрана из «Настроек GUI» (TG_CONFIG).
+//
+// screen — созданный экран; его поля TG_SCREEN перезаписываются дефолтами проекта:
+// scrbackcolor → фон, scrtextcolor → текст по умолчанию, scrfont → шрифт экрана.
+// Остальные поля (prevscreen, подложка «Дизайн», обработчики funcs) не трогаем —
+// их дефолты задаёт GuScreen::ApplyDefaultScreenStyle() в конструкторе.
+void GuProject::ApplyTguiConfigToScreen(GuScreen& screen) const
+{
+	screen.SetBackColor(m_tguiConfig.m_scrBackColor);
+	screen.SetTextColor(m_tguiConfig.m_scrTextColor);
+	screen.SetFont(m_tguiConfig.m_scrFont);
+}
+
+// Стиль нового элемента из «Настроек GUI» (TG_CONFIG, поля btn*).
+//
+// element — только что вставленный элемент (уже с геометрией и текстом-«пустышкой»);
+// перезаписываются ровно те поля TG_BUTTON, которые в прошивке приходят из TG_CONFIG:
+// цвета текста, фона и рамки по состояниям en/press/dis/act, шрифт, corner_radius,
+// border_width. Функции, childscreen и индексы изображений остаются дефолтными.
+void GuProject::ApplyTguiConfigToElement(GuElement& element) const
+{
+	// Цвета текста по состояниям (btntextcolor_*).
+	element.SetTextColorEn(m_tguiConfig.m_btnTextColorEn);
+	element.SetTextColorPress(m_tguiConfig.m_btnTextColorPress);
+	element.SetTextColorDis(m_tguiConfig.m_btnTextColorDis);
+	element.SetTextColorAct(m_tguiConfig.m_btnTextColorAct);
+
+	// Цвета фона по состояниям (btnbackcolor_*).
+	element.SetBackColorEn(m_tguiConfig.m_btnBackColorEn);
+	element.SetBackColorPress(m_tguiConfig.m_btnBackColorPress);
+	element.SetBackColorDis(m_tguiConfig.m_btnBackColorDis);
+	element.SetBackColorAct(m_tguiConfig.m_btnBackColorAct);
+
+	// Рамка задаётся явно из TG_CONFIG (btnbordercolor_*), а не «как фон»:
+	// в настройках проекта у рамки своя палитра.
+	element.SetBorderColorEn(m_tguiConfig.m_btnBorderColorEn);
+	element.SetBorderColorPress(m_tguiConfig.m_btnBorderColorPress);
+	element.SetBorderColorDis(m_tguiConfig.m_btnBorderColorDis);
+	element.SetBorderColorAct(m_tguiConfig.m_btnBorderColorAct);
+
+	element.SetFont(m_tguiConfig.m_btnFont);
+	element.SetCornerRadius(m_tguiConfig.m_btnCornerRadius);
+	element.SetBorderWidth(m_tguiConfig.m_btnBorderWidth);
 }
 
 // Новый документ: значения по умолчанию, путь очищен, изменений нет.
@@ -344,11 +392,13 @@ size_t GuProject::AddScreen()
 
 // Вставить новый экран в позицию insertIndex (0..count; больше — в конец).
 // Имя подбирается до вставки, чтобы не конфликтовать с существующими экранами.
+// Стиль (цвета фона/текста, шрифт) берётся из «Настроек GUI» (TG_CONFIG).
 size_t GuProject::InsertScreenAt(size_t insertIndex)
 {
 	if (insertIndex > m_screens.size())
 		insertIndex = m_screens.size();
 	GuScreen scr;
+	ApplyTguiConfigToScreen(scr);
 	scr.SetName(MakeDefaultScreenName());
 	m_screens.insert(m_screens.begin() + (ptrdiff_t)insertIndex, scr);
 	m_activeScreenIndex = insertIndex;
@@ -473,8 +523,10 @@ size_t GuProject::InsertElementOnScreen(
 			GuRectSnapMove(rc, (int)m_gridSize);
 		GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
 		elem->SetPosition(rc);
-		// У нового элемента текст занимает весь элемент, стиль — по умолчанию.
+		// У нового элемента текст занимает весь элемент, стиль — по умолчанию
+		// (SyncAfterNewPlacement), затем цвета/шрифт/граница из «Настроек GUI».
 		elem->SyncAfterNewPlacement();
+		ApplyTguiConfigToElement(*elem);
 		elem->SetElementName(scr->AllocateDefaultElementName());
 		// «Дизайн» хранится на экране отдельно; у нового элемента — явные дефолты.
 		scr->ResetElementDesignDefaults(index);

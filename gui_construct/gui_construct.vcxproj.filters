@@ -105,6 +105,12 @@
     <ClInclude Include="view\GuPropertyGridListProperty.h">
       <Filter>view</Filter>
     </ClInclude>
+    <ClInclude Include="view\GuPropertyGridColorProperty.h">
+      <Filter>view</Filter>
+    </ClInclude>
+    <ClInclude Include="view\GuColorPickerDlg.h">
+      <Filter>view</Filter>
+    </ClInclude>
     <ClInclude Include="view\GuPropertyUiStrings.h">
       <Filter>Заголовочные файлы</Filter>
     </ClInclude>
@@ -198,6 +204,12 @@
       <Filter>Файлы исходного кода</Filter>
     </ClCompile>
     <ClCompile Include="view\GuPropertyGridListProperty.cpp">
+      <Filter>view</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuPropertyGridColorProperty.cpp">
+      <Filter>view</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuColorPickerDlg.cpp">
       <Filter>view</Filter>
     </ClCompile>
     <ClCompile Include="view\GuPropertyUiStrings.cpp">

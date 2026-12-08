@@ -109,8 +109,15 @@ BOOL Cgui_constructApp::InitInstance()
 
 
 
+	// Размер, положение и состояние окна (обычное/развёрнутое), сохранённые при
+	// прошлом закрытии, — из профиля приложения, не из .guip. Если записи нет или
+	// она непригодна, окно остаётся тем, каким его создал LoadFrame.
+	int nCmdShow = pFrame->RestoreMainFrameLayout();
+	if (nCmdShow == -1)
+		nCmdShow = SW_SHOW;
+
 	// Одно и только одно окно было инициализировано, поэтому отобразите и обновите его
-	pFrame->ShowWindow(SW_SHOW);
+	pFrame->ShowWindow(nCmdShow);
 	pFrame->UpdateWindow();
 	return TRUE;
 }
