@@ -63,14 +63,14 @@
     <ClInclude Include="model\GuProjectPath.h">
       <Filter>model</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuResources.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="model\GuResourceImport.h">
+      <Filter>model</Filter>
+    </ClInclude>
     <ClInclude Include="model\GuFileTrace.h">
       <Filter>model</Filter>
-    </ClInclude>
-    <ClInclude Include="model\GuFontCatalog.h">
-      <Filter>model</Filter>
-    </ClInclude>
-    <ClInclude Include="view\DesignHostWnd.h">
-      <Filter>view</Filter>
     </ClInclude>
     <ClInclude Include="model\GuTguiConfig.h">
       <Filter>model</Filter>
@@ -79,6 +79,12 @@
       <Filter>view</Filter>
     </ClInclude>
     <ClInclude Include="view\GuDesignUnderlayDraw.h">
+      <Filter>view</Filter>
+    </ClInclude>
+    <ClInclude Include="view\GuResourcePane.h">
+      <Filter>view</Filter>
+    </ClInclude>
+    <ClInclude Include="view\DesignHostWnd.h">
       <Filter>view</Filter>
     </ClInclude>
     <ClInclude Include="GuGridSizeDlg.h">
@@ -155,10 +161,13 @@
     <ClCompile Include="model\GuProjectPath.cpp">
       <Filter>model</Filter>
     </ClCompile>
-    <ClCompile Include="model\GuFileTrace.cpp">
+    <ClCompile Include="model\GuResources.cpp">
       <Filter>model</Filter>
     </ClCompile>
-    <ClCompile Include="model\GuFontCatalog.cpp">
+    <ClCompile Include="model\GuResourceImport.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuFileTrace.cpp">
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="view\DesignHostWnd.cpp">
@@ -171,6 +180,9 @@
       <Filter>view</Filter>
     </ClCompile>
     <ClCompile Include="view\GuDesignUnderlayDraw.cpp">
+      <Filter>view</Filter>
+    </ClCompile>
+    <ClCompile Include="view\GuResourcePane.cpp">
       <Filter>view</Filter>
     </ClCompile>
     <ClCompile Include="GuGridSizeDlg.cpp">

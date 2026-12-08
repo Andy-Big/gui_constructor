@@ -13,9 +13,15 @@
 #define IDW_GU_SCREEN_LIST				0xE900
 #define IDW_GU_DESIGN_CANVAS			0xE901
 #define IDW_GU_PROPERTIES_GRID			0xE902
+// Панель ресурсов в левой колонке (вкладки «Изображения»/«Шрифты», §8 plan.md).
+#define IDW_GU_RESOURCE_PANE			0xE903
+#define IDW_GU_RESOURCE_TABS			0xE904
+#define IDW_GU_RESOURCE_SEARCH			0xE905
+#define IDW_GU_RESOURCE_LIST			0xE906
+#define IDW_GU_RESOURCE_IMPORT_BTN		0xE907
+#define IDW_GU_RESOURCE_DELETE_BTN		0xE908
 
-// Отложенное перестроение property grid (после обзора каталога — не во время OnClickButton MFC).
-#define WM_GU_DEFER_REBUILD_PROPERTIES	(WM_USER + 0x7A01)
+// Отложенное перестроение property grid больше не нужно: каталога шрифтов нет.
 #define ID_VIEW_PROPERTIES_PANE			0xE920
 #define ID_FILE_DISPLAY_SETTINGS			32771
 #define ID_PROJECT_ADD_SCREEN				32772
@@ -24,6 +30,9 @@
 #define ID_PROJECT_PREV_SCREEN				32775
 #define ID_PROJECT_NEXT_SCREEN				32776
 #define ID_PROJECT_DELETE_SCREEN			32780
+#define ID_PROJECT_IMPORT_IMAGES			32781
+#define ID_PROJECT_IMPORT_FONTS				32782
+#define ID_PROJECT_IMPORT_UNDERLAYS			32783
 #define ID_VIEW_GRID_SHOW					32777
 #define ID_VIEW_GRID_SNAP					32778
 #define ID_VIEW_GRID_SIZE					32779
@@ -38,6 +47,6 @@
 #define _APS_NEXT_RESOURCE_VALUE	312
 #define _APS_NEXT_CONTROL_VALUE		1003
 #define _APS_NEXT_SYMED_VALUE		312
-#define _APS_NEXT_COMMAND_VALUE		32781
+#define _APS_NEXT_COMMAND_VALUE		32784
 #endif
 #endif

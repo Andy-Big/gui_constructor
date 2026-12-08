@@ -78,28 +78,16 @@ void GuRectSnapMove(GuRect& rc, int gridStep);
 // нормализация не выполняется — ограничение по якорю делает вызывающий.
 void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex);
 
-// Значение поля font в .guip — LCDUI_FONT_TYPE (uint8_t из lcd_ui_fonts.h каталога проекта).
-// Устаревший enum ниже — только для совместимости подписей до загрузки каталога.
-enum GuFontLegacyIndex
-{
-	GuFont_H11 = 0,
-	GuFont_H11BOLD,
-	GuFont_H12,
-	GuFont_H12BOLD,
-	GuFont_H14,
-	GuFont_H14BOLD,
-	GuFont_H18,
-	GuFont_H18BOLD,
-	GuFont_H24,
-	GuFont_H24BOLD,
-	GuFont_H36,
-	GuFont_H36NUM,
-	GuFont_H170NUM_LCD,
-	GuFont_Count
-};
+// Значение поля font в .guip — индекс таблицы шрифтов проекта (v17, §7.4 plan.md):
+// 0..N-1 — запись секции FONT; 0xFF (kGuFontUnset) — шрифт не задан.
+// Сами имена шрифтов хранятся в таблице ресурсов, поэтому отдельного enum нет.
 typedef UINT8 GuFont;
 static const GuFont kGuFontUnset = (GuFont)0xFF;
 inline BOOL GuFontIsUnset(GuFont font) { return font == kGuFontUnset; }
+
+// Нет ресурса в индексном поле изображения/подложки (UINT16, §7.2 plan.md).
+static const UINT16 kGuImageNone = (UINT16)0xFFFF;
+inline BOOL GuImageIsNone(UINT16 index) { return index == kGuImageNone; }
 
 // Способ заливки фона элемента — BGPAINT_TYPE прошивки.
 enum GuBgPaint
@@ -136,10 +124,6 @@ enum GuVisualState
 	GuVisualState_Act,		// Active (act)
 	GuVisualState_Count
 };
-
-// Устаревшие подписи по индексу enum (когда каталог шрифтов не загружен).
-CString GuFontDisplayNameLegacy(GuFont font);
-BOOL GuParseFontNameLegacy(LPCTSTR name, GuFont& outFont);
 
 // Имя состояния для комбобокса «Состояние отображения» (группа «Дизайн»).
 LPCTSTR GuVisualStateDisplayName(GuVisualState state);

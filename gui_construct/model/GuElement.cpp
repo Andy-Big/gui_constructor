@@ -41,10 +41,10 @@ void GuElement::ApplyDefaultStyle()
 	m_cornerRadius = 3;		// как DrawRoundRect(..., 3) в tgui_defaultfuncs
 	m_borderWidth = 1;
 
-	m_bgImageEn.Empty();
-	m_bgImagePress.Empty();
-	m_bgImageDis.Empty();
-	m_bgImageAct.Empty();
+	m_bgImageEn = kGuImageNone;
+	m_bgImagePress = kGuImageNone;
+	m_bgImageDis = kGuImageNone;
+	m_bgImageAct = kGuImageNone;
 
 	// Как типичная инициализация кнопки в tgui_*ScreenInit: paint/process — defaultfuncs.
 	m_callPaint = GuElementFunc_Default;
@@ -236,16 +236,15 @@ void GuElement::SetTextUtf8(const CString& text)
 
 // Установить шрифт элемента.
 //
-// Параметр font — LCDUI_FONT_TYPE: номер шрифта из lcd_ui_fonts.h каталога проекта
-// (0..254), kGuFontUnset (255) — «не задан, наследовать у экрана / TG_CONFIG».
+// Параметр font — индекс таблицы шрифтов проекта (.guip v17, §7.4): 0..254 — запись
+// секции FONT; kGuFontUnset (255) — «не задан, наследовать у экрана / TG_CONFIG».
 //
-// Почему здесь нет проверки «есть ли такой id в каталоге»: id шрифтов задаются
-// каталогом конкретного проекта, а элемент о проекте не знает (fixes.md P3.25).
-// Раньше стояла проверка `font <= 254`, но она пропускала любое значение класса
-// GuFont (uint8), то есть была пустой. Реальная проверка — при отрисовке и в UI:
-//   * GuProject::ResolveElementDrawFont подбирает ближайший существующий id;
-//   * GuProject::GetFontDisplayName помечает отсутствующий в каталоге id
-//     («id N (нет в каталоге)»), так что мусор из старого .guip виден пользователю.
+// Почему здесь нет проверки «есть ли такой индекс в таблице»: таблица принадлежит
+// проекту, а элемент о проекте не знает (fixes.md P3.25). Реальная проверка — при
+// отрисовке и в UI:
+//   * GuProject::ResolveElementDrawFont подбирает первый существующий шрифт;
+//   * GuProject::GetFontDisplayName помечает битый индекс («id N (нет в таблице)»),
+//     так что мусор из старого .guip виден пользователю.
 void GuElement::SetFont(GuFont font)
 {
 	m_font = font;
@@ -342,8 +341,8 @@ UINT16 GuElement::GetBackColorForVisualState(GuVisualState state) const
 	}
 }
 
-// Путь BMP-фона для состояния (отрисовка BMP на холсте — позже).
-const CString& GuElement::GetBgImageForVisualState(GuVisualState state) const
+// Индекс изображения фона для состояния (в .guip v17 — индекс таблицы IMAGE).
+UINT16 GuElement::GetBgImageIndexForVisualState(GuVisualState state) const
 {
 	switch (state)
 	{

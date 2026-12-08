@@ -202,8 +202,9 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 	attrs.textcolor = scr.GetTextColor();
 	attrs.font = (UINT8)scr.GetFont();
 	buf.Put(attrs);
-	if (!buf.PutUtf8(scr.GetBgImage()))
-		return FALSE;
+	// v17: фон экрана — индекс таблицы IMAGE (раньше здесь была UTF-8 строка пути).
+	const UINT16 bgImage = scr.GetBgImageIndex();
+	buf.Put(bgImage);
 
 	GuipScreenFuncsV13 funcs;
 	memset(&funcs, 0, sizeof(funcs));
@@ -216,8 +217,9 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 		return FALSE;
 	if (!buf.PutUtf8(scr.GetPrevScreenName()))
 		return FALSE;
-	if (!buf.PutUtf8(scr.GetDesignUnderlayPath()))
-		return FALSE;
+	// v17: подложка — индекс таблицы UNDERLAY (раньше — UTF-8 путь файла).
+	const UINT16 underlay = scr.GetDesignUnderlayIndex();
+	buf.Put(underlay);
 	GuipScreenDesignV15 design;
 	memset(&design, 0, sizeof(design));
 	design.underlay_transparency = (UINT8)scr.GetDesignUnderlayTransparency();
@@ -227,7 +229,9 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 }
 
 // Прочитать атрибуты экрана v8; для версий < 8 оставить дефолты конструктора GuScreen.
-static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr)
+// legacyDropped — сюда добавляются ссылки на внешние файлы, потерянные при чтении
+// файла версии ниже v17 (у таких файлов в модели хранились строки путей, а не индексы).
+static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& legacyDropped)
 {
 	if (formatVersion >= 8)
 	{
@@ -237,10 +241,25 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr)
 		scr.SetBackColor(attrs.backcolor);
 		scr.SetTextColor(attrs.textcolor);
 		scr.SetFont((GuFont)attrs.font);
-		CString bg;
-		if (!ReadUtf8String(file, bg))
-			return FALSE;
-		scr.SetBgImage(bg);
+		if (formatVersion >= 17)
+		{
+			// v17: индекс изображения фона (0xFFFF — нет).
+			UINT16 bgImage = kGuImageNone;
+			if (file.Read(&bgImage, sizeof(bgImage)) != sizeof(bgImage))
+				return FALSE;
+			scr.SetBgImageIndex(bgImage);
+		}
+		else
+		{
+			// v8..v16: путь к BMP-фону. Миграции нет: путь становится недействительным,
+			// а пользователь получает предупреждение со счётчиком потерянных ссылок.
+			CString bg;
+			if (!ReadUtf8String(file, bg))
+				return FALSE;
+			scr.SetBgImageIndex(kGuImageNone);
+			if (!bg.IsEmpty())
+				++legacyDropped;
+		}
 
 		if (formatVersion >= 13)
 		{
@@ -264,13 +283,25 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr)
 
 			if (formatVersion >= 15)
 			{
-				CString underlayPath;
 				GuipScreenDesignV15 design;
-				if (!ReadUtf8String(file, underlayPath))
-					return FALSE;
+				if (formatVersion >= 17)
+				{
+					UINT16 underlay = kGuImageNone;
+					if (file.Read(&underlay, sizeof(underlay)) != sizeof(underlay))
+						return FALSE;
+					scr.SetDesignUnderlayIndex(underlay);
+				}
+				else
+				{
+					CString underlayPath;
+					if (!ReadUtf8String(file, underlayPath))
+						return FALSE;
+					scr.SetDesignUnderlayIndex(kGuImageNone);
+					if (!underlayPath.IsEmpty())
+						++legacyDropped;
+				}
 				if (file.Read(&design, sizeof(design)) != sizeof(design))
 					return FALSE;
-				scr.SetDesignUnderlayPath(underlayPath);
 				scr.SetDesignUnderlayTransparency((int)design.underlay_transparency);
 				scr.SetDesignUnderlayDisabled(design.underlay_disabled != 0);
 			}
@@ -425,24 +456,23 @@ static BOOL PutElementV3(GuipImageBuilder& buf, const GuElement& elem, const GuE
 	if (!buf.PutUtf8(elem.GetChildScreenName()))
 		return FALSE;
 
-	// 3) Строки: текст и BMP-фоны по состояниям (порядок важен при чтении).
+	// 3) Строки: текст, затем 4 индекса изображений фона (v17; в файле — UINT16).
+	// Раньше здесь были 4 UTF-8 пути — они исчезли вместе с внешними ресурсами.
 	if (!buf.PutUtf8(elem.GetTextUtf8()))
 		return FALSE;
-	if (!buf.PutUtf8(elem.GetBgImageEn()))
-		return FALSE;
-	if (!buf.PutUtf8(elem.GetBgImagePress()))
-		return FALSE;
-	if (!buf.PutUtf8(elem.GetBgImageDis()))
-		return FALSE;
-	if (!buf.PutUtf8(elem.GetBgImageAct()))
-		return FALSE;
+	buf.Put(elem.GetBgImageEnIndex());
+	buf.Put(elem.GetBgImagePressIndex());
+	buf.Put(elem.GetBgImageDisIndex());
+	buf.Put(elem.GetBgImageActIndex());
 	return TRUE;
 }
 
 // Прочитать один элемент. formatVersion определяет, есть ли атрибуты (v3+)
 // и как трактовать флаг «Весь элемент».
+// legacyDropped — счётчик ссылок на внешние файлы, потерянных при чтении v16 и ниже.
 // Возвращает FALSE при нехватке данных или ошибке чтения.
-static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, GuElementDesignData& design)
+static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem,
+	GuElementDesignData& design, int& legacyDropped)
 {
 	// 1) Геометрия элемента.
 	GuipElementRecord rec;
@@ -557,24 +587,57 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem, Gu
 		elem.SetChildScreenName(childScreen);
 	}
 
-	// 3) Строки в том же порядке, в каком их пишет PutElementV3.
+	// 3) Строки в том же порядке, в каком их пишет PutElementV3: текст и
+	//    4 индекса изображений фона (v17; до v17 — 4 UTF-8 пути, которые обнуляются).
 	CString text;
-	CString bgEn, bgPress, bgDis, bgAct;
 	if (!ReadUtf8String(file, text))
 		return FALSE;
-	if (!ReadUtf8String(file, bgEn))
-		return FALSE;
-	if (!ReadUtf8String(file, bgPress))
-		return FALSE;
-	if (!ReadUtf8String(file, bgDis))
-		return FALSE;
-	if (!ReadUtf8String(file, bgAct))
-		return FALSE;
 	elem.SetTextUtf8(text);
-	elem.SetBgImageEn(bgEn);
-	elem.SetBgImagePress(bgPress);
-	elem.SetBgImageDis(bgDis);
-	elem.SetBgImageAct(bgAct);
+	if (formatVersion >= 17)
+	{
+		UINT16 en = kGuImageNone;
+		UINT16 press = kGuImageNone;
+		UINT16 dis = kGuImageNone;
+		UINT16 act = kGuImageNone;
+		if (file.Read(&en, sizeof(en)) != sizeof(en))
+			return FALSE;
+		if (file.Read(&press, sizeof(press)) != sizeof(press))
+			return FALSE;
+		if (file.Read(&dis, sizeof(dis)) != sizeof(dis))
+			return FALSE;
+		if (file.Read(&act, sizeof(act)) != sizeof(act))
+			return FALSE;
+		elem.SetBgImageEnIndex(en);
+		elem.SetBgImagePressIndex(press);
+		elem.SetBgImageDisIndex(dis);
+		elem.SetBgImageActIndex(act);
+	}
+	else
+	{
+		// v3..v16: пути к BMP-фонам. Миграции нет (§7.4): ссылки обнуляются,
+		// а пользователь получает предупреждение со счётчиком потерянных ссылок.
+		CString bgEn, bgPress, bgDis, bgAct;
+		if (!ReadUtf8String(file, bgEn))
+			return FALSE;
+		if (!ReadUtf8String(file, bgPress))
+			return FALSE;
+		if (!ReadUtf8String(file, bgDis))
+			return FALSE;
+		if (!ReadUtf8String(file, bgAct))
+			return FALSE;
+		if (!bgEn.IsEmpty())
+			++legacyDropped;
+		if (!bgPress.IsEmpty())
+			++legacyDropped;
+		if (!bgDis.IsEmpty())
+			++legacyDropped;
+		if (!bgAct.IsEmpty())
+			++legacyDropped;
+		elem.SetBgImageEnIndex(kGuImageNone);
+		elem.SetBgImagePressIndex(kGuImageNone);
+		elem.SetBgImageDisIndex(kGuImageNone);
+		elem.SetBgImageActIndex(kGuImageNone);
+	}
 
 	if (formatVersion < 9)
 		elem.SyncBorderColorsFromBack();
@@ -706,12 +769,7 @@ BOOL GuipValidateProjectStrings(const GuProject& project, CString* errorText)
 	CString err;	// описание первой найденной проблемы
 	const CString projectPath(_T("проект"));
 
-	// 1) Строки уровня проекта.
-	if (!CheckGuipStringLength(project.GetFontsCatalogPath(),
-		_T("каталог шрифтов"), projectPath, err))
-		return FailGuipValidation(err, errorText);
-
-	// 2) Экраны: имя и все текстовые поля блока экрана.
+	// 1) Экраны: имя и все текстовые поля блока экрана.
 	for (size_t si = 0; si < project.GetScreenCount(); ++si)
 	{
 		const GuScreen* scr = project.GetScreen(si);
@@ -719,18 +777,15 @@ BOOL GuipValidateProjectStrings(const GuProject& project, CString* errorText)
 			continue;
 		const CString objectPath = GuipObjectPath(scr->GetName());
 		if (!CheckGuipStringLength(scr->GetName(), _T("имя экрана"), objectPath, err)
-			|| !CheckGuipStringLength(scr->GetBgImage(), _T("фон экрана"), objectPath, err)
 			|| !CheckGuipStringLength(scr->GetCustomCallPaintName(),
 				_T("имя функции отрисовки"), objectPath, err)
 			|| !CheckGuipStringLength(scr->GetCustomCallProcessName(),
 				_T("имя функции экрана"), objectPath, err)
 			|| !CheckGuipStringLength(scr->GetPrevScreenName(),
-				_T("род. экран"), objectPath, err)
-			|| !CheckGuipStringLength(scr->GetDesignUnderlayPath(),
-				_T("подложка"), objectPath, err))
+				_T("род. экран"), objectPath, err))
 			return FailGuipValidation(err, errorText);
 
-		// 3) Элементы экрана.
+		// 2) Элементы экрана.
 		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
 		{
 			const GuElement* elem = scr->GetElement(ei);
@@ -750,17 +805,105 @@ BOOL GuipValidateProjectStrings(const GuProject& project, CString* errorText)
 				|| !CheckGuipStringLength(elem->GetChildScreenName(),
 					_T("дочерний экран"), elemPath, err)
 				|| !CheckGuipStringLength(elem->GetTextUtf8(),
-					_T("Значение"), elemPath, err)
-				|| !CheckGuipStringLength(elem->GetBgImageEn(),
-					_T("изображение Enabled"), elemPath, err)
-				|| !CheckGuipStringLength(elem->GetBgImagePress(),
-					_T("изображение Pressed"), elemPath, err)
-				|| !CheckGuipStringLength(elem->GetBgImageDis(),
-					_T("изображение Disabled"), elemPath, err)
-				|| !CheckGuipStringLength(elem->GetBgImageAct(),
-					_T("изображение Active"), elemPath, err))
+					_T("Значение"), elemPath, err))
 				return FailGuipValidation(err, errorText);
 		}
+	}
+
+	// 3) Имена ресурсов (§7.4): пользователь их не меняет, но имя всё равно пишется
+	//    строкой UTF-8, и предел UINT16 должен быть проверен до записи.
+	const GuProjectResources& resources = project.GetResources();
+	for (size_t i = 0; i < resources.GetFontCount(); ++i)
+	{
+		const GuFontResource* font = resources.GetFont(i);
+		if (font != NULL && !CheckGuipStringLength(font->m_name,
+				_T("имя шрифта"), projectPath, err))
+			return FailGuipValidation(err, errorText);
+	}
+	for (size_t i = 0; i < resources.GetImageCount(); ++i)
+	{
+		const GuImageResource* image = resources.GetImage(i);
+		if (image != NULL && !CheckGuipStringLength(image->m_name,
+				_T("имя изображения"), projectPath, err))
+			return FailGuipValidation(err, errorText);
+	}
+	for (size_t i = 0; i < resources.GetUnderlayCount(); ++i)
+	{
+		const GuImageResource* underlay = resources.GetUnderlay(i);
+		if (underlay != NULL && !CheckGuipStringLength(underlay->m_name,
+				_T("имя подложки"), projectPath, err))
+			return FailGuipValidation(err, errorText);
+	}
+	return TRUE;
+}
+
+// Записать секцию FONT (v17): имя, метрики, таблица ширин и байты глифов.
+// Возвращает FALSE, если запись шрифта внутренне противоречива (не загружен растр,
+// symCount больше таблицы ширин) или имя не влезает в UINT16-длину.
+static BOOL PutFontSection(GuipImageBuilder& buf, const GuProjectResources& resources)
+{
+	const UINT32 count = (UINT32)resources.GetFontCount();
+	buf.Put(count);
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		const GuFontResource* font = resources.GetFont((size_t)i);
+		if (font == NULL || !font->m_bitmap.IsLoaded())
+			return FALSE;
+		if (!buf.PutUtf8(font->m_name))
+			return FALSE;
+
+		const std::vector<UINT16>& width = font->m_bitmap.GetWidthTable();
+		const std::vector<UINT8>& data = font->m_bitmap.GetData();
+		const UINT16 symCount = font->m_bitmap.GetSymCount();
+		if ((size_t)symCount > width.size())
+			return FALSE;
+
+		GuipFontRecordV17 rec;
+		memset(&rec, 0, sizeof(rec));
+		rec.symCount = symCount;
+		rec.height = font->m_bitmap.GetHeight();
+		buf.Put(rec);
+
+		// Пишем РОВНО symCount ширин: при чтении столько же и восстановится,
+		// а лишние записи таблицы ширин в растре всё равно не используются.
+		if (symCount > 0)
+			buf.PutBytes(&width[0], (size_t)symCount * sizeof(UINT16));
+
+		const UINT32 dataBytes = (UINT32)data.size();
+		buf.Put(dataBytes);
+		if (dataBytes > 0)
+			buf.PutBytes(&data[0], (size_t)dataBytes);
+	}
+	return TRUE;
+}
+
+// Записать секцию IMAGE или UNDERLAY (v17): имя, формат и байты файла «как есть».
+// underlay — FALSE — изображения фонов элементов, TRUE — подложки экранов.
+static BOOL PutImageSection(GuipImageBuilder& buf, const GuProjectResources& resources,
+	BOOL underlay)
+{
+	const size_t total = underlay ? resources.GetUnderlayCount() : resources.GetImageCount();
+	// Индекс изображения/подложки в модели — UINT16, 0xFFFF занят под «нет».
+	if (total >= (size_t)kGuImageNone)
+		return FALSE;
+	const UINT32 count = (UINT32)total;
+	buf.Put(count);
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		const GuImageResource* image = underlay
+			? resources.GetUnderlay((size_t)i)
+			: resources.GetImage((size_t)i);
+		if (image == NULL || image->m_bytes.empty())
+			return FALSE;
+		if (!buf.PutUtf8(image->m_name))
+			return FALSE;
+
+		GuipImageRecordV17 rec;
+		memset(&rec, 0, sizeof(rec));
+		rec.format = image->m_format;
+		rec.byteLength = (UINT32)image->m_bytes.size();
+		buf.Put(rec);
+		buf.PutBytes(&image->m_bytes[0], image->m_bytes.size());
 	}
 	return TRUE;
 }
@@ -772,7 +915,7 @@ static BOOL BuildGuipImage(const GuProject& project, std::vector<BYTE>& outImage
 {
 	GuipImageBuilder buf;
 
-	// 1) Заголовок: сигнатура, версия, размер дисплея, число экранов.
+	// 1) Заголовок: сигнатура, версия, размер дисплея, число экранов и ресурсов.
 	GuipFileHeader header;
 	memset(&header, 0, sizeof(header));
 	header.magic[0] = 'G';
@@ -783,7 +926,7 @@ static BOOL BuildGuipImage(const GuProject& project, std::vector<BYTE>& outImage
 	header.displayWidth = (UINT16)project.GetDisplayWidth();
 	header.displayHeight = (UINT16)project.GetDisplayHeight();
 	header.screenCount = (UINT32)project.GetScreenCount();
-	header.assetCount = 0;
+	header.assetCount = (UINT32)project.GetResources().GetTotalCount();
 	header.directoryOffset = (header.screenCount > 0) ? (UINT32)kGuipHeaderSize : 0;
 	buf.Put(header);
 
@@ -802,9 +945,6 @@ static BOOL BuildGuipImage(const GuProject& project, std::vector<BYTE>& outImage
 		buf.Put(gridVisible);
 
 		PutProjectConfigV14(buf, project.GetTguiConfig());
-
-		if (!buf.PutUtf8(project.GetFontsCatalogPath()))
-			return FALSE;
 
 		for (UINT32 s = 0; s < header.screenCount; ++s)
 		{
@@ -828,6 +968,14 @@ static BOOL BuildGuipImage(const GuProject& project, std::vector<BYTE>& outImage
 					return FALSE;
 			}
 		}
+
+		// 3) Таблицы ресурсов v17 (порядок секций фиксирован: FONT, IMAGE, UNDERLAY).
+		if (!PutFontSection(buf, project.GetResources()))
+			return FALSE;
+		if (!PutImageSection(buf, project.GetResources(), FALSE))
+			return FALSE;
+		if (!PutImageSection(buf, project.GetResources(), TRUE))
+			return FALSE;
 	}
 
 	outImage.clear();
@@ -898,6 +1046,125 @@ static CString ResolveLoadedScreenName(
 			return applied[i];
 	}
 	return nameFromFile;
+}
+
+// Прочитать блок байт объявленной длины (v17: содержимое шрифта/изображения).
+// byteLength — длина блоба из файла; out — прочитанные байты (очищается при ошибке).
+// Длина проверяется по остатку файла ДО выделения памяти — защита от «бомбы»
+// (битая/поддельная длина не приводит к многогигабайтному resize).
+// Возвращает TRUE, если блоб прочитан целиком.
+static BOOL ReadResourceBlob(CFile& file, UINT32 byteLength, std::vector<BYTE>& out)
+{
+	out.clear();
+	// Предел на один блоб: подложка без продуктового лимита размера (§7.4), но
+	// больше 512 МБ в память редактора не берём — этого хватает с запасом, а
+	// bad_alloc посреди загрузки документа недопустим.
+	static const ULONGLONG kMaxBlobBytes = 512ull * 1024ull * 1024ull;
+	if (byteLength == 0 || (ULONGLONG)byteLength > kMaxBlobBytes)
+		return FALSE;
+
+	const ULONGLONG pos = file.GetPosition();
+	const ULONGLONG length = file.GetLength();
+	if (pos > length || (ULONGLONG)byteLength > length - pos)
+		return FALSE;
+
+	out.resize((size_t)byteLength);
+	return file.Read(&out[0], byteLength) == byteLength;
+}
+
+// Прочитать секцию FONT (v17). Имя ресурса приводится к политике идентификаторов C:
+// имена задаёт импорт, но файл мог быть отредактирован вручную, а из имени в E5
+// строятся имена файлов/массивов/макросов.
+// Возвращает FALSE при нехватке данных или противоречивой записи.
+static BOOL ReadFontSection(CFile& file, GuProjectResources& out)
+{
+	UINT32 count = 0;
+	if (file.Read(&count, sizeof(count)) != sizeof(count))
+		return FALSE;
+	if (count > (UINT32)GuProjectResources::kMaxFontCount)
+		return FALSE;
+
+	std::vector<CString> takenNames;	// имена уже прочитанных шрифтов (для уникальности)
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		CString name;
+		if (!ReadUtf8String(file, name))
+			return FALSE;
+
+		GuipFontRecordV17 rec;
+		if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
+			return FALSE;
+		if (rec.height == 0 || rec.symCount == 0)
+			return FALSE;
+
+		// Таблица ширин: symCount × UINT16.
+		std::vector<UINT16> width((size_t)rec.symCount);
+		const UINT widthBytes = (UINT)rec.symCount * (UINT)sizeof(UINT16);
+		if (file.Read(&width[0], widthBytes) != widthBytes)
+			return FALSE;
+
+		UINT32 dataBytes = 0;
+		if (file.Read(&dataBytes, sizeof(dataBytes)) != sizeof(dataBytes))
+			return FALSE;
+		std::vector<BYTE> data;
+		if (!ReadResourceBlob(file, dataBytes, data))
+			return FALSE;
+
+		GuFontResource font;
+		font.m_name = GuIdentifierMakeUnique(
+			GuIdentifierSanitize(name, _T("font")), takenNames);
+		takenNames.push_back(font.m_name);
+		// Assign проверяет инварианты растра (height/symCount/data) и выдаёт новую
+		// ревизию содержимого — кэш раскладки текста не спутает его с прежним.
+		if (!font.m_bitmap.Assign(width, data, rec.height, rec.symCount))
+			return FALSE;
+		out.AddFont(font);
+	}
+	return TRUE;
+}
+
+// Прочитать секцию IMAGE или UNDERLAY (v17); underlay — TRUE — подложки экранов.
+// Возвращает FALSE при нехватке данных.
+static BOOL ReadImageSection(CFile& file, GuProjectResources& out, BOOL underlay)
+{
+	UINT32 count = 0;
+	if (file.Read(&count, sizeof(count)) != sizeof(count))
+		return FALSE;
+	// Индекс изображения/подложки в модели — UINT16 (0xFFFF = «нет»), поэтому
+	// таблица не может быть длиннее 65535 записей.
+	if (count >= (UINT32)kGuImageNone)
+		return FALSE;
+
+	std::vector<CString> takenNames;	// имена уже прочитанных записей (для уникальности)
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		CString name;
+		if (!ReadUtf8String(file, name))
+			return FALSE;
+
+		GuipImageRecordV17 rec;
+		if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
+			return FALSE;
+
+		std::vector<BYTE> bytes;
+		if (!ReadResourceBlob(file, rec.byteLength, bytes))
+			return FALSE;
+
+		GuImageResource image;
+		image.m_name = GuIdentifierMakeUnique(
+			GuIdentifierSanitize(name, underlay ? _T("underlay") : _T("image")), takenNames);
+		takenNames.push_back(image.m_name);
+		// Неизвестный формат не отбрасываем: байты целы, декодер просто не покажет растр.
+		image.m_format = (rec.format <= GuImageFormat_Jpeg)
+			? rec.format : (UINT8)GuImageFormat_Unknown;
+		image.m_bytes.swap(bytes);
+
+		if (underlay)
+			out.AddUnderlay(image);
+		else
+			out.AddImage(image);
+	}
+	return TRUE;
 }
 
 // Загрузить проект из файла .guip. Понимает v1..kGuipFormatVersion (актуальная запись — она же).
@@ -987,15 +1254,14 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 	else
 		project.GetTguiConfig().ApplyFirmwareDefaults();
 
-	if (header.formatVersion >= 16)
+	if (header.formatVersion >= 16 && header.formatVersion < 17)
 	{
+		// v16: каталог шрифтов lcd_ui больше не существует — строку читаем,
+		// чтобы не сбить смещение следующих полей, и отбрасываем (§7.3/§7.4).
 		CString fontsCatalogPath;
 		if (!ReadUtf8String(file, fontsCatalogPath))
 			return FALSE;
-		project.SetFontsCatalogStoragePath(fontsCatalogPath);
 	}
-	else
-		project.SetFontsCatalogStoragePath(CString());
 
 	// 3) Экраны: имя, количество элементов, сами элементы.
 	std::vector<GuScreen> screens;
@@ -1006,6 +1272,8 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 	std::vector<CString> loadedOrigNames;	// имена экранов ровно как в файле
 	std::vector<CString> loadedScreenNames;	// уже занятые/исправленные имена (для уникальности)
 	int normalizedCount = 0;
+	// Ссылки на внешние файлы, потерянные в файлах до v17 (пути → индексы).
+	int legacyDropped = 0;
 
 	for (UINT32 s = 0; s < header.screenCount; ++s)
 	{
@@ -1021,7 +1289,7 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 		loadedOrigNames.push_back(loadedName);
 		loadedScreenNames.push_back(appliedName);
 		scr.SetName(appliedName);
-		if (!ReadScreenBody(file, header.formatVersion, scr))
+		if (!ReadScreenBody(file, header.formatVersion, scr, legacyDropped))
 			return FALSE;
 
 		UINT32 elemCount = 0;
@@ -1034,7 +1302,8 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 			GuElement* elem = scr.GetElement(idx);
 			if (elem == NULL)
 				return FALSE;
-			if (!ReadElementBody(file, header.formatVersion, *elem, scr.GetElementDesignData(idx)))
+			if (!ReadElementBody(file, header.formatVersion, *elem,
+					scr.GetElementDesignData(idx), legacyDropped))
 				return FALSE;
 			if (header.formatVersion < 7 || elem->GetElementName().IsEmpty())
 			{
@@ -1076,8 +1345,23 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 		}
 	}
 
-	// 5) Применить прочитанные экраны (внутри проверится активный индекс).
+	// 5) v17: таблицы встроенных ресурсов (после экранов; порядок секций фиксирован).
+	if (header.formatVersion >= 17)
+	{
+		GuProjectResources resources;
+		if (!ReadFontSection(file, resources))
+			return FALSE;
+		if (!ReadImageSection(file, resources, FALSE))
+			return FALSE;
+		if (!ReadImageSection(file, resources, TRUE))
+			return FALSE;
+		project.AssignResources(resources);
+	}
+
+	// 6) Применить прочитанные экраны (внутри проверится активный индекс).
 	project.AssignScreens(screens, (size_t)activeIndex);
+	// Ссылки на внешние файлы (v16 и ниже) обнулены — сообщаем их число пользователю.
+	project.AddLegacyAssetsDropped(legacyDropped);
 	file.Close();
 	if (normalizedNameCount != NULL)
 		*normalizedNameCount = normalizedCount;

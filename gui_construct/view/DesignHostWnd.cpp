@@ -12,7 +12,28 @@
 
 IMPLEMENT_DYNAMIC(CDesignHostWnd, CWnd)
 
+namespace
+{
+
+// Ключ профиля приложения для высоты панели ресурсов (в .guip раскладка не хранится).
+static LPCTSTR kProfileResourcePaneHeight = _T("Layout\\ResourcePaneHeight");
+
+// Прочитать целое из профиля приложения (реестр); при отсутствии — значение по умолчанию.
+int LoadLayoutInt(LPCTSTR key, int defaultValue)
+{
+	return AfxGetApp()->GetProfileInt(_T("Settings"), key, defaultValue);
+}
+
+// Записать целое в профиль приложения (реестр).
+void SaveLayoutInt(LPCTSTR key, int value)
+{
+	AfxGetApp()->WriteProfileInt(_T("Settings"), key, value);
+}
+
+} // namespace
+
 // Конструктор: ширины панелей по умолчанию, ни один разделитель не тянут.
+// Высота панели ресурсов берётся из профиля приложения (последняя раскладка).
 CDesignHostWnd::CDesignHostWnd()
 	: m_screenListPaneWidth(kScreenListPaneWidthDefault)
 	, m_propertiesPaneWidth(kPropertiesPaneWidthDefault)
@@ -22,6 +43,11 @@ CDesignHostWnd::CDesignHostWnd()
 	, m_propSplitterDrag(FALSE)
 	, m_propSplitterDragStartX(0)
 	, m_propSplitterDragStartWidth(0)
+	, m_leftHSplitterDrag(FALSE)
+	, m_leftHSplitterDragStartY(0)
+	, m_leftHSplitterDragStartHeight(0)
+	, m_resourcePaneHeight(LoadLayoutInt(kProfileResourcePaneHeight,
+		kResourcePaneHeightDefault))
 {
 }
 
@@ -65,6 +91,12 @@ int CDesignHostWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	// меняется на каждом шаге мыши, без неё SysTreeView32 заметно мигает.
 	m_wndProjectTree.SetExtendedStyle(TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
 
+	// Панель ресурсов — под деревом, в той же левой колонке (§8 plan.md).
+	if (!m_wndResourcePane.Create(
+		WS_CHILD | WS_VISIBLE | WS_BORDER | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+		CRect(0, 0, 0, 0), this, IDW_GU_RESOURCE_PANE))
+		return -1;
+
 	if (!m_wndView.Create(NULL, NULL, AFX_WS_DEFAULT_VIEW,
 		CRect(0, 0, 0, 0), this, IDW_GU_DESIGN_CANVAS, NULL))
 		return -1;
@@ -82,6 +114,15 @@ void CDesignHostWnd::RebuildProjectTreeFromModel()
 {
 	if (m_wndProjectTree.GetSafeHwnd())
 		m_wndProjectTree.RebuildFromProject();
+	if (m_wndResourcePane.GetSafeHwnd())
+		m_wndResourcePane.RefreshFromProject();
+}
+
+// Перечитать таблицы ресурсов проекта (импорт/удаление/загрузка .guip).
+void CDesignHostWnd::RefreshResourcePane()
+{
+	if (m_wndResourcePane.GetSafeHwnd())
+		m_wndResourcePane.RefreshFromProject();
 }
 
 void CDesignHostWnd::NotifyScreenAdded(size_t screenIndex)
@@ -175,6 +216,33 @@ BOOL CDesignHostWnd::HitTestListSplitter(CPoint pt) const
 	return hit.PtInRect(pt);
 }
 
+// Горизонтальная полоса между деревом проекта и панелью ресурсов.
+// Пустая, если в колонке не хватает высоты на минимум дерева и панели.
+void CDesignHostWnd::GetLeftHSplitterGapRect(CRect& gap) const
+{
+	gap.SetRectEmpty();
+	CRect client;
+	GetClientRect(&client);
+	const int paneTop = client.bottom - m_resourcePaneHeight;
+	const int gapTop = paneTop - kSplitterGapPx;
+	// Дереву должен остаться минимум высоты, иначе раскладка вырождена.
+	if (gapTop - client.top < kProjectTreeHeightMin)
+		return;
+	gap.SetRect(client.left, gapTop, client.left + m_screenListPaneWidth, paneTop);
+}
+
+// Попадание точки в горизонтальный разделитель дерева/ресурсов (допуск ±2 px).
+BOOL CDesignHostWnd::HitTestLeftHSplitter(CPoint pt) const
+{
+	CRect gap;
+	GetLeftHSplitterGapRect(gap);
+	if (gap.IsRectEmpty())
+		return FALSE;
+	CRect hit = gap;
+	hit.InflateRect(0, 2);
+	return hit.PtInRect(pt);
+}
+
 // Ширина панели свойств не меньше минимума и не больше, чем позволяет окно:
 // всегда должны оставаться место под дерево, холст минимальной ширины
 // и обе полосы-разделители.
@@ -222,6 +290,33 @@ void CDesignHostWnd::SetScreenListPaneWidth(int width)
 {
 	m_screenListPaneWidth = width;
 	ClampScreenListPaneWidth();
+	LayoutChildren();
+}
+
+// Высота панели ресурсов: не меньше kResourcePaneHeightMin и такая, чтобы дереву
+// осталось не меньше kProjectTreeHeightMin (лишняя высота — дереву, §8 plan.md).
+void CDesignHostWnd::ClampResourcePaneHeight()
+{
+	CRect client;
+	GetClientRect(&client);
+	const int maxH = client.Height() - kProjectTreeHeightMin - kSplitterGapPx;
+	int h = m_resourcePaneHeight;
+	if (h < kResourcePaneHeightMin)
+		h = kResourcePaneHeightMin;
+	if (maxH < kResourcePaneHeightMin)
+		h = maxH;	// окно слишком низкое — панель ужимается вместе с ним
+	else if (h > maxH)
+		h = maxH;
+	if (h < 0)
+		h = 0;
+	m_resourcePaneHeight = h;
+}
+
+// Задать новую высоту панели ресурсов и сразу переложить дочерние окна.
+void CDesignHostWnd::SetResourcePaneHeight(int height)
+{
+	m_resourcePaneHeight = height;
+	ClampResourcePaneHeight();
 	LayoutChildren();
 }
 
@@ -287,6 +382,7 @@ void CDesignHostWnd::LayoutChildren()
 	GetClientRect(&client);
 	ClampScreenListPaneWidth();
 	ClampPropertiesPaneWidth();
+	ClampResourcePaneHeight();
 
 	const int listW = m_screenListPaneWidth;
 	const int propW = m_propertiesPaneWidth;
@@ -294,6 +390,9 @@ void CDesignHostWnd::LayoutChildren()
 	const int propGapLeft = propsLeft - kSplitterGapPx;
 	const int canvasLeft = client.left + listW + kSplitterGapPx;
 	const int canvasW = propGapLeft - canvasLeft;
+	// Высота панели ресурсов фиксирована, остальное по высоте забирает дерево.
+	const int paneH = m_resourcePaneHeight;
+	const int treeH = client.Height() - paneH - kSplitterGapPx;
 
 	// Окно слишком узкое — раскладку не трогаем, чтобы не получить отрицательных ширин.
 	if (client.Width() <= listW + kPropertiesPaneWidthMin + 2 * kSplitterGapPx + kCanvasMinWidth)
@@ -304,6 +403,9 @@ void CDesignHostWnd::LayoutChildren()
 	CRect rcPropsBefore;
 	CRect gapListBefore;
 	CRect gapPropBefore;
+	// Полоса горизонтального разделителя до перемещения (для частичной перерисовки).
+	CRect gapLeftBefore;
+	GetLeftHSplitterGapRect(gapLeftBefore);
 	const BOOL drag = m_propSplitterDrag || m_listSplitterDrag;
 	if (drag)
 	{
@@ -321,13 +423,15 @@ void CDesignHostWnd::LayoutChildren()
 		GetPropSplitterGapRect(gapPropBefore);
 	}
 
-	m_wndProjectTree.MoveWindow(client.left, client.top, listW, client.Height(), TRUE);
+	m_wndProjectTree.MoveWindow(client.left, client.top, listW, treeH, TRUE);
 	// Холст перерисовывается всегда: во время drag это дешёвый вывод замороженного
 	// снимка (ChildView::OnPaint), иначе окно показало бы фон родителя.
 	if (canvasW > 0)
 		m_wndView.MoveWindow(canvasLeft, client.top, canvasW, client.Height(), TRUE);
 	m_wndProperties.MoveWindow(propsLeft, client.top, propW, client.Height(), TRUE);
-
+	// Панель ресурсов — под деревом, в той же левой колонке (лишнюю высоту забирает дерево).
+	m_wndResourcePane.MoveWindow(client.left, client.top + treeH + kSplitterGapPx,
+		listW, paneH, TRUE);
 	// Перерисовка: при drag — только полоса, иначе — полоски разделителей.
 	if (drag)
 		InvalidateSplitterBand(client, rcCanvasBefore, rcPropsBefore, gapListBefore, gapPropBefore);
@@ -340,6 +444,28 @@ void CDesignHostWnd::LayoutChildren()
 		GetPropSplitterGapRect(gap);
 		if (!gap.IsRectEmpty())
 			InvalidateRect(&gap, FALSE);
+	}
+
+	// Горизонтальный разделитель дерева/ресурсов: дочерние окна перерисовались
+	// сами (MoveWindow с TRUE), родителю остаётся стереть старую и новую полосу —
+	// заливка всего клиента здесь давала бы мигание (как в IsClipChildren-заметке).
+	if (m_leftHSplitterDrag)
+	{
+		CRect gapAfter;
+		GetLeftHSplitterGapRect(gapAfter);
+		CRect band = gapLeftBefore;
+		band.UnionRect(&band, &gapAfter);
+		band.InflateRect(0, 1);
+		band.IntersectRect(&band, &client);
+		if (!band.IsRectEmpty())
+			RedrawWindow(&band, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE);
+	}
+	else
+	{
+		CRect gapAfter;
+		GetLeftHSplitterGapRect(gapAfter);
+		if (!gapAfter.IsRectEmpty())
+			InvalidateRect(&gapAfter, FALSE);
 	}
 }
 
@@ -390,6 +516,15 @@ BOOL CDesignHostWnd::OnEraseBkgnd(CDC* pDC)
 			pDC->DrawEdge(&gapDraw, EDGE_ETCHED, BF_RECT);
 	}
 
+	// Горизонтальный разделитель между деревом проекта и панелью ресурсов.
+	GetLeftHSplitterGapRect(gap);
+	if (!gap.IsRectEmpty())
+	{
+		CRect gapDraw;
+		if (gapDraw.IntersectRect(&gap, &clip))
+			pDC->DrawEdge(&gapDraw, EDGE_ETCHED, BF_RECT);
+	}
+
 	return TRUE;
 }
 
@@ -422,19 +557,36 @@ void CDesignHostWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		SetFocus();
 		return;
 	}
+	// Горизонтальный разделитель дерева и панели ресурсов: холст не затрагивается,
+	// поэтому заморозка кадра не нужна — перерисовываются только полосы.
+	if (HitTestLeftHSplitter(point))
+	{
+		m_leftHSplitterDrag = TRUE;
+		m_leftHSplitterDragStartY = point.y;
+		m_leftHSplitterDragStartHeight = m_resourcePaneHeight;
+		SetCapture();
+		SetFocus();
+		return;
+	}
 	CWnd::OnLButtonDown(nFlags, point);
 }
 
 // Завершить перетаскивание разделителя: снять захват, снять заморозку кадра.
 void CDesignHostWnd::EndSplitterDrag()
 {
-	if (!m_propSplitterDrag && !m_listSplitterDrag)
+	if (!m_propSplitterDrag && !m_listSplitterDrag && !m_leftHSplitterDrag)
 		return;
+	// Высота панели ресурсов запоминается в профиле приложения только в конце drag
+	// (а не на каждом шаге мыши): раскладка — настройка вида, в .guip её нет.
+	const BOOL resourcePaneResized = m_leftHSplitterDrag;
 	m_propSplitterDrag = FALSE;
 	m_listSplitterDrag = FALSE;
+	m_leftHSplitterDrag = FALSE;
 	if (GetCapture() == this)
 		ReleaseCapture();
 	LayoutChildren();
+	if (resourcePaneResized)
+		SaveLayoutInt(kProfileResourcePaneHeight, m_resourcePaneHeight);
 	// EndSplitterFreeze сам перерисует холст полным кадром (Invalidate + UpdateWindow).
 	if (m_wndView.GetSafeHwnd())
 		m_wndView.EndSplitterFreeze();
@@ -466,6 +618,14 @@ void CDesignHostWnd::OnMouseMove(UINT nFlags, CPoint point)
 		SetScreenListPaneWidth(m_listSplitterDragStartWidth + delta);
 		return;
 	}
+	// Разделитель под деревом: панель ресурсов растёт при движении курсора вверх,
+	// поэтому высота = стартовая − смещение вниз.
+	if (m_leftHSplitterDrag && (nFlags & MK_LBUTTON))
+	{
+		const int delta = point.y - m_leftHSplitterDragStartY;
+		SetResourcePaneHeight(m_leftHSplitterDragStartHeight - delta);
+		return;
+	}
 	CWnd::OnMouseMove(nFlags, point);
 }
 
@@ -480,6 +640,11 @@ BOOL CDesignHostWnd::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
 		if (HitTestListSplitter(pt) || HitTestPropSplitter(pt))
 		{
 			::SetCursor(::LoadCursor(NULL, IDC_SIZEWE));
+			return TRUE;
+		}
+		if (HitTestLeftHSplitter(pt))
+		{
+			::SetCursor(::LoadCursor(NULL, IDC_SIZENS));
 			return TRUE;
 		}
 	}

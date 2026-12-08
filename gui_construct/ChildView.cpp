@@ -360,14 +360,16 @@ int CChildView::CollectElementVisualRects(const GuScreen* scr, int index, GuRect
 	// без обрезки по рамке элемента (отсекается только краем дисплея).
 	if (bgPaint == GuBgPaint_Image)
 	{
-		const CString& stored = elem->GetBgImageForVisualState(vis);
-		if (!stored.IsEmpty())
+		// Индекс записи в таблице IMAGE (.guip v17); байты берутся из той же таблицы.
+		const UINT16 imageIndex = elem->GetBgImageIndexForVisualState(vis);
+		if (!GuImageIsNone(imageIndex))
 		{
 			GuProject& project = GuGetProject();
-			const CString absPath = project.ResolveAssetPath(stored);
 			const GuElementBgBmp* pBgBmp = NULL;
-			if (!absPath.IsEmpty())
-				GuElementBgBmpCache::GetOrLoad(absPath, pBgBmp);
+			const GuImageResource* pImage = project.GetResources().GetImage(imageIndex);
+			if (pImage != NULL)
+				GuElementBgBmpCache::GetOrLoad(imageIndex, pImage->m_bytes,
+					project.GetResourcesRevision(), pBgBmp);
 			if (pBgBmp != NULL && pBgBmp->IsLoaded())
 			{
 				// GetWidth/Height — UINT32; в INT16 TG_RECT реалистичные растры влезают,
@@ -807,13 +809,15 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 		{
 			// Как BGP_IMAGE на МК: BMP от левого верхнего угла position, без рамки и скругления.
 			GuProject& project = GuGetProject();
-			const CString& stored = elem->GetBgImageForVisualState(vis);
+			// Индекс записи в таблице IMAGE (.guip v17), kGuImageNone — фона нет.
+			const UINT16 imageIndex = elem->GetBgImageIndexForVisualState(vis);
 			const GuElementBgBmp* pBgBmp = NULL;
-			if (!stored.IsEmpty())
+			if (!GuImageIsNone(imageIndex))
 			{
-				const CString absPath = project.ResolveAssetPath(stored);
-				if (!absPath.IsEmpty())
-					GuElementBgBmpCache::GetOrLoad(absPath, pBgBmp);
+				const GuImageResource* pImage = project.GetResources().GetImage(imageIndex);
+				if (pImage != NULL)
+					GuElementBgBmpCache::GetOrLoad(imageIndex, pImage->m_bytes,
+						project.GetResourcesRevision(), pBgBmp);
 			}
 			if (pBgBmp != NULL && pBgBmp->IsLoaded())
 			{
@@ -974,14 +978,24 @@ void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, i
 	dc.FillSolidRect(&device, displayFill);
 
 	// Подложка «Дизайн» экрана (между фоном и сеткой); не в export tgui.
+	// После E4.5 подложка — встроенный ресурс: индекс + байты из таблицы UNDERLAY,
+	// кэш ключуется «индекс + ревизия таблицы ресурсов» (plan.md §7.4).
 	if (scr != NULL)
 	{
-		GuDrawScreenDesignUnderlay(
-			dc.GetSafeHdc(),
-			device,
-			project.ResolveAssetPath(scr->GetDesignUnderlayPath()),
-			scr->GetDesignUnderlayTransparency(),
-			scr->IsDesignUnderlayDisabled());
+		const UINT16 underlayIndex = scr->GetDesignUnderlayIndex();
+		const GuImageResource* pUnderlay =
+			project.GetResources().GetUnderlay(underlayIndex);
+		if (pUnderlay != NULL)
+		{
+			GuDrawScreenDesignUnderlay(
+				dc.GetSafeHdc(),
+				device,
+				underlayIndex,
+				pUnderlay->m_bytes,
+				project.GetResourcesRevision(),
+				scr->GetDesignUnderlayTransparency(),
+				scr->IsDesignUnderlayDisabled());
+		}
 	}
 
 	// Сетка рисуется только при включённом флаге «Вид → Сетка → Показать».

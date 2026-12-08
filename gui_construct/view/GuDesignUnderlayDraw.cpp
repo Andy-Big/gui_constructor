@@ -1,37 +1,34 @@
 ﻿// GuDesignUnderlayDraw.cpp : отрисовка PNG/JPG/BMP подложки экрана (GDI+).
 //
+// После E4.5 подложка — ВСТРОЕННЫЙ ресурс .guip (секция UNDERLAY, plan.md §7.4):
+// вызывающий отдаёт индекс записи и её байты, внешних путей и ftLastWriteTime нет.
+//
 // Вывод подложки (fixes.md 2.4):
 //   - масштабирование картинки под размер дисплея на холсте и применение
 //     прозрачности выполняются ОДИН раз, когда меняется ключ, и складываются в
 //     32-битный ARGB-битмап (DIB-секция, премультиплированная альфа);
 //   - кадр выводит этот битмап одним AlphaBlend БЕЗ масштабирования (быстрый путь
-//     GDI). Раньше на каждый paint шёл Graphics::DrawImage с ColorMatrix и
-//     InterpolationModeLowQuality по всему дисплею — при drag это самый дорогой
-//     вызов после заливки элементов, плюс Graphics/ImageAttributes/ColorMatrix
-//     создавались заново на каждый кадр;
-//   - ключ подготовленного битмапа — путь + ftLastWriteTime файла + прозрачность +
-//     размер дисплея в device-пикселях (зависит от zoom). Это ровно те величины,
-//     от которых зависит содержимое: правка файла внешним редактором, смена
-//     экрана (путь), ползунок прозрачности и zoom пересобирают битмап, а
-//     перетаскивание элементов — нет.
+//     GDI);
+//   - ключ подготовленного битмапа — индекс записи + ревизия таблицы ресурсов +
+//     прозрачность + размер дисплея в device-пикселях (зависит от zoom). Это ровно
+//     те величины, от которых зависит содержимое: повторный импорт подложки с тем же
+//     именем меняет ревизию таблицы, смена экрана — индекс, ползунок прозрачности и
+//     zoom пересобирают битмап, а перетаскивание элементов — нет.
 //   - Если подготовленный битмап держать нельзя (zoom 400–800 % на большом
-//     дисплее — сотни мегабайт), остаётся прежний прямой путь DrawImage:
-//     он дороже на кадр, но такие масштабы нужны для осмотра, а не для drag.
+//     дисплее — сотни мегабайт), остаётся прямой путь DrawImage: он дороже на кадр,
+//     но такие масштабы нужны для осмотра, а не для drag.
 //
-// Кэш подложек (fixes.md P2.20):
-//   - ключ записи — абсолютный путь + ftLastWriteTime файла, поэтому правка PNG/BMP
-//     внешним редактором подхватывается на следующем кадре (раньше путь был
-//     единственным ключом, и картинка «не обновлялась» до смены пути/перезапуска);
-//   - кэш хранит НЕСКОЛЬКО записей: переключение экранов A → B → A больше не
-//     декодирует A повторно (раньше была одна запись на всё приложение);
-//   - файл читается в память и отдаётся GDI+ через поток (CreateStreamOnHGlobal):
-//     Bitmap::FromFile удерживает файл открытым, пока жива картинка, и внешний
-//     редактор не мог перезаписать подложку;
-//   - неудачная загрузка тоже кэшируется по тому же ключу, иначе битый/недописанный
-//     файл пытался бы декодироваться на каждом кадре.
+// Кэш декодированных подложек:
+//   - ключ записи — «индекс + ревизия таблицы ресурсов», поэтому переключение
+//     экранов A → B → A не декодирует A повторно;
+//   - байты копируются в HGLOBAL и отдаются GDI+ через поток (CreateStreamOnHGlobal):
+//     Bitmap живёт в памяти, файл на диске не участвует;
+//   - неудачная загрузка тоже кэшируется по тому же ключу, иначе битый ресурс
+//     пытался бы декодироваться на каждом кадре.
 
 #include "stdafx.h"
 #include "GuDesignUnderlayDraw.h"
+#include "../model/GuTypes.h"
 #include "../model/GuFileTrace.h"
 #include <gdiplus.h>
 #include <objidl.h>
@@ -45,18 +42,18 @@ using namespace Gdiplus;
 static ULONG_PTR g_gdiplusToken = 0;
 static BOOL g_gdiplusOk = FALSE;
 
-// Запись кэша подложки: одно изображение с ключом «путь + время изменения».
+// Запись кэша подложки: одно изображение с ключом «индекс + ревизия таблицы ресурсов».
 struct UnderlayCacheEntry
 {
-	CString   path;			// абсолютный путь к файлу подложки
-	FILETIME  writeTime;	// ftLastWriteTime файла на момент загрузки (часть ключа)
-	Bitmap*   bitmap;		// декодированное изображение; NULL — загрузка уже провалилась
-	IStream*  stream;		// поток, из которого прочитан bitmap (держать живым, см. LoadBitmap…)
-	size_t    approxBytes;	// приблизительный объём растра в памяти (w*h*4), для лимита
-	ULONGLONG lastUseTick;	// GetTickCount64 последнего обращения (для вытеснения LRU)
+	UINT16    index;			// индекс записи в таблице UNDERLAY
+	UINT32    revision;			// ревизия таблицы ресурсов на момент декодирования
+	Bitmap*   bitmap;			// декодированное изображение; NULL — загрузка уже провалилась
+	IStream*  stream;			// поток, из которого прочитан bitmap (держать живым, см. LoadBitmapFromBytes)
+	size_t    approxBytes;		// приблизительный объём растра в памяти (w*h*4), для лимита
+	ULONGLONG lastUseTick;		// GetTickCount64 последнего обращения (для вытеснения LRU)
 };
 
-// Кэш подложек: по записи на экран (путь у каждого экрана свой).
+// Кэш подложек: по записи на виденную подложку.
 static std::vector<UnderlayCacheEntry> g_underlayCache;
 
 // Пределы кэша: вытесняем самые давние записи, чтобы подложки многих экранов
@@ -64,8 +61,9 @@ static std::vector<UnderlayCacheEntry> g_underlayCache;
 static const size_t kMaxCachedUnderlayBytes = 64u * 1024u * 1024u;	// 64 МБ
 static const size_t kMaxCachedUnderlayCount = 8;					// записей
 
-// Предел размера файла подложки, который готовы прочитать целиком, байт.
-static const ULONGLONG kMaxUnderlayFileBytes = 64ull * 1024ull * 1024ull;
+// Предел размера блоба подложки, который готовы декодировать, байт
+// (сама длина проверяется ещё при чтении .guip, здесь — страховка пути отрисовки).
+static const size_t kMaxUnderlayBytes = 512u * 1024u * 1024u;
 
 // Пределы подготовленного (пре-масштабированного) битмапа подложки.
 //
@@ -86,8 +84,8 @@ static const int    kMaxPreparedUnderlayDimension = 16384;				// px, сторо�
 // (декодирование и масштабирование при переключении — разовое, не в кадре drag).
 struct PreparedUnderlay
 {
-	CString	 path;					// абсолютный путь источника (часть ключа)
-	FILETIME writeTime;				// ftLastWriteTime файла (часть ключа; 0 — кэша нет)
+	UINT16	 index;					// индекс записи UNDERLAY (часть ключа)
+	UINT32	 revision;				// ревизия таблицы ресурсов (часть ключа)
 	int		 transparencyPercent;	// применённая прозрачность 0..99 (часть ключа)
 	int		 width;					// ширина подготовленного растра, device px (часть ключа)
 	int		 height;				// высота подготовленного растра, device px
@@ -99,24 +97,6 @@ struct PreparedUnderlay
 
 // Единственная подготовленная подложка (см. комментарий к структуре).
 static PreparedUnderlay g_prepared;
-
-// Время последнего изменения файла; FALSE — файла нет/нет доступа.
-static BOOL GetFileLastWriteTime(LPCTSTR path, FILETIME& outTime)
-{
-	WIN32_FILE_ATTRIBUTE_DATA fad;
-	if (path == NULL || path[0] == 0)
-		return FALSE;
-	if (!GetFileAttributesEx(path, GetFileExInfoStandard, &fad))
-		return FALSE;
-	outTime = fad.ftLastWriteTime;
-	return TRUE;
-}
-
-// Сравнить два FILETIME (побайтово: для ключа кэша этого достаточно).
-static BOOL FileTimeEqual(const FILETIME& a, const FILETIME& b)
-{
-	return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime;
-}
 
 // Освободить содержимое записи кэша (сама запись остаётся в векторе).
 // Освобождает bitmap и поток; после вызова запись непригодна для отрисовки.
@@ -158,9 +138,8 @@ static void ReleasePrepared()
 
 	// Ключ обнуляем вместе с растром: половина ключа без битмапа — это «кэша нет»,
 	// а не попадание.
-	g_prepared.path.Empty();
-	g_prepared.writeTime.dwLowDateTime = 0;
-	g_prepared.writeTime.dwHighDateTime = 0;
+	g_prepared.index = kGuImageNone;
+	g_prepared.revision = 0;
 	g_prepared.transparencyPercent = 0;
 	g_prepared.width = 0;
 	g_prepared.height = 0;
@@ -175,47 +154,23 @@ void GuDesignUnderlayClearCache()
 	g_underlayCache.clear();
 }
 
-// Прочитать файл целиком в память.
-// outBytes — выходной буфер; прежнее содержимое очищается.
-// Возвращает TRUE, если файл прочитан полностью.
-static BOOL ReadFileBytes(LPCTSTR path, std::vector<BYTE>& outBytes)
-{
-	outBytes.clear();
-	if (path == NULL || path[0] == 0)
-		return FALSE;
-
-	CFile file;
-	// shareDenyNone: не мешать внешнему редактору (сам файл остаётся открытым лишь
-	// на время чтения — картинка дальше живёт в памяти, а не в файле).
-	if (!file.Open(path, CFile::modeRead | CFile::shareDenyNone))
-		return FALSE;
-
-	const ULONGLONG length = file.GetLength();
-	if (length == 0 || length > kMaxUnderlayFileBytes)
-		return FALSE;
-
-	outBytes.resize((size_t)length);
-	const UINT read = file.Read(&outBytes[0], (UINT)length);
-	return read == (UINT)length;
-}
-
-// Загрузить изображение из файла без удержания файла на диске.
+// Загрузить изображение из БАЙТОВ ресурса (файл на диске не участвует).
 // outStream — поток, который ОБЯЗАН жить, пока жив возвращённый Bitmap (GDI+ может
 //             обращаться к нему при декодировании/отрисовке); владение переходит
 //             вызывающему (кэшу). При ошибке — NULL.
 // outApproxBytes — оценка памяти растра (w*h*4), 0 при ошибке.
-// Возвращает NULL, если файл не читается или это не поддерживаемое изображение.
-static Bitmap* LoadBitmapFromFileNoLock(LPCTSTR path, IStream*& outStream, size_t& outApproxBytes)
+// Возвращает NULL, если байты не являются поддерживаемым изображением.
+static Bitmap* LoadBitmapFromBytes(const std::vector<BYTE>& bytes,
+	IStream*& outStream, size_t& outApproxBytes)
 {
 	outStream = NULL;
 	outApproxBytes = 0;
-
-	std::vector<BYTE> bytes;
-	if (!ReadFileBytes(path, bytes))
+	if (bytes.empty() || bytes.size() > kMaxUnderlayBytes)
 		return NULL;
 
 	// Байты копируются в HGLOBAL: CreateStreamOnHGlobal с fDeleteOnRelease = TRUE
-	// освободит память при Release() потока.
+	// освободит память при Release() потока. Копия нужна, потому что поток живёт
+	// дольше вызова, а байты ресурса могут быть заменены повторным импортом.
 	HGLOBAL hMem = ::GlobalAlloc(GMEM_MOVEABLE, bytes.size());
 	if (hMem == NULL)
 		return NULL;
@@ -283,70 +238,36 @@ static void TrimCache()
 	}
 }
 
-// Найти в кэше или загрузить изображение подложки по абсолютному пути.
-// Ключ — путь + время изменения файла: правка файла на диске или смена пути
-// автоматически приводят к перезагрузке нужной записи.
-// outWriteTime — время изменения файла, по которому получена запись (нужно второй
-//               половине кэша — подготовленному битмапу, fixes.md 2.4); при ошибке
-//               обнуляется.
-// Возвращает NULL, если файл недоступен/не является изображением (это тоже
-// кэшируется по ключу, чтобы не пытаться декодировать его каждый кадр).
-static Bitmap* GetCachedBitmap(LPCTSTR path, FILETIME& outWriteTime)
+// Найти в кэше или декодировать подложку по индексу записи.
+// Ключ — «индекс + ревизия таблицы ресурсов»: повторный импорт подложки меняет
+// ревизию и заставляет перечитать байты, а простое переключение экранов — нет.
+// Возвращает NULL, если байты не декодируются (это тоже кэшируется по ключу,
+// чтобы не пытаться декодировать битый ресурс каждый кадр).
+static Bitmap* GetCachedBitmap(UINT16 index, const std::vector<BYTE>& bytes, UINT32 revision)
 {
-	outWriteTime.dwLowDateTime = 0;
-	outWriteTime.dwHighDateTime = 0;
-	if (path == NULL || path[0] == 0)
+	if (index == kGuImageNone || bytes.empty())
 		return NULL;
 
-	// Время изменения — первая часть ключа. Нет файла — рисовать нечего,
-	// а закэшированную копию (уже не существующего файла) держать незачем.
-	FILETIME ft;
-	if (!GetFileLastWriteTime(path, ft))
-	{
-		for (size_t i = 0; i < g_underlayCache.size(); )
-		{
-			if (g_underlayCache[i].path.CompareNoCase(path) == 0)
-			{
-				ReleaseEntry(g_underlayCache[i]);
-				g_underlayCache.erase(g_underlayCache.begin() + (ptrdiff_t)i);
-				continue;
-			}
-			++i;
-		}
-		return NULL;
-	}
-
-	// 1) Ищем запись по пути; сравниваем и время файла.
+	// 1) Ищем запись по полному ключу.
 	for (size_t i = 0; i < g_underlayCache.size(); ++i)
 	{
 		UnderlayCacheEntry& entry = g_underlayCache[i];
-		if (entry.path.CompareNoCase(path) != 0)
+		if (entry.index != index || entry.revision != revision)
 			continue;
-		if (!FileTimeEqual(entry.writeTime, ft))
-		{
-			// Файл перезаписан — старую картинку (или запомненную ошибку) выбрасываем,
-			// чтобы ниже загрузить актуальную версию.
-			ReleaseEntry(entry);
-			g_underlayCache.erase(g_underlayCache.begin() + (ptrdiff_t)i);
-			break;
-		}
 		entry.lastUseTick = ::GetTickCount64();
-		outWriteTime = entry.writeTime;
-		return entry.bitmap;	// NULL — эту версию файла уже пробовали загрузить
+		return entry.bitmap;	// NULL — эту версию ресурса уже пробовали загрузить
 	}
 
-	// 2) Новая запись: путь + время + декодированное изображение (или NULL при сбое).
+	// 2) Новая запись: ключ + декодированное изображение (или NULL при сбое).
 	UnderlayCacheEntry newEntry;
-	newEntry.path = path;
-	newEntry.writeTime = ft;
+	newEntry.index = index;
+	newEntry.revision = revision;
 	newEntry.lastUseTick = ::GetTickCount64();
-	newEntry.bitmap = LoadBitmapFromFileNoLock(path, newEntry.stream, newEntry.approxBytes);
+	newEntry.bitmap = LoadBitmapFromBytes(bytes, newEntry.stream, newEntry.approxBytes);
 	g_underlayCache.push_back(newEntry);
 
 	Bitmap* loaded = g_underlayCache.back().bitmap;
 	TrimCache();	// загруженная запись — самая свежая, вытеснение её не тронет
-	if (loaded != NULL)
-		outWriteTime = ft;
 	return loaded;
 }
 
@@ -370,25 +291,24 @@ static void MakeTransparencyMatrix(int transparencyPercent, ColorMatrix& outMatr
 // применённая прозрачность, пиксели премультиплированы (AC_SRC_ALPHA).
 //
 // Параметры: src — декодированное изображение (живёт в кэше декодирования);
-// path — абсолютный путь (часть ключа); ft — время изменения файла (часть ключа);
-// width/height — размер дисплея в device-пикселях на холсте (зависит от zoom);
-// transparencyPercent — 0..99.
+// index/revision — ключ ресурса; width/height — размер дисплея в device-пикселях
+// на холсте (зависит от zoom); transparencyPercent — 0..99.
 // Возвращает TRUE, если g_prepared готов к AlphaBlend; FALSE — подготовить нельзя
 // (слишком большой кадр/нет памяти), вызывающий рисует прямым путём DrawImage.
-static BOOL BuildPrepared(Bitmap* src, LPCTSTR path, const FILETIME& ft,
+static BOOL BuildPrepared(Bitmap* src, UINT16 index, UINT32 revision,
 	int width, int height, int transparencyPercent)
 {
 	ReleasePrepared();
-	if (path == NULL || width <= 0 || height <= 0)
+	if (index == kGuImageNone || width <= 0 || height <= 0)
 		return FALSE;
 
 	// Ключ фиксируем ДО попытки подготовки: неудачу тоже кэшируем по ключу (как и
-	// ошибку декодирования в кэше P2.20). Иначе при слишком большом растре или
-	// нехватке памяти мы бы на каждом кадре снова пытались выделить сотни мегабайт —
-	// признак «растр не готов» (bitmap == NULL) при совпадении ключа сразу
-	// отправляет вызывающего на прямой путь DrawImage.
-	g_prepared.path = path;
-	g_prepared.writeTime = ft;
+	// ошибку декодирования). Иначе при слишком большом растре или нехватке памяти
+	// мы бы на каждом кадре снова пытались выделить сотни мегабайт — признак
+	// «растр не готов» (bitmap == NULL) при совпадении ключа сразу отправляет
+	// вызывающего на прямой путь DrawImage.
+	g_prepared.index = index;
+	g_prepared.revision = revision;
 	g_prepared.transparencyPercent = transparencyPercent;
 	g_prepared.width = width;
 	g_prepared.height = height;
@@ -519,46 +439,46 @@ static BOOL BuildPrepared(Bitmap* src, LPCTSTR path, const FILETIME& ft,
 		return FALSE;
 	}
 
-	// Ключ (путь/время/прозрачность/размер) уже зафиксирован выше — здесь только
+	// Ключ (индекс/ревизия/прозрачность/размер) уже зафиксирован выше — здесь только
 	// то, что делает запись пригодной к выводу.
 	g_prepared.bitmap = hbm;
 	g_prepared.hdc = hdcMem;
 	g_prepared.oldBitmap = oldBmp;
 	g_prepared.approxBytes = bytes;
 
-	// Одна строка на пересборку (смена пути/файла/прозрачности/zoom), а не на кадр:
+	// Одна строка на пересборку (смена подложки/прозрачности/zoom), а не на кадр:
 	// по ней проверяется, что в кадре drag подложка не пересчитывается.
 	GuFileTraceWriteF(
-		_T("[underlay] prepared %dx%d transparency=%d%% (%u MB) path=%s"),
+		_T("[underlay] prepared %dx%d transparency=%d%% (%u MB) index=%u rev=%u"),
 		width, height, transparencyPercent,
-		(unsigned)(bytes / (1024u * 1024u)), path);
+		(unsigned)(bytes / (1024u * 1024u)), (unsigned)index, (unsigned)revision);
 	return TRUE;
 }
 
 // Отдать подготовленный битмап подложки, при необходимости пересобрав его.
 //
-// Ключ — путь + ftLastWriteTime файла + прозрачность + размер дисплея (device px,
-// зависит от zoom). Все величины приходят из вызывающего кода, поэтому пересборка
-// происходит только при реальном изменении картинки или её настройки, а не на
-// каждом кадре. Возвращает NULL, если подготовить нельзя (слишком большой растр,
-// нет памяти) — тогда вызывающий рисует прямым путём DrawImage.
-static const PreparedUnderlay* GetPreparedUnderlay(Bitmap* src, LPCTSTR path,
-	const FILETIME& ft, int width, int height, int transparencyPercent)
+// Ключ — индекс + ревизия таблицы ресурсов + прозрачность + размер дисплея
+// (device px, зависит от zoom). Все величины приходят из вызывающего кода, поэтому
+// пересборка происходит только при реальном изменении картинки или её настройки,
+// а не на каждом кадре. Возвращает NULL, если подготовить нельзя (слишком большой
+// растр, нет памяти) — тогда вызывающий рисует прямым путём DrawImage.
+static const PreparedUnderlay* GetPreparedUnderlay(Bitmap* src, UINT16 index,
+	UINT32 revision, int width, int height, int transparencyPercent)
 {
 	// Попадание по всем четырём частям ключа. Совпадение ключа при bitmap == NULL
 	// означает «этот вариант уже пробовали и подготовить не удалось» — повторять
 	// попытку на каждом кадре незачем (см. BuildPrepared).
 	const BOOL keyMatches =
-		g_prepared.path.CompareNoCase(path) == 0
+		g_prepared.index == index
+		&& g_prepared.revision == revision
 		&& g_prepared.width == width
 		&& g_prepared.height == height
-		&& g_prepared.transparencyPercent == transparencyPercent
-		&& FileTimeEqual(g_prepared.writeTime, ft);
+		&& g_prepared.transparencyPercent == transparencyPercent;
 
 	if (keyMatches)
 		return (g_prepared.bitmap != NULL) ? &g_prepared : NULL;
 
-	if (!BuildPrepared(src, path, ft, width, height, transparencyPercent))
+	if (!BuildPrepared(src, index, revision, width, height, transparencyPercent))
 		return NULL;
 	return &g_prepared;
 }
@@ -614,8 +534,10 @@ void GuDesignUnderlayShutdownGdiplus()
 // Нарисовать подложку в прямоугольник дисплея (device-координаты).
 //
 // hdc — контекст кадра (буфер кадра, см. fixes.md 2.2); deviceRect — прямоугольник
-// дисплея на холсте; imagePath — абсолютный путь к файлу подложки (пусто — не
-// рисовать); transparencyPercent — 0 непрозрачно .. 100 невидимо; disabled — TRUE —
+// дисплея на холсте; underlayIndex — индекс записи в таблице UNDERLAY (.guip),
+// kGuImageNone — не рисовать; bytes — байты этой записи (PNG/BMP/JPG как есть);
+// resourcesRevision — ревизия таблицы ресурсов (вторая часть ключа кэша);
+// transparencyPercent — 0 непрозрачно .. 100 невидимо; disabled — TRUE —
 // подложка отключена в свойствах экрана.
 //
 // Основной путь (fixes.md 2.4): подготовленный ARGB-битмап того же размера, что
@@ -626,11 +548,13 @@ void GuDesignUnderlayShutdownGdiplus()
 void GuDrawScreenDesignUnderlay(
 	HDC hdc,
 	const CRect& deviceRect,
-	LPCTSTR imagePath,
+	UINT16 underlayIndex,
+	const std::vector<BYTE>& bytes,
+	UINT32 resourcesRevision,
 	int transparencyPercent,
 	BOOL disabled)
 {
-	if (disabled || imagePath == NULL || imagePath[0] == 0)
+	if (disabled || underlayIndex == kGuImageNone || bytes.empty())
 		return;
 	if (!g_gdiplusOk || hdc == NULL)
 		return;
@@ -646,9 +570,8 @@ void GuDrawScreenDesignUnderlay(
 	if (t >= 100)
 		return;
 
-	// Декодированное изображение из кэша по ключу «путь + ftLastWriteTime».
-	FILETIME ft;
-	Bitmap* bmp = GetCachedBitmap(imagePath, ft);
+	// Декодированное изображение из кэша по ключу «индекс + ревизия таблицы».
+	Bitmap* bmp = GetCachedBitmap(underlayIndex, bytes, resourcesRevision);
 	if (bmp == NULL)
 		return;
 
@@ -657,7 +580,7 @@ void GuDrawScreenDesignUnderlay(
 
 	// Подготовленный растр под текущий размер дисплея на холсте (zoom).
 	const PreparedUnderlay* prepared =
-		GetPreparedUnderlay(bmp, imagePath, ft, destW, destH, t);
+		GetPreparedUnderlay(bmp, underlayIndex, resourcesRevision, destW, destH, t);
 	if (prepared == NULL)
 	{
 		// Слишком большой кадр/нет памяти — прежний путь с масштабированием на кадр.

@@ -85,6 +85,23 @@ struct GuipElementAttrsV3
 // v10: GuipElementBorderV10 — v9 + corner_radius + border_width.
 // v11: GuipElementFuncsV11 + 4×UTF-8 имён кастомных funcs (после border, до text).
 // v12: UTF-8 имя childscreen (пусто → NULL); после блока v11, до text.
+//
+// --- v17: встроенные ресурсы, внешних путей нет (§7.1–7.4) ---
+// Изменения в блоках экрана и элемента:
+//   * экран: вместо UTF-8 пути фона — UINT16 index (таблица IMAGE, 0xFFFF — нет);
+//     вместо UTF-8 пути подложки — UINT16 index (таблица UNDERLAY, 0xFFFF — нет);
+//   * элемент: вместо 4× UTF-8 путей фонов — 4× UINT16 index (таблица IMAGE);
+//   * после экранов — секции ресурсов в порядке FONT, IMAGE, UNDERLAY:
+//       UINT32 fontCount;
+//       fontCount × ( UTF-8 name, GuipFontRecordV17,
+//                     symCount × UINT16 width[], UINT32 dataBytes, dataBytes × UINT8 );
+//       UINT32 imageCount;
+//       imageCount × ( UTF-8 name, GuipImageRecordV17, byteLength × UINT8 );
+//       UINT32 underlayCount; underlayCount × (то же, что IMAGE);
+//   * каталог шрифтов lcd_ui (v16) в файл больше не пишется;
+//   * header.assetCount = суммарное число записей трёх таблиц.
+// Файлы v1..v16 по-прежнему читаются: пути ресурсов обнуляются (индекс 0xFFFF),
+// число потерянных ссылок сообщается пользователю после открытия.
 
 #pragma pack(push, 1)
 
@@ -200,7 +217,31 @@ struct GuipScreenDesignV15
 
 #pragma pack(pop)
 
-static const UINT kGuipFormatVersion = 16;
+// Заголовок записи шрифта в секции FONT (v17): имя идёт как UTF-8 строка, затем
+// эта структура, затем таблица ширин и байты глифов.
+// Имя — единственный идентификатор шрифта (`font_<name>` в нижнем регистре);
+// производные имена (файл, массивы, GUIFNT_*) в файле не хранятся (§7.4).
+#pragma pack(push, 1)
+struct GuipFontRecordV17
+{
+	UINT16 symCount;	// число элементов в таблице ширин
+	UINT8  height;		// высота глифа, px
+	UINT8  reserved;	// выравнивание/резерв, 0
+};
+#pragma pack(pop)
+
+// Заголовок записи изображения/подложки в секциях IMAGE/UNDERLAY (v17).
+// После него идут byteLength байт исходного файла «как есть» (PNG/BMP/JPG).
+#pragma pack(push, 1)
+struct GuipImageRecordV17
+{
+	UINT8  format;		// GuImageFormat (подсказка для декодера/диагностики)
+	UINT8  reserved[3];	// резерв, 0
+	UINT32 byteLength;	// длина блоба в байтах (не больше остатка файла)
+};
+#pragma pack(pop)
+
+static const UINT kGuipFormatVersion = 17;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 

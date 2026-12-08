@@ -1,10 +1,15 @@
-﻿// GuElementBgBmp.cpp : загрузка растра (GDI+) и кэш RGB565 для превью фона элемента.
+﻿// GuElementBgBmp.cpp : декодирование растра фона элемента (GDI+) и кэш RGB565.
+//
+// После E4.5 изображение берётся из ВСТРОЕННОГО ресурса (байты файла в .guip), поэтому
+// декодирование идёт из памяти (Bitmap::FromStream): файл на диске не открывается,
+// а кэш ключуется индексом записи и ревизией таблицы ресурсов, а не путём/временем файла.
 
 #include "stdafx.h"
 #include "GuElementBgBmp.h"
 #include "GuRgb565.h"
 #include "GuFileTrace.h"
 #include <gdiplus.h>
+#include <objidl.h>
 #include <vector>
 
 #pragma comment(lib, "gdiplus.lib")
@@ -14,38 +19,74 @@ using namespace Gdiplus;
 namespace
 {
 
+// Предел стороны растра фона, px: защита от «бомбы» после декодирования
+// (сам блоб в файле проверяется по длине при загрузке .guip).
 static const UINT32 kMaxBmpDimensionPx = 4096u;
 
+// Максимум записей в кэше (по одной на используемое изображение); лишние
+// вытесняются по давности обращения — растры больших фонов стоят памяти.
+static const size_t kMaxBmpCacheEntries = 32;
+
+// Запись кэша: ключ (индекс + ревизия таблицы) и декодированные пиксели.
 struct BmpCacheEntry
 {
-	CString path;
-	FILETIME writeTime;
-	GuElementBgBmp bitmap;
+	UINT16			imageIndex;		// индекс записи в таблице IMAGE
+	UINT32			revision;		// ревизия таблицы ресурсов на момент декодирования
+	GuElementBgBmp	bitmap;			// растр (RGB565); при ошибке декодирования не загружен
+	ULONGLONG		lastUseTick;	// GetTickCount64 последнего обращения (LRU)
 };
 
 static std::vector<BmpCacheEntry> g_bmpCache;
-
-static BOOL GetFileLastWriteTime(LPCTSTR path, FILETIME& outTime)
-{
-	WIN32_FILE_ATTRIBUTE_DATA fad;
-	if (path == NULL || path[0] == 0)
-		return FALSE;
-	if (!GetFileAttributesEx(path, GetFileExInfoStandard, &fad))
-		return FALSE;
-	outTime = fad.ftLastWriteTime;
-	return TRUE;
-}
-
-static BOOL FileTimeEqual(const FILETIME& a, const FILETIME& b)
-{
-	return (a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime);
-}
 
 // 32 bpp BGRA (GDI+ LockBits) → RGB565; как в property grid (0x00RRGGBB, не COLORREF).
 static UINT16 Rgb565FromGdiplusBgra(BYTE b, BYTE g, BYTE r)
 {
 	const UINT32 rgb24 = ((UINT32)r << 16) | ((UINT32)g << 8) | (UINT32)b;
 	return GuRgb565FromColor24(rgb24);
+}
+
+// Отдать GDI+ поток над копией байтов: Bitmap::FromStream может обращаться к потоку
+// при отрисовке, поэтому он живёт, пока жив Bitmap (владение переходит вызывающему).
+// Возвращает NULL, если память/поток создать не удалось.
+static IStream* CreateStreamFromBytes(const std::vector<BYTE>& bytes)
+{
+	if (bytes.empty())
+		return NULL;
+	HGLOBAL hMem = ::GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+	if (hMem == NULL)
+		return NULL;
+	void* dst = ::GlobalLock(hMem);
+	if (dst == NULL)
+	{
+		::GlobalFree(hMem);
+		return NULL;
+	}
+	memcpy(dst, &bytes[0], bytes.size());
+	::GlobalUnlock(hMem);
+
+	IStream* stream = NULL;
+	if (FAILED(::CreateStreamOnHGlobal(hMem, TRUE, &stream)) || stream == NULL)
+	{
+		::GlobalFree(hMem);
+		return NULL;
+	}
+	return stream;
+}
+
+// Вытеснить самую давнюю запись, если кэш вышел за предел числа записей.
+// Только что добавленная запись (самая свежая) не удаляется никогда.
+static void TrimCache()
+{
+	while (g_bmpCache.size() > kMaxBmpCacheEntries && g_bmpCache.size() > 1)
+	{
+		size_t oldest = 0;
+		for (size_t i = 1; i < g_bmpCache.size(); ++i)
+		{
+			if (g_bmpCache[i].lastUseTick < g_bmpCache[oldest].lastUseTick)
+				oldest = i;
+		}
+		g_bmpCache.erase(g_bmpCache.begin() + (ptrdiff_t)oldest);
+	}
 }
 
 } // namespace
@@ -72,19 +113,23 @@ UINT16 GuElementBgBmp::GetPixel(UINT32 x, UINT32 y) const
 	return m_pixels[(size_t)y * (size_t)m_width + (size_t)x];
 }
 
-BOOL GuElementBgBmp::LoadFromFile(LPCTSTR path)
+BOOL GuElementBgBmp::LoadFromBytes(const std::vector<BYTE>& bytes)
 {
 	Clear();
-	if (path == NULL || path[0] == 0)
+	if (bytes.empty())
 		return FALSE;
 
-	const CStringW pathW(path);
-	Bitmap* pSrc = Bitmap::FromFile(pathW);
+	IStream* stream = CreateStreamFromBytes(bytes);
+	if (stream == NULL)
+		return FALSE;
+
+	Bitmap* pSrc = Bitmap::FromStream(stream);
 	if (pSrc == NULL || pSrc->GetLastStatus() != Ok)
 	{
 		delete pSrc;
+		stream->Release();
 #ifdef _DEBUG
-		GuFileTraceWriteF(_T("[bgbmp] GDI+ FromFile failed path=%s"), path);
+		GuFileTraceWriteF(_T("[bgbmp] GDI+ FromStream failed bytes=%u"), (unsigned)bytes.size());
 #endif
 		return FALSE;
 	}
@@ -94,6 +139,7 @@ BOOL GuElementBgBmp::LoadFromFile(LPCTSTR path)
 	if (w == 0 || h == 0 || w > kMaxBmpDimensionPx || h > kMaxBmpDimensionPx)
 	{
 		delete pSrc;
+		stream->Release();
 		return FALSE;
 	}
 
@@ -102,6 +148,7 @@ BOOL GuElementBgBmp::LoadFromFile(LPCTSTR path)
 	if (flat32.GetLastStatus() != Ok)
 	{
 		delete pSrc;
+		stream->Release();
 		return FALSE;
 	}
 	{
@@ -112,6 +159,8 @@ BOOL GuElementBgBmp::LoadFromFile(LPCTSTR path)
 	}
 	delete pSrc;
 	pSrc = NULL;
+	stream->Release();
+	stream = NULL;
 
 	BitmapData bits;
 	Rect lockRc(0, 0, (INT)w, (INT)h);
@@ -140,44 +189,48 @@ BOOL GuElementBgBmp::LoadFromFile(LPCTSTR path)
 	return TRUE;
 }
 
-BOOL GuElementBgBmpCache::GetOrLoad(LPCTSTR absolutePath, const GuElementBgBmp*& outBmp)
+BOOL GuElementBgBmpCache::GetOrLoad(UINT16 imageIndex, const std::vector<BYTE>& bytes,
+	UINT32 resourcesRevision, const GuElementBgBmp*& outBmp)
 {
 	outBmp = NULL;
-	if (absolutePath == NULL || absolutePath[0] == 0)
+	if (imageIndex == kGuImageNone || bytes.empty())
 		return FALSE;
 
-	FILETIME ft;
-	if (!GetFileLastWriteTime(absolutePath, ft))
-		return FALSE;
-
+	// 1) Ищем запись по полному ключу «индекс + ревизия таблицы ресурсов».
 	for (size_t i = 0; i < g_bmpCache.size(); ++i)
 	{
-		BmpCacheEntry& e = g_bmpCache[i];
-		if (e.path.CompareNoCase(absolutePath) == 0 && FileTimeEqual(e.writeTime, ft))
+		BmpCacheEntry& entry = g_bmpCache[i];
+		if (entry.imageIndex != imageIndex || entry.revision != resourcesRevision)
+			continue;
+		entry.lastUseTick = ::GetTickCount64();
+		if (entry.bitmap.IsLoaded())
 		{
-			if (e.bitmap.IsLoaded())
-			{
-				outBmp = &e.bitmap;
-				return TRUE;
-			}
-			g_bmpCache.erase(g_bmpCache.begin() + (ptrdiff_t)i);
-			break;
+			outBmp = &entry.bitmap;
+			return TRUE;
 		}
+		return FALSE;	// эту версию изображения уже пробовали декодировать
 	}
 
+	// 2) Новая запись: декодирование (неудача тоже кэшируется по ключу, иначе битый
+	//    ресурс пытался бы декодироваться на каждом кадре).
 	BmpCacheEntry entry;
-	entry.path = absolutePath;
-	entry.writeTime = ft;
-	if (!entry.bitmap.LoadFromFile(absolutePath))
+	entry.imageIndex = imageIndex;
+	entry.revision = resourcesRevision;
+	entry.lastUseTick = ::GetTickCount64();
+	if (!entry.bitmap.LoadFromBytes(bytes))
 	{
 #ifdef _DEBUG
-		GuFileTraceWriteF(_T("[bgbmp] load failed path=%s"), absolutePath);
+		GuFileTraceWriteF(_T("[bgbmp] decode failed index=%u rev=%u"),
+			(unsigned)imageIndex, (unsigned)resourcesRevision);
 #endif
-		return FALSE;
 	}
-
 	g_bmpCache.push_back(entry);
-	outBmp = &g_bmpCache.back().bitmap;
+	TrimCache();
+
+	BmpCacheEntry& stored = g_bmpCache.back();
+	if (!stored.bitmap.IsLoaded())
+		return FALSE;
+	outBmp = &stored.bitmap;
 	return TRUE;
 }
 

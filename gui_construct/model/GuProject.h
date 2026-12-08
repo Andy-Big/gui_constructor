@@ -5,7 +5,7 @@
 #include <vector>
 #include "GuScreen.h"
 #include "GuTguiConfig.h"
-#include "GuFontCatalog.h"
+#include "GuResources.h"
 
 // Параметры текущего проекта; сериализация .guip (E2+).
 //
@@ -165,42 +165,74 @@ public:
 	// идентификаторов C (старый файл с кириллицей/пробелами/дубликатами).
 	// Возвращает счётчик и обнуляет его (0 — предупреждать не о чем).
 	int ConsumeNameNormalizationWarning();
+	// После Open:v16 и старше хранили ПУТИ ресурсов, а v17 встраивает файлы.
+	// Возвращает число потерянных ссылок (фон экрана/элемента, подложка) и обнуляет
+	// счётчик; 0 — миграция ничего не потеряла (предупреждать не о чем).
+	int ConsumeLegacyAssetsDroppedWarning();
 
 	// Прижать все элементы всех экранов к текущим размерам дисплея.
 	void ClampElementsToDisplay();
 
-	// Нормализовать путь из диалога файла: относительно каталога .guip (или CWD, если путь проекта пуст).
-	// Относительный путь для модели: к каталогу .guip или к exe, если m_path пуст (§7.1).
-	CString NormalizeAssetPathForStorage(const CString& pathFromUi) const;
-	// Абсолютный путь для GDI+/BMP: resolve по m_path или exe (§7.1).
-	CString ResolveAssetPath(const CString& storedPath) const;
-	// Пройти экраны/элементы: resolve по m_path и записать относительные пути (после Open).
-	void RelativizeAllAssetPaths();
+	// --- Встроенные ресурсы .guip v17 (§7.1–7.4 plan.md) ---
 
-	// --- Каталог шрифтов lcd_ui (§7.3 plan.md) ---
-	const CString& GetFontsCatalogPath() const { return m_fontsCatalogPath; }
-	// Только запись пути при Load .guip (без перезагрузки каталога).
-	void SetFontsCatalogStoragePath(const CString& relativePath);
-	// Задать каталог (путь из UI нормализуется); перезагрузка каталога и remap id.
-	BOOL SetFontsCatalogPath(const CString& pathFromUi);
-	const GuFontCatalog& GetFontCatalog() const { return m_fontCatalog; }
-	// TRUE — каталог задан и успешно загружен с диска.
-	BOOL IsFontSelectionEnabled() const { return m_fontCatalogLoaded; }
-	// После Open: каталог задан, но не найден — один раз показать предупреждение.
-	BOOL ConsumeFontCatalogMissingWarning();
-	// Полный путь к каталогу шрифтов, вычисленный при последней неудачной загрузке (для диагностики).
-	CString GetFontsCatalogResolvedAbsolutePath() const;
+	const GuProjectResources& GetResources() const { return m_resources; }
+	// Ревизия таблиц ресурсов: ключ кэшей растров (фон элемента, подложка).
+	UINT32 GetResourcesRevision() const { return m_resources.GetRevision(); }
+
+	// Импорт шрифта: свободное имя — добавление, занятое — замена (только если allowReplace).
+	// Равное содержимое существующего шрифта — молчаливое «уже есть» (unchanged).
+	// replaced/unchanged — что именно произошло (для сообщения пользователю).
+	// Возвращает индекс шрифта или (size_t)-1, если импорт отклонён/не удался.
+	size_t ImportFont(const GuFontResource& font, BOOL allowReplace,
+		BOOL& outReplaced, BOOL& outUnchanged);
+	// Импорт изображения в таблицу IMAGE (тот же протокол замены, что у шрифта).
+	size_t ImportImage(const GuImageResource& image, BOOL allowReplace,
+		BOOL& outReplaced, BOOL& outUnchanged);
+	// Импорт подложки в таблицу UNDERLAY (тот же протокол замены).
+	size_t ImportUnderlay(const GuImageResource& underlay, BOOL allowReplace,
+		BOOL& outReplaced, BOOL& outUnchanged);
+
+	// Удалить ресурс и обнулить/сдвинуть все ссылки на него (таблицы остаются плотными).
+	// FALSE — индекса нет. При успехе документ помечается изменённым.
+	BOOL DeleteFont(size_t index);
+	BOOL DeleteImage(size_t index);
+	BOOL DeleteUnderlay(size_t index);
+
+	// Сколько ссылок обнулится/сдвинется при удалении ресурса (для подтверждения).
+	// Индекс вне диапазона — 0.
+	int CountFontReferences(size_t index) const;
+	int CountImageReferences(size_t index) const;
+	int CountUnderlayReferences(size_t index) const;
+
+	// Подписи ресурсов для property grid / панели ресурсов.
+	// Шрифт: "(не задан)" для 0xFF, имя ресурса, "id N (нет в таблице)" для битой ссылки.
 	CString GetFontDisplayName(GuFont fontId) const;
+	// Разобрать подпись шрифта; FALSE — строка не соответствует ни одному варианту.
 	BOOL ParseFontDisplayName(LPCTSTR name, GuFont& outFontId) const;
-	// Id шрифта для отрисовки кнопки: элемент → экран → TG_CONFIG::btnfont → каталог.
+	// Изображение/подложка: "(нет)" для 0xFFFF, иначе имя ресурса или "index N (нет в таблице)".
+	CString GetImageDisplayName(UINT16 imageIndex) const;
+	BOOL ParseImageDisplayName(LPCTSTR name, UINT16& outIndex) const;
+	CString GetUnderlayDisplayName(UINT16 underlayIndex) const;
+	BOOL ParseUnderlayDisplayName(LPCTSTR name, UINT16& outIndex) const;
+	// TRUE — в проекте есть хотя бы один шрифт (текст можно рисовать растром lcd_ui).
+	BOOL IsFontSelectionEnabled() const { return m_resources.GetFontCount() > 0; }
+	// Индекс шрифта для отрисовки кнопки: элемент → экран → TG_CONFIG::btnfont →
+	// первый шрифт таблицы. 0xFF — шрифтов в проекте нет (рисуется GDI-текстом).
 	GuFont ResolveElementDrawFont(const GuElement* elem, const GuScreen* scr) const;
-	// Растр lcd_ui для id (с догрузкой fnt* при необходимости); NULL — нет каталога или файла.
-	const GuLcdUiFontBitmap* GetFontBitmapForDraw(GuFont fontId);
+	// Растр шрифта по индексу таблицы проекта; NULL — индекса нет.
+	const GuLcdUiFontBitmap* GetFontBitmapForDraw(GuFont fontId) const;
 
 	// Заменить все экраны (после загрузки файла); активный индекс проверяется и правится.
 	void AssignScreens(const std::vector<GuScreen>& screens, size_t activeScreenIndex);
 	// Задать настройки редактора (сетка) при загрузке; gridSize вне диапазона игнорируется.
 	void SetEditorSettings(UINT gridSize, BOOL gridSnap, BOOL gridVisible = TRUE);
+
+	// Заменить таблицы ресурсов при загрузке файла (индексы уже ссылаются на них).
+	void AssignResources(const GuProjectResources& resources);
+
+	// Учесть обнулённые при загрузке ссылки на внешние файлы (v16 → v17, см.
+	// ConsumeLegacyAssetsDroppedWarning).
+	void AddLegacyAssetsDropped(int count);
 
 private:
 	// Гарантировать наличие хотя бы одного экрана и корректный активный индекс.
@@ -225,17 +257,10 @@ private:
 	int     m_selectedElementIndex;	// индекс выделенного элемента активного экрана (-1 — нет)
 	BOOL    m_projectConfigSelected;// TRUE — в property grid свойства GuTguiConfig
 	GuTguiConfig m_tguiConfig;		// глобальные настройки GUI (TG_CONFIG)
-	CString m_fontsCatalogPath;		// путь к каталогу lcd_ui fonts, относительно .guip (v16+)
-	GuFontCatalog m_fontCatalog;	// разобранный каталог с диска
-	BOOL m_fontCatalogLoaded;		// каталог загружен, combobox шрифтов активен
-	BOOL m_fontCatalogMissingWarn;	// показать сообщение об отсутствии каталога
-	CString m_fontsCatalogResolvedAbs;	// abs-путь при сбое ReloadFontCatalogFromDisk (сообщение пользователю)
-	int     m_nameNormalizeCount;		// имён исправлено при последнем Open (P2.10, для предупреждения)
-	CString m_lastSaveError;			// причина последней неудачи сохранения (P2.18, пусто — нет)
-
-	BOOL ReloadFontCatalogFromDisk(BOOL remapFontIds);
-	void RemapAllFontIdsAfterCatalogChange();
-	static void RemapOneFontId(GuFont& fontId, const GuFontCatalog& catalog);
+	GuProjectResources m_resources;	// встроенные ресурсы v17: шрифты, изображения, подложки
+	int     m_nameNormalizeCount;	// имён исправлено при последнем Open (P2.10, для предупреждения)
+	int     m_legacyAssetsDropped;	// ссылок на внешние файлы потеряно при Open v16 → v17
+	CString m_lastSaveError;		// причина последней неудачи сохранения (P2.18, пусто — нет)
 };
 
 // Глобальный (на приложение) экземпляр проекта.

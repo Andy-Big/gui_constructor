@@ -123,12 +123,6 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Элементы (по умолчанию)");
 	case GuPropUi_ConfigMsgBoxGroup:
 		return _T("Всплывающие окна");
-	case GuPropUi_FontsCatalogGroup:
-		return _T("Шрифты lcd_ui");
-	case GuPropUi_FontsCatalogPath:
-		return _T("Каталог шрифтов");
-	case GuPropUi_FontsCatalogDesc:
-		return _T("Папка с lcd_ui_fonts.h и файлами fnt*.cpp");
 	case GuPropUi_ConfigMbTextFont:
 		return _T("Шрифт сообщения");
 	case GuPropUi_ConfigMbTextColor:

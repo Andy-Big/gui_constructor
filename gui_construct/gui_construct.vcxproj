@@ -189,8 +189,9 @@
     <ClInclude Include="model\GuipFile.h" />
     <ClInclude Include="model\GuProject.h" />
     <ClInclude Include="model\GuProjectPath.h" />
+    <ClInclude Include="model\GuResources.h" />
+    <ClInclude Include="model\GuResourceImport.h" />
     <ClInclude Include="model\GuFileTrace.h" />
-    <ClInclude Include="model\GuFontCatalog.h" />
     <ClInclude Include="model\GuLcdUiFont.h" />
     <ClInclude Include="model\GuLcdUiFontParser.h" />
     <ClInclude Include="view\GuLcdUiText.h" />
@@ -200,6 +201,7 @@
     <ClInclude Include="model\GuTguiConfig.h" />
     <ClInclude Include="view\GuProjectTreeCtrl.h" />
     <ClInclude Include="view\GuDesignUnderlayDraw.h" />
+    <ClInclude Include="view\GuResourcePane.h" />
     <ClInclude Include="view\GuPropertiesPane.h" />
     <ClInclude Include="view\GuPropertyGridListProperty.h" />
     <ClInclude Include="view\GuPropertyUiStrings.h" />
@@ -222,8 +224,9 @@
     <ClCompile Include="model\GuipFile.cpp" />
     <ClCompile Include="model\GuProject.cpp" />
     <ClCompile Include="model\GuProjectPath.cpp" />
+    <ClCompile Include="model\GuResources.cpp" />
+    <ClCompile Include="model\GuResourceImport.cpp" />
     <ClCompile Include="model\GuFileTrace.cpp" />
-    <ClCompile Include="model\GuFontCatalog.cpp" />
     <ClCompile Include="model\GuLcdUiFont.cpp" />
     <ClCompile Include="model\GuLcdUiFontParser.cpp" />
     <ClCompile Include="view\GuLcdUiText.cpp" />
@@ -233,6 +236,7 @@
     <ClCompile Include="model\GuTguiConfig.cpp" />
     <ClCompile Include="view\GuProjectTreeCtrl.cpp" />
     <ClCompile Include="view\GuDesignUnderlayDraw.cpp" />
+    <ClCompile Include="view\GuResourcePane.cpp" />
     <ClCompile Include="view\GuPropertiesPane.cpp" />
     <ClCompile Include="view\GuPropertyGridListProperty.cpp" />
     <ClCompile Include="view\GuPropertyUiStrings.cpp" />

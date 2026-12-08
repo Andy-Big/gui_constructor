@@ -118,13 +118,15 @@ void GuFileTraceFontParserSmokeTest()
 	TCHAR full[MAX_PATH];
 	if (GetFullPathName(rel, MAX_PATH, full, NULL) == 0)
 		return;
-	GuLcdUiFontBitmap bm;
-	const BOOL ok = GuLcdUiFontParserLoadFile(full, bm);
+	// Импорт шрифта: результат — имя ресурса и растр (см. GuLcdUiFontParser.h).
+	GuFontSourceData source;
+	const BOOL ok = GuLcdUiFontParserLoadFile(full, source);
 	GuFileTraceWriteF(
-		_T("[smoke] fnt14 ok=%d loaded=%d height=%u"),
+		_T("[smoke] ok=%d name=%s loaded=%d height=%u"),
 		(int)ok,
-		(int)bm.IsLoaded(),
-		(unsigned)bm.GetHeight());
+		(LPCTSTR)source.m_name,
+		(int)source.m_bitmap.IsLoaded(),
+		(unsigned)source.m_bitmap.GetHeight());
 #endif
 }
 

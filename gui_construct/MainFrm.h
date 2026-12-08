@@ -25,6 +25,13 @@ public:
 	void RebuildProjectTreeFromModel();
 	// Устаревший вызов: то же, что RefreshAfterSelectionChange.
 	void RefreshAfterProjectChange();
+	// Перечитать таблицы ресурсов (после импорта/удаления/загрузки .guip).
+	void RefreshResourcePane();
+
+	// Импорт ресурсов (§7.4 plan.md): диалог мультивыбора, затем сводный отчёт.
+	// underlay — TRUE — импорт в таблицу UNDERLAY, FALSE — в IMAGE (фон элементов).
+	void ImportImageFiles(BOOL underlay);
+	void ImportFontFiles();
 	// Спросить о сохранении при закрытии/новом документе.
 	// TRUE — можно продолжать, FALSE — пользователь отменил действие.
 	BOOL PromptSaveIfModified();
@@ -71,6 +78,9 @@ protected:
 	afx_msg void OnViewGridSnap();
 	afx_msg void OnUpdateViewGridSnap(CCmdUI* pCmdUI);
 	afx_msg void OnViewGridSize();
+	afx_msg void OnProjectImportImages();
+	afx_msg void OnProjectImportUnderlays();
+	afx_msg void OnProjectImportFonts();
 	afx_msg void OnAppExit();
 	afx_msg void OnClose();
 	DECLARE_MESSAGE_MAP()
@@ -81,5 +91,7 @@ protected:
 	BOOL OpenProjectFile(LPCTSTR path);
 	// Показать причину неудачи сохранения из GuProject::GetLastSaveError() (P2.18).
 	void ReportSaveFailure();
-
+	// Сводный отчёт импорта пачки файлов (одна операция — один диалог).
+	void ReportImportSummary(LPCTSTR title, int imported, int replaced,
+		int unchanged, const std::vector<CString>& errors);
 };

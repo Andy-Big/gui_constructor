@@ -8,6 +8,7 @@
 #include "GuTypes.h"
 #include "GuElement.h"
 #include "GuElementBgBmp.h"
+#include "GuResourceImport.h"
 #include "GuIdentifier.h"
 
 // Единственный проект приложения (синглтон на уровне модуля).
@@ -21,8 +22,6 @@ GuProject& GuGetProject()
 
 // Конструктор: значения по умолчанию, документ считается несохранённым и чистым.
 GuProject::GuProject()
-	: m_fontCatalogLoaded(FALSE)
-	, m_fontCatalogMissingWarn(FALSE)
 {
 	SetDefaults();
 	m_modified = FALSE;
@@ -43,11 +42,10 @@ void GuProject::SetDefaults()
 	m_activeScreenIndex = 0;
 	m_selectedElementIndex = -1;
 	m_projectConfigSelected = FALSE;
-	m_fontsCatalogPath.Empty();
-	m_fontCatalog.Clear();
-	m_fontCatalogLoaded = FALSE;
-	m_fontCatalogMissingWarn = FALSE;
-	m_fontsCatalogResolvedAbs.Empty();
+	// Ресурсы проекта — только встроенные в .guip (v17): новый документ начинает пустым,
+	// внешних каталогов/путей нет.
+	m_resources.Clear();
+	m_legacyAssetsDropped = 0;
 	m_nameNormalizeCount = 0;
 	m_tguiConfig.ApplyFirmwareDefaults();
 	EnsureDefaultScreen();
@@ -685,147 +683,12 @@ BOOL GuProject::SetDisplaySize(UINT width, UINT height)
 	return TRUE;
 }
 
-	// Пересчитать одно поле пути: resolve по resolveBase, затем относительный путь к storeBase.
-	// Для относительных строк база resolve — каталог .guip или exe (§7.1), не CWD процесса.
-static void RebaseAssetField(LPCTSTR resolveBaseGuipPath, LPCTSTR storeBaseGuipPath, CString& field)
-{
-	if (field.IsEmpty())
-		return;
-	CString absolute;
-	GuPathResolveFromProjectDir(resolveBaseGuipPath, field, absolute);
-	CString rel;
-	GuPathMakeRelativeToProjectDir(storeBaseGuipPath, absolute, rel);
-	field = rel;
-}
-
-static void RebaseAllAssetPathsInProject(
-	GuProject& project, LPCTSTR resolveBaseGuipPath, LPCTSTR storeBaseGuipPath)
-{
-	for (size_t si = 0; si < project.GetScreenCount(); ++si)
-	{
-		GuScreen* scr = project.GetScreen(si);
-		if (scr == NULL)
-			continue;
-		CString pathBuf = scr->GetBgImage();
-		RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
-		scr->SetBgImage(pathBuf);
-		pathBuf = scr->GetDesignUnderlayPath();
-		RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
-		scr->SetDesignUnderlayPath(pathBuf);
-		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
-		{
-			GuElement* elem = scr->GetElement(ei);
-			if (elem == NULL)
-				continue;
-			pathBuf = elem->GetBgImageEn();
-			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
-			elem->SetBgImageEn(pathBuf);
-			pathBuf = elem->GetBgImagePress();
-			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
-			elem->SetBgImagePress(pathBuf);
-			pathBuf = elem->GetBgImageDis();
-			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
-			elem->SetBgImageDis(pathBuf);
-			pathBuf = elem->GetBgImageAct();
-			RebaseAssetField(resolveBaseGuipPath, storeBaseGuipPath, pathBuf);
-			elem->SetBgImageAct(pathBuf);
-		}
-	}
-}
-
-// Собрать снимок всех строк модели, которые пересчитываются при сохранении:
-// фон и подложка каждого экрана, 4 BMP-фона каждого элемента, каталог шрифтов.
-// Порядок обхода строго совпадает с RestoreAssetPathsFromSnapshot и
-// RebaseAllAssetPathsInProject. Нужен для отката модели, если запись .guip не удалась
-// (fixes.md P0.2: проект не должен «смотреть» в каталог, куда сохранить не смогли).
-static void CollectAssetPathsSnapshot(const GuProject& project, std::vector<CString>& outPaths)
-{
-	outPaths.clear();
-	for (size_t si = 0; si < project.GetScreenCount(); ++si)
-	{
-		const GuScreen* scr = project.GetScreen(si);
-		if (scr == NULL)
-			continue;
-		outPaths.push_back(scr->GetBgImage());
-		outPaths.push_back(scr->GetDesignUnderlayPath());
-		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
-		{
-			const GuElement* elem = scr->GetElement(ei);
-			if (elem == NULL)
-				continue;
-			outPaths.push_back(elem->GetBgImageEn());
-			outPaths.push_back(elem->GetBgImagePress());
-			outPaths.push_back(elem->GetBgImageDis());
-			outPaths.push_back(elem->GetBgImageAct());
-		}
-	}
-	outPaths.push_back(project.GetFontsCatalogPath());
-}
-
-// Вернуть в модель строки путей из снимка CollectAssetPathsSnapshot.
-// Если модель успела измениться по структуре (экранов/элементов больше, чем в снимке),
-// лишние строки молча не восстанавливаются: снимок и модель снимаются в одной операции.
-static void RestoreAssetPathsFromSnapshot(GuProject& project, const std::vector<CString>& inPaths)
-{
-	size_t k = 0;
-	for (size_t si = 0; si < project.GetScreenCount(); ++si)
-	{
-		GuScreen* scr = project.GetScreen(si);
-		if (scr == NULL)
-			continue;
-		if (k < inPaths.size())
-			scr->SetBgImage(inPaths[k++]);
-		if (k < inPaths.size())
-			scr->SetDesignUnderlayPath(inPaths[k++]);
-		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
-		{
-			GuElement* elem = scr->GetElement(ei);
-			if (elem == NULL)
-				continue;
-			if (k < inPaths.size())
-				elem->SetBgImageEn(inPaths[k++]);
-			if (k < inPaths.size())
-				elem->SetBgImagePress(inPaths[k++]);
-			if (k < inPaths.size())
-				elem->SetBgImageDis(inPaths[k++]);
-			if (k < inPaths.size())
-				elem->SetBgImageAct(inPaths[k++]);
-		}
-	}
-	if (k < inPaths.size())
-		project.SetFontsCatalogStoragePath(inPaths[k++]);
-}
-
-CString GuProject::NormalizeAssetPathForStorage(const CString& pathFromUi) const
-{
-	CString rel;
-	GuPathMakeRelativeToProjectDir(m_path, pathFromUi, rel);
-	return rel;
-}
-
-CString GuProject::ResolveAssetPath(const CString& storedPath) const
-{
-	CString abs;
-	GuPathResolveFromProjectDir(m_path, storedPath, abs);
-	return abs;
-}
-
-// Нормализация путей относительно текущего m_path (после Open, в т.ч. абсолютные → относительные).
-void GuProject::RelativizeAllAssetPaths()
-{
-	RebaseAllAssetPathsInProject(*this, m_path, m_path);
-	CString catalogPath = m_fontsCatalogPath;
-	RebaseAssetField(m_path, m_path, catalogPath);
-	GuPathSanitizeRelativeForStorage(catalogPath);
-	m_fontsCatalogPath = catalogPath;
-}
-
 // Сохранить проект в файл; при успехе запоминаем путь и снимаем флаг «изменён».
 //
-// Порядок важен (fixes.md P0.2): пути к ресурсам пересчитываются на каталог нового
-// .guip ДО записи (в файл они попадают уже относительными), но если запись сорвалась —
-// модель откатывается к снимку, а m_path остаётся прежним. Иначе проект «смотрел» бы
-// в каталог, куда сохранить не удалось.
+// Порядок важен (fixes.md P0.2): сначала проверяются строки и собирается образ файла
+// в памяти, и только потом трогается диск (GuipSaveFile пишет через .tmp + MoveFileEx).
+// После E4.5 ресурсы встроены в .guip, поэтому пересчёта/отката путей больше нет:
+// неудача записи не меняет ни модель, ни m_path.
 BOOL GuProject::SaveToFile(LPCTSTR path)
 {
 	// Каждая попытка начинается с пустой причины: иначе пользователь увидит
@@ -848,9 +711,9 @@ BOOL GuProject::SaveToFile(LPCTSTR path)
 		return FALSE;
 	}
 
-	// P2.18: проверить строки до пересчёта путей и записи. Иначе строка длиннее
-	// предела UINT16 валит PutUtf8, и пользователь видит только «Не удалось
-	// сохранить файл», не зная, какой экран/элемент править.
+	// P2.18: проверить строки до записи. Иначе строка длиннее предела UINT16 валит
+	// PutUtf8, и пользователь видит только «Не удалось сохранить файл», не зная,
+	// какой экран/элемент править.
 	CString validateError;
 	if (!GuipValidateProjectStrings(*this, &validateError))
 	{
@@ -858,21 +721,9 @@ BOOL GuProject::SaveToFile(LPCTSTR path)
 		return FALSE;
 	}
 
-	// Снимок путей до пересчёта — из него откатываемся при ошибке записи.
-	std::vector<CString> savedAssetPaths;
-	CollectAssetPathsSnapshot(*this, savedAssetPaths);
-
-	// Первое сохранение / «Сохранить как»: resolve по старому .guip (или exe), store — каталог нового .guip.
-	RebaseAllAssetPathsInProject(*this, m_path, fullGuip);
-	CString catalogPath = m_fontsCatalogPath;
-	RebaseAssetField(m_path, fullGuip, catalogPath);
-	GuPathSanitizeRelativeForStorage(catalogPath);
-	m_fontsCatalogPath = catalogPath;
-
-	// Запись атомарная: старый файл не пострадает, при сбое вернём и пути, и m_path.
+	// Запись атомарная: старый файл не пострадает, при сбое модель не меняется.
 	if (!GuipSaveFile(*this, fullGuip))
 	{
-		RestoreAssetPathsFromSnapshot(*this, savedAssetPaths);
 		// Здесь попадают только дисковые причины (нет прав/места, файл занят):
 		// строки уже проверены выше, структура модели — в BuildGuipImage.
 		if (m_lastSaveError.IsEmpty())
@@ -884,6 +735,7 @@ BOOL GuProject::SaveToFile(LPCTSTR path)
 	m_modified = FALSE;
 	// Исправленные при загрузке имена уже сохранены — предупреждение сбрасываем.
 	m_nameNormalizeCount = 0;
+	m_legacyAssetsDropped = 0;
 	return TRUE;
 }
 
@@ -918,8 +770,7 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 	if (!GuipLoadFile(loaded, path, &normalizedNameCount))
 		return FALSE;
 
-	// Нормализованный путь .guip (добавляет расширение при необходимости) нужен до
-	// RelativizeAllAssetPaths: пути ресурсов считаются относительно каталога файла.
+	// Нормализованный путь .guip (добавляет расширение при необходимости).
 	CString fullGuip;
 	if (!GuPathNormalizeGuipFilePath(path, fullGuip))
 		fullGuip = path;
@@ -929,24 +780,14 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 	// (иначе property grid мог остаться в режиме TG_CONFIG от прошлого документа).
 	loaded.ClearSelection();
 	loaded.EnsureDefaultScreen();
-	// Старые файлы могли содержать абсолютные пути — приводим к относительным в памяти.
-	loaded.RelativizeAllAssetPaths();
 
-	// Переносим прочитанное состояние в текущий документ одним присваиванием: каталог
-	// шрифтов в loaded ещё не загружен (GuipLoadFile задаёт только путь), растры старого
-	// проекта освобождает само присваивание.
+	// Переносим прочитанное состояние в текущий документ одним присваиванием:
+	// таблицы ресурсов v17 пришли внутри файла, внешних каталогов/путей больше нет.
 	*this = loaded;
-	// Растры элементов прежнего документа больше не нужны (кэш по абсолютным путям).
+	// Растры элементов прежнего документа больше не нужны (кэш ключуется индексом
+	// и ревизией таблиц: после загрузки ревизия новая, но старые записи всё равно
+	// занимают память).
 	GuElementBgBmpCache::ClearCache();
-
-	m_fontCatalogMissingWarn = FALSE;
-	if (m_fontsCatalogPath.IsEmpty())
-	{
-		m_fontCatalog.Clear();
-		m_fontCatalogLoaded = FALSE;
-	}
-	else if (!ReloadFontCatalogFromDisk(TRUE))
-		m_fontCatalogMissingWarn = TRUE;
 
 	// P2.10: старый файл мог содержать имена не по политике C-идентификаторов —
 	// они уже исправлены при чтении, но документ нужно пометить изменённым,
@@ -965,250 +806,467 @@ int GuProject::ConsumeNameNormalizationWarning()
 	return count;
 }
 
-void GuProject::RemapOneFontId(GuFont& fontId, const GuFontCatalog& catalog)
+// Счётчик ссылок на внешние файлы, потерянных при Open v16 → v17.
+int GuProject::ConsumeLegacyAssetsDroppedWarning()
 {
-	if (!catalog.IsLoaded())
-		return;
-	const BOOL wasUnset = GuFontIsUnset(fontId);
-	fontId = catalog.RemapFontId(fontId, wasUnset);
+	const int count = m_legacyAssetsDropped;
+	m_legacyAssetsDropped = 0;
+	return count;
 }
 
-void GuProject::SetFontsCatalogStoragePath(const CString& relativePath)
+// Учесть обнулённые при загрузке ссылки на внешние файлы (вызывает GuipFile).
+void GuProject::AddLegacyAssetsDropped(int count)
 {
-	m_fontsCatalogPath = relativePath;
-	GuPathSanitizeRelativeForStorage(m_fontsCatalogPath);
+	if (count > 0)
+		m_legacyAssetsDropped += count;
 }
 
-void GuProject::RemapAllFontIdsAfterCatalogChange()
+// Заменить таблицы ресурсов при загрузке .guip v17 (индексы уже указывают на них).
+void GuProject::AssignResources(const GuProjectResources& resources)
 {
-	if (!m_fontCatalog.IsLoaded())
+	m_resources = resources;
+}
+
+// ---------------------------------------------------------------------------
+// Встроенные ресурсы .guip v17 (§7.4 plan.md)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// Пересчитать ссылку-индекс на изображение после удаления записи из плотной таблицы:
+// ссылка на удалённую запись обнуляется, ссылки на последующие сдвигаются на 1.
+// ref — поле модели (0xFFFF — «нет ресурса»), removed — индекс удалённой записи.
+static void ShiftImageRefAfterDelete(UINT16& ref, size_t removed)
+{
+	if (ref == kGuImageNone)
 		return;
-	RemapOneFontId(m_tguiConfig.m_scrFont, m_fontCatalog);
-	RemapOneFontId(m_tguiConfig.m_btnFont, m_fontCatalog);
-	RemapOneFontId(m_tguiConfig.m_mbTextFont, m_fontCatalog);
-	RemapOneFontId(m_tguiConfig.m_mbCaptFont, m_fontCatalog);
+	if ((size_t)ref == removed)
+		ref = kGuImageNone;
+	else if ((size_t)ref > removed)
+		--ref;
+}
+
+// То же для шрифта (0xFF — «не задан»). Таблица шрифтов не длиннее 255 записей,
+// поэтому индекс всегда помещается в GuFont (UINT8).
+static void ShiftFontRefAfterDelete(GuFont& ref, size_t removed)
+{
+	if (GuFontIsUnset(ref))
+		return;
+	if ((size_t)ref == removed)
+		ref = kGuFontUnset;
+	else if ((size_t)ref > removed)
+		ref = (GuFont)((size_t)ref - 1);
+}
+
+} // namespace
+
+// Импорт шрифта: имя занято — замена (если разрешена), равное содержимое — «уже есть».
+size_t GuProject::ImportFont(const GuFontResource& font, BOOL allowReplace,
+	BOOL& outReplaced, BOOL& outUnchanged)
+{
+	outReplaced = FALSE;
+	outUnchanged = FALSE;
+	if (font.m_name.IsEmpty() || !font.m_bitmap.IsLoaded())
+		return (size_t)-1;
+
+	const int existing = m_resources.IndexOfFont(font.m_name);
+	if (existing < 0)
+	{
+		// 0xFF зарезервирован под «шрифт не задан»: больше 255 записей в таблицу не влезет.
+		if (m_resources.GetFontCount() >= GuProjectResources::kMaxFontCount)
+			return (size_t)-1;
+		const size_t index = m_resources.AddFont(font);
+		SetModified(TRUE);
+		return index;
+	}
+
+	const GuFontResource* current = m_resources.GetFont((size_t)existing);
+	if (current != NULL && GuResourceFontsEqual(current->m_bitmap, font.m_bitmap))
+	{
+		outUnchanged = TRUE;
+		return (size_t)existing;
+	}
+	if (!allowReplace)
+		return (size_t)-1;
+
+	m_resources.ReplaceFont((size_t)existing, font.m_bitmap);
+	outReplaced = TRUE;
+	SetModified(TRUE);
+	return (size_t)existing;
+}
+
+// Импорт изображения в таблицу IMAGE (замена по тому же имени — только с подтверждением).
+size_t GuProject::ImportImage(const GuImageResource& image, BOOL allowReplace,
+	BOOL& outReplaced, BOOL& outUnchanged)
+{
+	outReplaced = FALSE;
+	outUnchanged = FALSE;
+	if (image.m_name.IsEmpty() || image.m_bytes.empty())
+		return (size_t)-1;
+
+	const int existing = m_resources.IndexOfImage(image.m_name);
+	if (existing < 0)
+	{
+		// 0xFFFF зарезервирован под «изображения нет»: больше 65535 записей не влезет.
+		if (m_resources.GetImageCount() >= (size_t)kGuImageNone)
+			return (size_t)-1;
+		const size_t index = m_resources.AddImage(image);
+		SetModified(TRUE);
+		return index;
+	}
+
+	const GuImageResource* current = m_resources.GetImage((size_t)existing);
+	if (current != NULL && GuResourceImagesEqual(*current, image))
+	{
+		outUnchanged = TRUE;
+		return (size_t)existing;
+	}
+	if (!allowReplace)
+		return (size_t)-1;
+
+	// Имя существующей записи сохраняется: ссылки модели остаются валидными,
+	// а регистр имени не «прыгает» от повторного импорта.
+	GuImageResource replacement = image;
+	replacement.m_name = current != NULL ? current->m_name : image.m_name;
+	m_resources.ReplaceImage((size_t)existing, replacement);
+	outReplaced = TRUE;
+	SetModified(TRUE);
+	return (size_t)existing;
+}
+
+// Импорт подложки в таблицу UNDERLAY (отдельный домен индексов).
+size_t GuProject::ImportUnderlay(const GuImageResource& underlay, BOOL allowReplace,
+	BOOL& outReplaced, BOOL& outUnchanged)
+{
+	outReplaced = FALSE;
+	outUnchanged = FALSE;
+	if (underlay.m_name.IsEmpty() || underlay.m_bytes.empty())
+		return (size_t)-1;
+
+	const int existing = m_resources.IndexOfUnderlay(underlay.m_name);
+	if (existing < 0)
+	{
+		// 0xFFFF — «подложки нет»: таблица UNDERLAY ограничена тем же пределом.
+		if (m_resources.GetUnderlayCount() >= (size_t)kGuImageNone)
+			return (size_t)-1;
+		const size_t index = m_resources.AddUnderlay(underlay);
+		SetModified(TRUE);
+		return index;
+	}
+
+	const GuImageResource* current = m_resources.GetUnderlay((size_t)existing);
+	if (current != NULL && GuResourceImagesEqual(*current, underlay))
+	{
+		outUnchanged = TRUE;
+		return (size_t)existing;
+	}
+	if (!allowReplace)
+		return (size_t)-1;
+
+	GuImageResource replacement = underlay;
+	replacement.m_name = current != NULL ? current->m_name : underlay.m_name;
+	m_resources.ReplaceUnderlay((size_t)existing, replacement);
+	outReplaced = TRUE;
+	SetModified(TRUE);
+	return (size_t)existing;
+}
+
+// Сколько ссылок на шрифт index есть в проекте (TG_CONFIG + экраны + элементы).
+int GuProject::CountFontReferences(size_t index) const
+{
+	if (index >= m_resources.GetFontCount())
+		return 0;
+	const GuFont font = (GuFont)index;
+	int count = 0;
+	if (m_tguiConfig.m_scrFont == font)
+		++count;
+	if (m_tguiConfig.m_btnFont == font)
+		++count;
+	if (m_tguiConfig.m_mbTextFont == font)
+		++count;
+	if (m_tguiConfig.m_mbCaptFont == font)
+		++count;
 	for (size_t si = 0; si < m_screens.size(); ++si)
 	{
-		GuScreen* scr = GetScreen(si);
-		if (scr == NULL)
-			continue;
-		GuFont scrFont = scr->GetFont();
-		RemapOneFontId(scrFont, m_fontCatalog);
-		scr->SetFont(scrFont);
-		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		const GuScreen& scr = m_screens[si];
+		if (scr.GetFont() == font)
+			++count;
+		for (size_t ei = 0; ei < scr.GetElementCount(); ++ei)
 		{
-			GuElement* elem = scr->GetElement(ei);
+			const GuElement* elem = scr.GetElement(ei);
+			if (elem != NULL && elem->GetFont() == font)
+				++count;
+		}
+	}
+	return count;
+}
+
+// Сколько ссылок на изображение index (фон экрана + 4 фона каждого элемента).
+int GuProject::CountImageReferences(size_t index) const
+{
+	if (index >= m_resources.GetImageCount())
+		return 0;
+	const UINT16 image = (UINT16)index;
+	int count = 0;
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		const GuScreen& scr = m_screens[si];
+		if (scr.GetBgImageIndex() == image)
+			++count;
+		for (size_t ei = 0; ei < scr.GetElementCount(); ++ei)
+		{
+			const GuElement* elem = scr.GetElement(ei);
+			if (elem == NULL)
+				continue;
+			if (elem->GetBgImageEnIndex() == image)
+				++count;
+			if (elem->GetBgImagePressIndex() == image)
+				++count;
+			if (elem->GetBgImageDisIndex() == image)
+				++count;
+			if (elem->GetBgImageActIndex() == image)
+				++count;
+		}
+	}
+	return count;
+}
+
+// Сколько экранов используют подложку index.
+int GuProject::CountUnderlayReferences(size_t index) const
+{
+	if (index >= m_resources.GetUnderlayCount())
+		return 0;
+	const UINT16 underlay = (UINT16)index;
+	int count = 0;
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		if (m_screens[si].GetDesignUnderlayIndex() == underlay)
+			++count;
+	}
+	return count;
+}
+
+// Удалить шрифт: ссылки на удалённую запись обнуляются, последующие сдвигаются.
+BOOL GuProject::DeleteFont(size_t index)
+{
+	if (index >= m_resources.GetFontCount())
+		return FALSE;
+
+	ShiftFontRefAfterDelete(m_tguiConfig.m_scrFont, index);
+	ShiftFontRefAfterDelete(m_tguiConfig.m_btnFont, index);
+	ShiftFontRefAfterDelete(m_tguiConfig.m_mbTextFont, index);
+	ShiftFontRefAfterDelete(m_tguiConfig.m_mbCaptFont, index);
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen& scr = m_screens[si];
+		GuFont scrFont = scr.GetFont();
+		ShiftFontRefAfterDelete(scrFont, index);
+		scr.SetFont(scrFont);
+		for (size_t ei = 0; ei < scr.GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr.GetElement(ei);
 			if (elem == NULL)
 				continue;
 			GuFont elemFont = elem->GetFont();
-			RemapOneFontId(elemFont, m_fontCatalog);
+			ShiftFontRefAfterDelete(elemFont, index);
 			elem->SetFont(elemFont);
 		}
 	}
-}
 
-BOOL GuProject::ReloadFontCatalogFromDisk(BOOL remapFontIds)
-{
-	m_fontCatalog.Clear();
-	m_fontCatalogLoaded = FALSE;
-	GuFileTraceWriteF(
-		_T("[project] ReloadFontCatalog remap=%s storedPath='%s' guip='%s'"),
-		remapFontIds ? _T("да") : _T("нет"),
-		(LPCTSTR)m_fontsCatalogPath,
-		(LPCTSTR)m_path);
-	if (m_fontsCatalogPath.IsEmpty())
-	{
-		GuFileTraceWriteF(_T("[project] каталог шрифтов в проекте не задан"));
-		return TRUE;
-	}
-
-	CString absDir;
-	if (!GuPathAbsoluteFromProjectDir(m_path, m_fontsCatalogPath, absDir))
-	{
-		GuFileTraceWriteF(_T("[project] GuPathAbsoluteFromProjectDir failed"));
-		return FALSE;
-	}
-	DWORD attr = GetFileAttributes(absDir);
-	BOOL dirOk = !absDir.IsEmpty() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
-	if (!dirOk)
-		GuFileTraceWriteF(_T("[project] каталог не найден: %s"), (LPCTSTR)absDir);
-	BOOL loaded = dirOk && m_fontCatalog.LoadFromDirectory(absDir);
-
-	// Испорченный путь из старых сборок (resolve через CWD): пробуем «fonts» рядом с .guip.
-	if (!loaded)
-	{
-		m_fontCatalog.Clear();
-		CString fallbackAbs;
-		if (GuPathAbsoluteFromProjectDir(m_path, _T("fonts"), fallbackAbs))
-		{
-			attr = GetFileAttributes(fallbackAbs);
-			if (!fallbackAbs.IsEmpty() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0
-				&& m_fontCatalog.LoadFromDirectory(fallbackAbs))
-			{
-				absDir = fallbackAbs;
-				loaded = TRUE;
-				CString relFonts;
-				if (GuPathMakeRelativeToProjectDir(m_path, fallbackAbs, relFonts))
-					m_fontsCatalogPath = relFonts;
-				else
-					m_fontsCatalogPath = _T("fonts");
-				SetModified(TRUE);
-			}
-		}
-	}
-	if (!loaded)
-	{
-		m_fontsCatalogResolvedAbs = absDir;
-		if (m_fontsCatalogResolvedAbs.IsEmpty())
-			GuPathAbsoluteFromProjectDir(m_path, m_fontsCatalogPath, m_fontsCatalogResolvedAbs);
-		GuFileTraceWriteF(_T("[project] ReloadFontCatalog FAILED (см. [catalog]/[parser] выше)"));
-		return FALSE;
-	}
-
-	m_fontCatalogLoaded = TRUE;
-	m_fontsCatalogResolvedAbs.Empty();
-	GuFileTraceWriteF(_T("[project] ReloadFontCatalog OK, m_fontCatalogLoaded=TRUE"));
-	GuPathSanitizeRelativeForStorage(m_fontsCatalogPath);
-	if (remapFontIds)
-		RemapAllFontIdsAfterCatalogChange();
-	return TRUE;
-}
-
-BOOL GuProject::SetFontsCatalogPath(const CString& pathFromUi)
-{
-	CString trimmed = pathFromUi;
-	trimmed.Trim();
-	if (trimmed.IsEmpty())
-	{
-		if (!m_fontsCatalogPath.IsEmpty())
-			return TRUE;
-		m_fontsCatalogPath.Empty();
-		m_fontCatalog.Clear();
-		m_fontCatalogLoaded = FALSE;
-		m_fontCatalogMissingWarn = FALSE;
-		SetModified(TRUE);
-		return TRUE;
-	}
-
-	CString absDir;
-	if (!GuPathAbsoluteFromProjectDir(m_path, trimmed, absDir))
-		return FALSE;
-
-	CString stored;
-	if (!GuPathMakeRelativeToProjectDir(m_path, absDir, stored))
-		stored = absDir;
-
-	if (stored == m_fontsCatalogPath && m_fontCatalogLoaded)
-		return TRUE;
-
-	m_fontsCatalogPath = stored;
-	m_fontCatalogMissingWarn = FALSE;
-	m_fontCatalog.Clear();
-	m_fontCatalogLoaded = FALSE;
-	if (!m_fontCatalog.LoadFromDirectory(absDir))
-	{
-		SetModified(TRUE);
-		return FALSE;
-	}
-	m_fontCatalogLoaded = TRUE;
-	RemapAllFontIdsAfterCatalogChange();
+	m_resources.RemoveFont(index);
 	SetModified(TRUE);
 	return TRUE;
 }
 
-BOOL GuProject::ConsumeFontCatalogMissingWarning()
+// Удалить изображение: фон экрана и 4 фона элементов переназначаются/сдвигаются.
+BOOL GuProject::DeleteImage(size_t index)
 {
-	if (!m_fontCatalogMissingWarn)
+	if (index >= m_resources.GetImageCount())
 		return FALSE;
-	m_fontCatalogMissingWarn = FALSE;
+
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen& scr = m_screens[si];
+		UINT16 bg = scr.GetBgImageIndex();
+		ShiftImageRefAfterDelete(bg, index);
+		scr.SetBgImageIndex(bg);
+		for (size_t ei = 0; ei < scr.GetElementCount(); ++ei)
+		{
+			GuElement* elem = scr.GetElement(ei);
+			if (elem == NULL)
+				continue;
+			UINT16 en = elem->GetBgImageEnIndex();
+			UINT16 press = elem->GetBgImagePressIndex();
+			UINT16 dis = elem->GetBgImageDisIndex();
+			UINT16 act = elem->GetBgImageActIndex();
+			ShiftImageRefAfterDelete(en, index);
+			ShiftImageRefAfterDelete(press, index);
+			ShiftImageRefAfterDelete(dis, index);
+			ShiftImageRefAfterDelete(act, index);
+			elem->SetBgImageEnIndex(en);
+			elem->SetBgImagePressIndex(press);
+			elem->SetBgImageDisIndex(dis);
+			elem->SetBgImageActIndex(act);
+		}
+	}
+
+	m_resources.RemoveImage(index);
+	SetModified(TRUE);
 	return TRUE;
 }
 
-CString GuProject::GetFontsCatalogResolvedAbsolutePath() const
+// Удалить подложку: экраны, ссылавшиеся на неё, остаются без подложки.
+BOOL GuProject::DeleteUnderlay(size_t index)
 {
-	if (!m_fontsCatalogResolvedAbs.IsEmpty())
-		return m_fontsCatalogResolvedAbs;
-	return ResolveAssetPath(m_fontsCatalogPath);
+	if (index >= m_resources.GetUnderlayCount())
+		return FALSE;
+
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen& scr = m_screens[si];
+		UINT16 underlay = scr.GetDesignUnderlayIndex();
+		ShiftImageRefAfterDelete(underlay, index);
+		scr.SetDesignUnderlayIndex(underlay);
+	}
+
+	m_resources.RemoveUnderlay(index);
+	SetModified(TRUE);
+	return TRUE;
 }
 
-// Текст для комбобокса/ячейки шрифта: подпись из каталога проекта.
-// Id, которого нет в каталоге (мусор из старого .guip или проект с другим
-// каталогом), явно помечается — иначе подпись «id N» не отличить от настоящего
-// шрифта, и «неизвестный шрифт» нигде не виден (fixes.md P3.25).
+// Подпись шрифта для property grid: «(не задан)» / имя ресурса / пометка битой ссылки.
 CString GuProject::GetFontDisplayName(GuFont fontId) const
 {
 	if (GuFontIsUnset(fontId))
 		return CString(_T("(не задан)"));
-	if (m_fontCatalogLoaded)
+	const GuFontResource* font = m_resources.GetFont((size_t)fontId);
+	if (font == NULL)
 	{
-		if (!m_fontCatalog.ContainsId(fontId))
-		{
-			CString s;
-			s.Format(_T("id %u (нет в каталоге)"), (unsigned)fontId);
-			return s;
-		}
-		return m_fontCatalog.GetDisplayName(fontId);
+		CString s;
+		s.Format(_T("id %u (нет в таблице)"), (unsigned)fontId);
+		return s;
 	}
-	return GuFontDisplayNameLegacy(fontId);
+	return font->m_name;
 }
 
+// Разобрать подпись шрифта; FALSE — строка не является именем ресурса/спецзначением.
 BOOL GuProject::ParseFontDisplayName(LPCTSTR name, GuFont& outFontId) const
 {
 	outFontId = kGuFontUnset;
 	if (name == NULL || name[0] == 0)
 		return FALSE;
-	CString trimmed = name;
+	CString trimmed(name);
 	trimmed.Trim();
 	if (trimmed.IsEmpty())
 		return FALSE;
-	if (_tcscmp(trimmed, _T("(не задан)")) == 0)
+	if (trimmed == _T("(не задан)"))
 	{
 		outFontId = kGuFontUnset;
 		return TRUE;
 	}
-	if (!m_fontCatalogLoaded)
-		return GuParseFontNameLegacy(trimmed, outFontId);
-	// Сначала подпись combobox (H11 → «11»); иначе «11» ошибочно станет LCDUI_FONT id 11 (H36).
-	for (size_t i = 0; i < m_fontCatalog.GetEntryCount(); ++i)
-	{
-		const GuFontCatalogEntry* e = m_fontCatalog.GetEntry(i);
-		if (e != NULL && e->m_displayName == trimmed)
-		{
-			outFontId = e->m_id;
-			return TRUE;
-		}
-	}
-	// Числовой LCDUI_FONT_TYPE, если строка не совпала с подписью (например id 4 без имени «4» в каталоге).
-	const int asId = _ttoi(trimmed);
-	if (trimmed.SpanIncluding(_T("0123456789")) == trimmed && asId >= 0 && asId <= 255
-		&& m_fontCatalog.ContainsId((UINT8)asId))
-	{
-		outFontId = (GuFont)(UINT8)asId;
-		return TRUE;
-	}
-	return FALSE;
+	const int index = m_resources.IndexOfFont(trimmed);
+	if (index < 0)
+		return FALSE;
+	outFontId = (GuFont)index;
+	return TRUE;
 }
 
+// Подпись изображения: «(нет)» / имя ресурса / «index N (нет в таблице)».
+CString GuProject::GetImageDisplayName(UINT16 imageIndex) const
+{
+	if (imageIndex == kGuImageNone)
+		return CString(_T("(нет)"));
+	const GuImageResource* image = m_resources.GetImage((size_t)imageIndex);
+	if (image == NULL)
+	{
+		CString s;
+		s.Format(_T("index %u (нет в таблице)"), (unsigned)imageIndex);
+		return s;
+	}
+	return image->m_name;
+}
+
+BOOL GuProject::ParseImageDisplayName(LPCTSTR name, UINT16& outIndex) const
+{
+	outIndex = kGuImageNone;
+	if (name == NULL || name[0] == 0)
+		return FALSE;
+	CString trimmed(name);
+	trimmed.Trim();
+	if (trimmed.IsEmpty())
+		return FALSE;
+	if (trimmed == _T("(нет)"))
+	{
+		outIndex = kGuImageNone;
+		return TRUE;
+	}
+	const int index = m_resources.IndexOfImage(trimmed);
+	if (index < 0)
+		return FALSE;
+	outIndex = (UINT16)index;
+	return TRUE;
+}
+
+// Подпись подложки: «(нет)» / имя ресурса / «index N (нет в таблице)».
+CString GuProject::GetUnderlayDisplayName(UINT16 underlayIndex) const
+{
+	if (underlayIndex == kGuImageNone)
+		return CString(_T("(нет)"));
+	const GuImageResource* underlay = m_resources.GetUnderlay((size_t)underlayIndex);
+	if (underlay == NULL)
+	{
+		CString s;
+		s.Format(_T("index %u (нет в таблице)"), (unsigned)underlayIndex);
+		return s;
+	}
+	return underlay->m_name;
+}
+
+BOOL GuProject::ParseUnderlayDisplayName(LPCTSTR name, UINT16& outIndex) const
+{
+	outIndex = kGuImageNone;
+	if (name == NULL || name[0] == 0)
+		return FALSE;
+	CString trimmed(name);
+	trimmed.Trim();
+	if (trimmed.IsEmpty())
+		return FALSE;
+	if (trimmed == _T("(нет)"))
+	{
+		outIndex = kGuImageNone;
+		return TRUE;
+	}
+	const int index = m_resources.IndexOfUnderlay(trimmed);
+	if (index < 0)
+		return FALSE;
+	outIndex = (UINT16)index;
+	return TRUE;
+}
+
+// Шрифт для отрисовки: элемент → экран → TG_CONFIG::btnfont → первый шрифт таблицы.
+// Битые индексы (из старого файла или после удаления) заменяются первым шрифтом,
+// 0xFF возвращается только если шрифтов в проекте нет (тогда рисуется GDI-текст).
 GuFont GuProject::ResolveElementDrawFont(const GuElement* elem, const GuScreen* scr) const
 {
-	if (elem == NULL || !m_fontCatalogLoaded)
+	const size_t fontCount = m_resources.GetFontCount();
+	if (fontCount == 0)
 		return kGuFontUnset;
 
-	GuFont font = elem->GetFont();
+	GuFont font = (elem != NULL) ? elem->GetFont() : kGuFontUnset;
 	if (GuFontIsUnset(font) && scr != NULL)
 		font = scr->GetFont();
 	if (GuFontIsUnset(font))
 		font = m_tguiConfig.m_btnFont;
-	if (GuFontIsUnset(font))
-		font = (GuFont)m_fontCatalog.GetMinId();
-	else if (!m_fontCatalog.ContainsId((UINT8)font))
-		font = (GuFont)m_fontCatalog.RemapFontId((UINT8)font, FALSE);
+	if (GuFontIsUnset(font) || (size_t)font >= fontCount)
+		font = 0;	// первый шрифт таблицы
 	return font;
 }
 
-const GuLcdUiFontBitmap* GuProject::GetFontBitmapForDraw(GuFont fontId)
+// Растр шрифта по индексу таблицы проекта; NULL — запись отсутствует/не загружена.
+const GuLcdUiFontBitmap* GuProject::GetFontBitmapForDraw(GuFont fontId) const
 {
-	if (!m_fontCatalogLoaded || GuFontIsUnset(fontId))
+	if (GuFontIsUnset(fontId))
 		return NULL;
-	return m_fontCatalog.EnsureAndGetBitmap((UINT8)fontId);
+	return m_resources.GetFontBitmap((size_t)fontId);
 }

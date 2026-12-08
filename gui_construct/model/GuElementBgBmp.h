@@ -1,10 +1,13 @@
-﻿// GuElementBgBmp.h : BMP (и другие растровые форматы GDI+) для фона элемента.
+﻿// GuElementBgBmp.h : BMP/PNG/JPEG (GDI+) для фона элемента.
 //
 // На диске — любая глубина цвета; в кэше — RGB565 (как на TFT), конвертация при загрузке.
+// После E4.5 источник растра — байты ВСТРОЕННОГО ресурса (таблица IMAGE проекта),
+// файл на диске в пути отрисовки не участвует.
 
 #pragma once
 
 #include <vector>
+#include "GuTypes.h"
 
 // Растр фона кнопки после загрузки (строки сверху вниз, пиксели RGB565).
 class GuElementBgBmp
@@ -18,9 +21,9 @@ public:
 	// Пиксель (x, y), y=0 — верх изображения; вне диапазона — 0.
 	UINT16 GetPixel(UINT32 x, UINT32 y) const;
 
-	// Прочитать файл с диска (абсолютный путь), привести пиксели к RGB565.
-	// При ошибке Clear() и FALSE.
-	BOOL LoadFromFile(LPCTSTR path);
+	// Разобрать изображение из памяти (байты исходного файла PNG/BMP/JPG, без перекодирования),
+	// привести пиксели к RGB565. При ошибке Clear() и FALSE.
+	BOOL LoadFromBytes(const std::vector<BYTE>& bytes);
 	void Clear();
 
 private:
@@ -30,11 +33,18 @@ private:
 	BOOL m_loaded;
 };
 
-// Кэш по абсолютному пути (перезагрузка при смене ftLastWriteTime файла).
+// Кэш декодированных фонов элементов.
+//
+// Ключ — «индекс записи в таблице IMAGE + ревизия таблицы ресурсов» (§7.4 plan.md):
+// путь и ftLastWriteTime из ключа ушли вместе с внешними файлами, а повторный импорт
+// того же имени выдаёт новую ревизию, поэтому старый растр не переиспользуется.
 class GuElementBgBmpCache
 {
 public:
-	// Найти в кэше или загрузить; outBmp — NULL при ошибке.
-	static BOOL GetOrLoad(LPCTSTR absolutePath, const GuElementBgBmp*& outBmp);
+	// Найти в кэше или декодировать изображение imageIndex.
+	// bytes — байты ресурса (0xFFFF/пусто — «картинки нет»);
+	// resourcesRevision — GuProject::GetResourcesRevision(); outBmp — NULL при ошибке.
+	static BOOL GetOrLoad(UINT16 imageIndex, const std::vector<BYTE>& bytes,
+		UINT32 resourcesRevision, const GuElementBgBmp*& outBmp);
 	static void ClearCache();
 };

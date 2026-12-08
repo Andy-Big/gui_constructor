@@ -155,49 +155,6 @@ void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 	}
 }
 
-// Таблица отображаемых имён по устаревшему enum GuFontLegacyIndex.
-CString GuFontDisplayNameLegacy(GuFont font)
-{
-	static const LPCTSTR kNames[] = {
-		_T("H11"),
-		_T("H11 Bold"),
-		_T("H12"),
-		_T("H12 Bold"),
-		_T("H14"),
-		_T("H14 Bold"),
-		_T("H18"),
-		_T("H18 Bold"),
-		_T("H24"),
-		_T("H24 Bold"),
-		_T("H36"),
-		_T("H36 Num"),
-		_T("H170 Num LCD"),
-	};
-	if (GuFontIsUnset(font))
-		return CString(_T("(не задан)"));
-	if (font < GuFont_Count)
-		return CString(kNames[font]);
-	CString s;
-	s.Format(_T("id %u"), (unsigned)font);
-	return s;
-}
-
-BOOL GuParseFontNameLegacy(LPCTSTR name, GuFont& outFont)
-{
-	if (name == NULL)
-		return FALSE;
-	for (int i = 0; i < GuFont_Count; ++i)
-	{
-		CString legacyName = GuFontDisplayNameLegacy((GuFont)i);
-		if (legacyName == name)
-		{
-			outFont = (GuFont)i;
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
 // Таблица подписей состояний предпросмотра (порядок = GuVisualState).
 LPCTSTR GuVisualStateDisplayName(GuVisualState state)
 {

@@ -17,7 +17,6 @@
 #include "../model/GuScreen.h"
 #include "../model/GuTguiConfig.h"
 #include "../model/GuRgb565.h"
-#include "../model/GuElementBgBmp.h"
 #include "../model/GuTypes.h"
 #include "../model/GuipFile.h"
 #include "../MainFrm.h"
@@ -63,34 +62,7 @@ static BOOL CheckPropertyUtf8Length(const CString& value, LPCTSTR fieldName,
 	return FALSE;
 }
 
-// Свойство «файл» с кнопкой обзора (Open). Не использовать перегрузку (имя, путь, TRUE, фильтр) —
-// она выбирает каталог и требует Shell Manager (assert в afxpropertygridctrl.cpp).
-static CMFCPropertyGridFileProperty* NewOpenFileProperty(
-	LPCTSTR pszName,
-	const CString& currentPath,
-	LPCTSTR pszFilter,
-	DWORD_PTR propId)
-{
-	return new CMFCPropertyGridFileProperty(
-		pszName,
-		TRUE,
-		currentPath,
-		NULL,
-		OFN_HIDEREADONLY | OFN_FILEMUSTEXIST,
-		pszFilter,
-		NULL,
-		propId);
-}
-
-// Свойство выбора каталога (перегрузка «папка», не «файл»).
-static CMFCPropertyGridFileProperty* NewFolderProperty(
-	LPCTSTR pszName,
-	const CString& currentFolder,
-	DWORD_PTR propId,
-	LPCTSTR pszDescr)
-{
-	return new CMFCPropertyGridFileProperty(pszName, currentFolder, propId, pszDescr);
-}
+// Свойство-«текст» панели — см. NewListProperty, AddIntProp, AddColorProp.
 
 // Конструктор панели: property grid создаётся позже, в OnCreate.
 CGuPropertiesPane::CGuPropertiesPane()
@@ -295,7 +267,6 @@ BEGIN_MESSAGE_MAP(CGuPropertiesPane, CWnd)
 	ON_WM_CREATE()
 	ON_WM_SIZE()
 	ON_REGISTERED_MESSAGE(AFX_WM_PROPERTY_CHANGED, &CGuPropertiesPane::OnPropertyChanged)
-	ON_MESSAGE(WM_GU_DEFER_REBUILD_PROPERTIES, &CGuPropertiesPane::OnDeferRebuildProperties)
 END_MESSAGE_MAP()
 
 // Создать окно панели без заголовка; внутрь в OnCreate вложится property grid.
@@ -536,14 +507,14 @@ CMFCPropertyGridProperty* CGuPropertiesPane::CreateFontListProperty(
 		(_variant_t)project.GetFontDisplayName(currentId),
 		_T(""),
 		propId);
+	// Список — шрифты ТАБЛИЦЫ ПРОЕКТА (.guip v17, §7.4): внешнего каталога и
+	// lcd_ui_fonts.h больше нет, имена задаёт импорт. Первый пункт — «(не задан)»:
+	// 0xFF допустим (до generated не доходит, экспорт предупредит).
 	if (project.IsFontSelectionEnabled())
 	{
-		for (size_t fi = 0; fi < project.GetFontCatalog().GetEntryCount(); ++fi)
-		{
-			const GuFontCatalogEntry* entry = project.GetFontCatalog().GetEntry(fi);
-			if (entry != NULL)
-				AddComboOption(p, entry->m_displayName);
-		}
+		AddComboOption(p, project.GetFontDisplayName(kGuFontUnset));
+		for (size_t fi = 0; fi < project.GetResources().GetFontCount(); ++fi)
+			AddComboOption(p, project.GetFontDisplayName((GuFont)fi));
 		SetListOnlyProperty(p);
 		p->Enable(TRUE);
 	}
@@ -552,20 +523,45 @@ CMFCPropertyGridProperty* CGuPropertiesPane::CreateFontListProperty(
 	return p;
 }
 
+// Список изображений таблицы ресурсов проекта: "(нет)" + имена импортированных картинок.
+// currentIndex — текущий индекс (0xFFFF — не задан); подпись берётся из модели, чтобы
+// битая ссылка показывалась как «index N (нет в таблице)» и не терялась молча.
+// underlay — TRUE — таблица UNDERLAY (подложки экранов), FALSE — IMAGE (фон элементов).
+CMFCPropertyGridProperty* CGuPropertiesPane::CreateImageListProperty(
+	LPCTSTR label, UINT16 currentIndex, GuPropId propId,
+	const GuProject& project, BOOL underlay)
+{
+	const GuProjectResources& res = project.GetResources();
+	CMFCPropertyGridProperty* p = NewListProperty(
+		label,
+		(_variant_t)(underlay ? project.GetUnderlayDisplayName(currentIndex)
+			: project.GetImageDisplayName(currentIndex)),
+		_T(""),
+		propId);
+	// Первый пункт — «(нет)»: снять ссылку на ресурс можно только выбором из списка
+	// (ручной ввод запрещён), а подпись совпадает с тем, что вернёт модель при
+	// index = 0xFFFF, поэтому ParseImageDisplayName/ParseUnderlayDisplayName её узнают.
+	AddComboOption(p, underlay ? project.GetUnderlayDisplayName(kGuImageNone)
+		: project.GetImageDisplayName(kGuImageNone));
+	const size_t count = underlay ? res.GetUnderlayCount() : res.GetImageCount();
+	for (size_t i = 0; i < count; ++i)
+	{
+		const GuImageResource* image = underlay ? res.GetUnderlay(i) : res.GetImage(i);
+		if (image != NULL)
+			AddComboOption(p, image->m_name);
+	}
+	// Ручной ввод имени запрещён (имена задаёт импорт): только выбор из списка.
+	// Пункт «(нет)» доступен всегда — он и есть способ обнулить ссылку.
+	SetListOnlyProperty(p);
+	p->Enable(TRUE);
+	return p;
+}
+
 // Построить свойства активного экрана (элемент не выделен).
 // Свойства TG_CONFIG (корень дерева «Настройки GUI»).
 void CGuPropertiesPane::RebuildProjectConfigGrid(const GuProject& project)
 {
 	const GuTguiConfig& cfg = project.GetTguiConfig();
-
-	CMFCPropertyGridProperty* pCatalogGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FONTS_CATALOG_GROUP);
-	CMFCPropertyGridFileProperty* pCatalogDir = NewFolderProperty(
-		GU_PROP_STR_FONTS_CATALOG_PATH,
-		project.GetFontsCatalogPath(),
-		(DWORD_PTR)PropCfgFontsCatalogDir,
-		GU_PROP_STR_FONTS_CATALOG_DESC);
-	pCatalogGroup->AddSubItem(pCatalogDir);
-	m_wndPropGrid.AddProperty(pCatalogGroup);
 
 	CMFCPropertyGridProperty* pScr = new CMFCPropertyGridProperty(GU_PROP_STR_CONFIG_SCREEN_GROUP);
 	pScr->AddSubItem(CreateFontListProperty(GU_PROP_STR_FONT, cfg.m_scrFont, PropCfgScrFont, project));
@@ -610,13 +606,15 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 		return;
 
 	// Группа «Дизайн» — в начале панели (подложка только редактора).
+	// После E4.5 подложка — встроенный ресурс проекта: выбор из таблицы UNDERLAY,
+	// импорт — «Проект → Импорт подложки…» (путь в модель не попадает, §7.4).
 	CMFCPropertyGridProperty* pScreenDesign = new CMFCPropertyGridProperty(GU_PROP_STR_SCREEN_DESIGN_GROUP);
-	CMFCPropertyGridFileProperty* pUnderlay = NewOpenFileProperty(
+	pScreenDesign->AddSubItem(CreateImageListProperty(
 		GU_PROP_STR_SCREEN_UNDERLAY,
-		scr->GetDesignUnderlayPath(),
-		GU_PROP_STR_SCREEN_UNDERLAY_FILTER,
-		(DWORD_PTR)PropScreenDesignUnderlay);
-	pScreenDesign->AddSubItem(pUnderlay);
+		scr->GetDesignUnderlayIndex(),
+		PropScreenDesignUnderlay,
+		GuGetProject(),
+		TRUE));
 	pScreenDesign->AddSubItem(AddIntProp(
 		GU_PROP_STR_SCREEN_UNDERLAY_TRANSPARENCY,
 		scr->GetDesignUnderlayTransparency(),
@@ -647,12 +645,13 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 
 	CMFCPropertyGridProperty* pBg = new CMFCPropertyGridProperty(GU_PROP_STR_BACK_GROUP);
 	pBg->AddSubItem(AddColorProp(GU_PROP_STR_SCREEN_BACK_COLOR, scr->GetBackColor(), PropScreenBackColor));
-	CMFCPropertyGridFileProperty* pBmp = NewOpenFileProperty(
+	// Фон экрана — изображение из таблицы IMAGE (.guip v17), а не путь к файлу.
+	pBg->AddSubItem(CreateImageListProperty(
 		GU_PROP_STR_SCREEN_BG_IMAGE,
-		scr->GetBgImage(),
-		GU_PROP_STR_BMP_FILE_FILTER,
-		(DWORD_PTR)PropScreenBgImage);
-	pBg->AddSubItem(pBmp);
+		scr->GetBgImageIndex(),
+		PropScreenBgImage,
+		GuGetProject(),
+		FALSE));
 	m_wndPropGrid.AddProperty(pBg);
 
 	CMFCPropertyGridProperty* pFuncsGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FUNCS_GROUP);
@@ -861,26 +860,16 @@ void CGuPropertiesPane::RebuildGrid()
 	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_DIS, elem->GetBackColorDis(), PropBackColorDis));
 	pBgGroup->AddSubItem(AddColorProp(GU_PROP_STR_BACK_COLOR_ACT, elem->GetBackColorAct(), PropBackColorAct));
 
-	CMFCPropertyGridFileProperty* pBmpEn = NewOpenFileProperty(
-		GU_PROP_STR_BMP_IMAGE_EN,
-		elem->GetBgImageEn(),
-		GU_PROP_STR_BMP_FILE_FILTER,
-		(DWORD_PTR)PropBgImageEn);
-	CMFCPropertyGridFileProperty* pBmpPress = NewOpenFileProperty(
-		GU_PROP_STR_BMP_IMAGE_PRESS,
-		elem->GetBgImagePress(),
-		GU_PROP_STR_BMP_FILE_FILTER,
-		(DWORD_PTR)PropBgImagePress);
-	CMFCPropertyGridFileProperty* pBmpDis = NewOpenFileProperty(
-		GU_PROP_STR_BMP_IMAGE_DIS,
-		elem->GetBgImageDis(),
-		GU_PROP_STR_BMP_FILE_FILTER,
-		(DWORD_PTR)PropBgImageDis);
-	CMFCPropertyGridFileProperty* pBmpAct = NewOpenFileProperty(
-		GU_PROP_STR_BMP_IMAGE_ACT,
-		elem->GetBgImageAct(),
-		GU_PROP_STR_BMP_FILE_FILTER,
-		(DWORD_PTR)PropBgImageAct);
+	// Фон-BMP по состояниям — выбор из таблицы IMAGE проекта (.guip v17): имена
+	// задаёт импорт, путь в модель не попадает (§7.4).
+	CMFCPropertyGridProperty* pBmpEn = CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_EN, elem->GetBgImageEnIndex(), PropBgImageEn, GuGetProject(), FALSE);
+	CMFCPropertyGridProperty* pBmpPress = CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_PRESS, elem->GetBgImagePressIndex(), PropBgImagePress, GuGetProject(), FALSE);
+	CMFCPropertyGridProperty* pBmpDis = CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_DIS, elem->GetBgImageDisIndex(), PropBgImageDis, GuGetProject(), FALSE);
+	CMFCPropertyGridProperty* pBmpAct = CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_ACT, elem->GetBgImageActIndex(), PropBgImageAct, GuGetProject(), FALSE);
 	pBgGroup->AddSubItem(pBmpEn);
 	pBgGroup->AddSubItem(pBmpPress);
 	pBgGroup->AddSubItem(pBmpDis);
@@ -987,17 +976,6 @@ BOOL CGuPropertiesPane::ApplyProjectConfigPropertyChange(
 
 	switch (id)
 	{
-	case PropCfgFontsCatalogDir:
-	{
-		CString path = str;
-		if (path.IsEmpty() && pProp != NULL)
-			path = pProp->FormatProperty();
-		path.Trim();
-		if (path.IsEmpty())
-			return TRUE;
-		project.SetFontsCatalogPath(path);
-		return TRUE;
-	}
 	case PropCfgScrFont:
 	case PropCfgBtnFont:
 	case PropCfgMbTextFont:
@@ -1121,9 +1099,15 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		return TRUE;
 	}
 	case PropScreenBgImage:
-		scr->SetBgImage(project.NormalizeAssetPathForStorage(str));
+	{
+		// Подпись «(нет)» разбирается в kGuImageNone, имя — в индекс таблицы IMAGE.
+		UINT16 index = kGuImageNone;
+		if (!project.ParseImageDisplayName(str, index))
+			return FALSE;
+		scr->SetBgImageIndex(index);
 		project.SetModified(TRUE);
 		return TRUE;
+	}
 	case PropScreenCallPaint:
 	{
 		GuScreenFuncKind kind;
@@ -1165,12 +1149,16 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		return TRUE;
 	}
 	case PropScreenDesignUnderlay:
-		// Кэш подложек сам заметит новый путь (ключ = путь + ftLastWriteTime),
-		// поэтому полностью сбрасывать его здесь не нужно — иначе подложки других
-		// экранов пришлось бы декодировать заново (fixes.md P2.20).
-		scr->SetDesignUnderlayPath(project.NormalizeAssetPathForStorage(str));
-		project.SetModified(TRUE);
-		return TRUE;
+		// Кэш подложек ключуется «индекс + ревизия таблицы ресурсов»: смена ссылки
+		// сбрасывать кэш не требует (fixes.md P2.20, §7.4).
+		{
+			UINT16 index = kGuImageNone;
+			if (!project.ParseUnderlayDisplayName(str, index))
+				return FALSE;
+			scr->SetDesignUnderlayIndex(index);
+			project.SetModified(TRUE);
+			return TRUE;
+		}
 	case PropScreenDesignUnderlayTransparency:
 	{
 		int t = VariantToInt(var, scr->GetDesignUnderlayTransparency());
@@ -1566,25 +1554,21 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return TRUE;
 	}
 	case PropBgImageEn:
-		elem->SetBgImageEn(project.NormalizeAssetPathForStorage(str));
-		GuElementBgBmpCache::ClearCache();
-		project.SetModified(TRUE);
-		return TRUE;
 	case PropBgImagePress:
-		elem->SetBgImagePress(project.NormalizeAssetPathForStorage(str));
-		GuElementBgBmpCache::ClearCache();
-		project.SetModified(TRUE);
-		return TRUE;
 	case PropBgImageDis:
-		elem->SetBgImageDis(project.NormalizeAssetPathForStorage(str));
-		GuElementBgBmpCache::ClearCache();
-		project.SetModified(TRUE);
-		return TRUE;
 	case PropBgImageAct:
-		elem->SetBgImageAct(project.NormalizeAssetPathForStorage(str));
-		GuElementBgBmpCache::ClearCache();
+	{
+		// Подпись «(нет)» → kGuImageNone; иначе — индекс таблицы IMAGE (.guip v17).
+		UINT16 index = kGuImageNone;
+		if (!project.ParseImageDisplayName(str, index))
+			return FALSE;
+		if (id == PropBgImageEn) elem->SetBgImageEnIndex(index);
+		else if (id == PropBgImagePress) elem->SetBgImagePressIndex(index);
+		else if (id == PropBgImageDis) elem->SetBgImageDisIndex(index);
+		else elem->SetBgImageActIndex(index);
 		project.SetModified(TRUE);
 		return TRUE;
+	}
 	default:
 		return FALSE;
 	}
@@ -1602,29 +1586,6 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 
 	project.SetModified(TRUE);
 	return TRUE;
-}
-
-// Выполняется после закрытия диалога обзора каталога шрифтов (нельзя RemoveAll внутри OnClickButton).
-LRESULT CGuPropertiesPane::OnDeferRebuildProperties(WPARAM /*wParam*/, LPARAM /*lParam*/)
-{
-	// После BrowseForFolder значение в модели могло не успеть попасть в OnPropertyChanged.
-	CMFCPropertyGridProperty* pCatalogDir = FindPropertyById(PropCfgFontsCatalogDir);
-	if (pCatalogDir != NULL)
-	{
-		CString path = pCatalogDir->FormatProperty();
-		path.Trim();
-		if (!path.IsEmpty())
-			GuGetProject().SetFontsCatalogPath(path);
-	}
-	RebuildGrid();
-	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
-	if (pFrame != NULL)
-	{
-		pFrame->DesignView().Invalidate(FALSE);
-		pFrame->UpdateDesignStatusBar();
-		pFrame->UpdateWindowTitle();
-	}
-	return 0;
 }
 
 // Уведомление property grid: применить изменение и обновить холст, статусбар и заголовок.
@@ -1657,8 +1618,6 @@ LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 			pFrame->GetDesignHost().NotifyElementRenamed(si, (size_t)GuGetProject().GetSelectedElementIndex());
 			pFrame->RefreshAfterSelectionChange();
 		}
-		else if (changedId == PropCfgFontsCatalogDir)
-			PostMessage(WM_GU_DEFER_REBUILD_PROPERTIES, 0, 0);
 	}
 	return 0;
 }

@@ -153,15 +153,16 @@ public:
 	void SetCustomCallPressName(const CString& name) { m_customCallPressName = name; }
 	void SetCustomCallLongpressName(const CString& name) { m_customCallLongpressName = name; }
 
-	// Пути к BMP-файлам фона по состояниям (в .guip пока хранится путь, не сам BMP).
-	const CString& GetBgImageEn() const { return m_bgImageEn; }
-	const CString& GetBgImagePress() const { return m_bgImagePress; }
-	const CString& GetBgImageDis() const { return m_bgImageDis; }
-	const CString& GetBgImageAct() const { return m_bgImageAct; }
-	void SetBgImageEn(const CString& path) { m_bgImageEn = path; }
-	void SetBgImagePress(const CString& path) { m_bgImagePress = path; }
-	void SetBgImageDis(const CString& path) { m_bgImageDis = path; }
-	void SetBgImageAct(const CString& path) { m_bgImageAct = path; }
+	// Индексы изображений фона по состояниям (0xFFFF — картинки нет).
+	// В .guip v17 хранятся индексы таблицы IMAGE проекта, внешних путей больше нет.
+	UINT16 GetBgImageEnIndex() const { return m_bgImageEn; }
+	UINT16 GetBgImagePressIndex() const { return m_bgImagePress; }
+	UINT16 GetBgImageDisIndex() const { return m_bgImageDis; }
+	UINT16 GetBgImageActIndex() const { return m_bgImageAct; }
+	void SetBgImageEnIndex(UINT16 index) { m_bgImageEn = index; }
+	void SetBgImagePressIndex(UINT16 index) { m_bgImagePress = index; }
+	void SetBgImageDisIndex(UINT16 index) { m_bgImageDis = index; }
+	void SetBgImageActIndex(UINT16 index) { m_bgImageAct = index; }
 
 	// После задания position: область текста = элемент (флаг «Весь элемент»), дефолты tgui.
 	// Вызывается при создании элемента пользователем (не при загрузке файла).
@@ -175,7 +176,8 @@ public:
 	UINT16 GetTextColorForVisualState(GuVisualState state) const;
 	UINT16 GetBackColorForVisualState(GuVisualState state) const;
 	UINT16 GetBorderColorForVisualState(GuVisualState state) const;
-	const CString& GetBgImageForVisualState(GuVisualState state) const;
+	// Индекс изображения фона для заданного визуального состояния (0xFFFF — нет).
+	UINT16 GetBgImageIndexForVisualState(GuVisualState state) const;
 
 private:
 	// Сбросить текст, шрифт, выравнивание и цвета в значения по умолчанию (стиль tgui).
@@ -215,10 +217,10 @@ private:
 	UINT16 m_cornerRadius;		// corner_radius: радиус углов, px
 	UINT16 m_borderWidth;		// border_width: толщина границы внутрь position, px
 
-	CString m_bgImageEn;		// BMP-фон Enabled; путь относительно каталога .guip
-	CString m_bgImagePress;		// BMP-фон Pressed; относительно .guip
-	CString m_bgImageDis;		// BMP-фон Disabled; относительно .guip
-	CString m_bgImageAct;		// BMP-фон Active; относительно .guip
+	UINT16 m_bgImageEn;			// индекс изображения Enabled в таблице IMAGE (0xFFFF — нет)
+	UINT16 m_bgImagePress;		// индекс изображения Pressed
+	UINT16 m_bgImageDis;		// индекс изображения Disabled
+	UINT16 m_bgImageAct;		// индекс изображения Active
 
 	CString m_elementName;		// имя элемента на экране (UTF-8 в .guip v7+)
 

@@ -30,8 +30,6 @@ protected:
 	afx_msg void OnSize(UINT nType, int cx, int cy);
 	// Уведомление property grid об изменении значения — применить к модели.
 	afx_msg LRESULT OnPropertyChanged(WPARAM wParam, LPARAM lParam);
-	// Перестроить grid после возврата из диалога обзора каталога (см. WM_GU_DEFER_REBUILD_PROPERTIES).
-	afx_msg LRESULT OnDeferRebuildProperties(WPARAM wParam, LPARAM lParam);
 	DECLARE_MESSAGE_MAP()
 
 private:
@@ -124,7 +122,6 @@ private:
 		PropCfgMbBoxBackColor,
 		PropCfgMbCaptTextColor,
 		PropCfgMbCaptBackColor,
-		PropCfgFontsCatalogDir,	// каталог lcd_ui fonts (lcd_ui_fonts.h + fnt*)
 	};
 
 	// Полностью пересоздать дерево свойств (смена выделения, загрузка .guip).
@@ -176,9 +173,13 @@ private:
 
 	// Найти существующую строку property grid по GuPropId (без пересоздания дерева).
 	CMFCPropertyGridProperty* FindPropertyById(GuPropId id) const;
-	// Combobox шрифта из каталога проекта (отключён, если каталог не загружен).
+	// Combobox шрифта из таблицы шрифтов проекта (отключён, если шрифтов нет).
 	static CMFCPropertyGridProperty* CreateFontListProperty(
 		LPCTSTR label, GuFont currentId, GuPropId propId, const GuProject& project);
+	// Combobox изображения/подложки из таблицы ресурсов проекта («(нет)» + имена).
+	static CMFCPropertyGridProperty* CreateImageListProperty(
+		LPCTSTR label, UINT16 currentIndex, GuPropId propId,
+		const GuProject& project, BOOL underlay);
 	// Включить/выключить строки после смены «Зафиксирован», «Весь элемент», «Своя» в «Функции».
 	void SyncGridAfterDesignLockChange(BOOL locked);
 	void SyncGridTextRectFields(const class GuElement* elem);

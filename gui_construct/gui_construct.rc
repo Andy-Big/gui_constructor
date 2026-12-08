@@ -125,6 +125,10 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Добавить &элемент\tIns",            ID_PROJECT_ADD_ELEMENT
         MENUITEM "&Удалить элемент\tDel",             ID_PROJECT_DELETE_ELEMENT
+        MENUITEM SEPARATOR
+        MENUITEM "Импорт &изображений...",           ID_PROJECT_IMPORT_IMAGES
+        MENUITEM "Импорт &подложки...",              ID_PROJECT_IMPORT_UNDERLAYS
+        MENUITEM "Импорт ш&рифтов...",                ID_PROJECT_IMPORT_FONTS
     END
     POPUP "&Правка"
     BEGIN

@@ -8,6 +8,8 @@
 #include "GuGridSizeDlg.h"
 #include "model/GuProject.h"
 #include "model/GuElement.h"
+#include "model/GuResourceImport.h"
+#include "model/GuLcdUiFontParser.h"
 #include "Resource.h"
 #include <afxdlgs.h>
 
@@ -36,6 +38,9 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_VIEW_GRID_SNAP, &CMainFrame::OnViewGridSnap)
 	ON_UPDATE_COMMAND_UI(ID_VIEW_GRID_SNAP, &CMainFrame::OnUpdateViewGridSnap)
 	ON_COMMAND(ID_VIEW_GRID_SIZE, &CMainFrame::OnViewGridSize)
+	ON_COMMAND(ID_PROJECT_IMPORT_IMAGES, &CMainFrame::OnProjectImportImages)
+	ON_COMMAND(ID_PROJECT_IMPORT_UNDERLAYS, &CMainFrame::OnProjectImportUnderlays)
+	ON_COMMAND(ID_PROJECT_IMPORT_FONTS, &CMainFrame::OnProjectImportFonts)
 	ON_COMMAND(ID_APP_EXIT, &CMainFrame::OnAppExit)
 END_MESSAGE_MAP()
 
@@ -241,11 +246,16 @@ void CMainFrame::RefreshAfterSelectionChange()
 void CMainFrame::RebuildProjectTreeFromModel()
 {
 	m_wndDesignHost.RebuildProjectTreeFromModel();
+	// Таблицы ресурсов после загрузки/нового документа другие — список вкладок
+	// «Изображения»/«Шрифты» перечитывается вместе с деревом.
+	RefreshResourcePane();
 	RefreshAfterSelectionChange();
 }
 
+// Смена проекта целиком (новый документ, загрузка): обновить зависимости вида.
 void CMainFrame::RefreshAfterProjectChange()
 {
+	RefreshResourcePane();
 	RefreshAfterSelectionChange();
 }
 
@@ -258,6 +268,12 @@ void CMainFrame::RefreshPropertiesPane()
 void CMainFrame::SyncPropertiesPaneGeometry()
 {
 	m_wndDesignHost.SyncPropertiesPaneGeometry();
+}
+
+// Перечитать панель ресурсов (импорт/удаление/загрузка проекта).
+void CMainFrame::RefreshResourcePane()
+{
+	m_wndDesignHost.RefreshResourcePane();
 }
 
 // Спросить «Сохранить изменения?» при закрытии/новом документе.
@@ -307,24 +323,20 @@ BOOL CMainFrame::OpenProjectFile(LPCTSTR path)
 		return FALSE;
 	if (!GuGetProject().LoadFromFile(path))
 		return FALSE;
-	if (GuGetProject().ConsumeFontCatalogMissingWarning())
+	// v16 и ниже хранили ПУТИ ресурсов (фон экрана/элемента, подложка), а v17 встраивает
+	// файлы внутрь .guip: такие ссылки при чтении обнулены — сообщаем, сколько потеряно.
+	const int legacyDropped = GuGetProject().ConsumeLegacyAssetsDroppedWarning();
+	if (legacyDropped > 0)
 	{
-		const GuProject& proj = GuGetProject();
-		CString relativePath = proj.GetFontsCatalogPath();
-		if (relativePath.IsEmpty())
-			relativePath = _T("(не задан)");
-		CString absolutePath = proj.GetFontsCatalogResolvedAbsolutePath();
-		if (absolutePath.IsEmpty())
-			absolutePath = _T("(не удалось восстановить полный путь)");
 		CString msg;
 		msg.Format(
-			_T("Каталог шрифтов lcd_ui не найден, в нём нет lcd_ui_fonts.h и файлов fnt*\n")
-			_T("или ни один шрифт не разобрался (подробности — в gui_construct_trace.log).\n\n")
-			_T("Относительный путь в проекте:\n%s\n\n")
-			_T("Полный путь (восстановленный из относительного):\n%s\n\n")
-			_T("Выбор шрифтов в свойствах отключён. Номера шрифтов в проекте сохранены."),
-			(LPCTSTR)relativePath,
-			(LPCTSTR)absolutePath);
+			_T("Проект сохранён в старом формате: %d ссылок на внешние файлы\n")
+			_T("(фон экрана/элемента, подложка «Дизайн») не перенесены в формат v17.\n\n")
+			_T("Формат v17 хранит все ресурсы внутри .guip, путей больше нет.\n")
+			_T("Импортируйте нужные файлы: «Проект → Импорт изображений…» и\n")
+			_T("«Проект → Импорт шрифтов…», затем укажите их в свойствах.\n\n")
+			_T("Проект помечен изменённым — сохраните его, чтобы записать новый формат."),
+			legacyDropped);
 		AfxMessageBox(msg, MB_ICONWARNING);
 	}
 	// P2.10: имена из старых .guip могли не соответствовать политике идентификаторов C
@@ -543,6 +555,254 @@ void CMainFrame::OnClose()
 	if (!PromptSaveIfModified())
 		return;
 	CFrameWnd::OnClose();
+}
+
+// --- Импорт ресурсов (§7.4 plan.md) ---
+
+// Сводный отчёт импорта пачки файлов: одна операция — один диалог.
+// counts — импортировано/заменено/без изменений; errors — строки причин отказа.
+// Вызывается один раз на пачку (ошибка одного файла не отменяет остальные).
+void CMainFrame::ReportImportSummary(LPCTSTR title, int imported, int replaced,
+	int unchanged, const std::vector<CString>& errors)
+{
+	CString msg;
+	msg.Format(_T("%s\n\nИмпортировано: %d\nЗаменено: %d\nБез изменений: %d"),
+		title, imported, replaced, unchanged);
+	if (!errors.empty())
+	{
+		msg += _T("\n\nОшибки:");
+		for (size_t i = 0; i < errors.size(); ++i)
+			msg += _T("\n• ") + errors[i];
+	}
+	AfxMessageBox(msg, errors.empty() ? MB_ICONINFORMATION : MB_ICONWARNING);
+}
+
+// Импорт изображений или подложек: мультивыбор файлов → байты попадают в таблицу
+// проекта, имена задаёт стем файла (GuResourceReadImageFile). Совпавшее имя с другим
+// содержимым — один вопрос на всю пачку, затем замена (ссылки модели не меняются).
+void CMainFrame::ImportImageFiles(BOOL underlay)
+{
+	GuProject& project = GuGetProject();
+	const CString lastDir = CGuResourcePane::GetLastImportDir(FALSE);
+	CFileDialog dlg(TRUE, NULL, NULL,
+		OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER,
+		underlay
+			? _T("Изображения (*.png;*.bmp;*.jpg;*.jpeg)|*.png;*.bmp;*.jpg;*.jpeg|Все файлы (*.*)|*.*||")
+			: _T("Изображения (*.png;*.bmp;*.jpg;*.jpeg)|*.png;*.bmp;*.jpg;*.jpeg|Все файлы (*.*)|*.*||"),
+		this);
+	CString initialDir = lastDir;
+	if (!initialDir.IsEmpty())
+		dlg.m_ofn.lpstrInitialDir = initialDir;
+	if (dlg.DoModal() != IDOK)
+		return;
+
+	// Стартовая папка запоминается в профиле приложения (в .guip путей нет).
+	if (!dlg.GetFolderPath().IsEmpty())
+		CGuResourcePane::SetLastImportDir(FALSE, dlg.GetFolderPath());
+
+	int imported = 0;
+	int unchanged = 0;
+	std::vector<CString> errors;
+	// Индекс последнего реально добавленного/заменённого изображения: после обновления
+	// панели его строка выделяется, чтобы пользователь сразу увидел новый ресурс.
+	size_t lastImported = (size_t)-1;
+	// Файлы, чьё имя уже занято другим содержимым: замену подтверждаем одним вопросом.
+	std::vector<GuImageResource> pendingReplace;
+
+	POSITION pos = dlg.GetStartPosition();
+	while (pos != NULL)
+	{
+		const CString path = dlg.GetNextPathName(pos);
+		GuImageResource image;
+		CString error;
+		if (!GuResourceReadImageFile(path, image, &error))
+		{
+			CString line;
+			line.Format(_T("%s: %s"), (LPCTSTR)path, (LPCTSTR)error);
+			errors.push_back(line);
+			continue;
+		}
+
+		BOOL replaced = FALSE;
+		BOOL equal = FALSE;
+		const size_t index = underlay
+			? project.ImportUnderlay(image, FALSE, replaced, equal)
+			: project.ImportImage(image, FALSE, replaced, equal);
+		if (index != (size_t)-1)
+		{
+			if (equal)
+				++unchanged;
+			else
+			{
+				++imported;
+				lastImported = index;
+			}
+		}
+		else
+		{
+			// Имя занято, содержимое другое — решение принимается после диалога.
+			pendingReplace.push_back(image);
+		}
+	}
+
+	int replacedCount = 0;
+	if (!pendingReplace.empty())
+	{
+		CString names;
+		for (size_t i = 0; i < pendingReplace.size(); ++i)
+		{
+			if (i > 0)
+				names += _T(", ");
+			names += pendingReplace[i].m_name;
+		}
+		CString question;
+		question.Format(
+			_T("В проекте уже есть %d ресурс(ов) с такими же именами, но другим содержимым:\n\n%s\n\n")
+			_T("Заменить их? Ссылки в экранах и элементах сохранятся, картинки обновятся."),
+			(int)pendingReplace.size(), (LPCTSTR)names);
+		if (AfxMessageBox(question, MB_YESNO | MB_ICONQUESTION) == IDYES)
+		{
+			for (size_t i = 0; i < pendingReplace.size(); ++i)
+			{
+				BOOL replaced = FALSE;
+				BOOL equal = FALSE;
+				const size_t index = underlay
+					? project.ImportUnderlay(pendingReplace[i], TRUE, replaced, equal)
+					: project.ImportImage(pendingReplace[i], TRUE, replaced, equal);
+				if (index != (size_t)-1 && replaced)
+				{
+					++replacedCount;
+					lastImported = index;
+				}
+			}
+		}
+		else
+		{
+			CString line = _T("Замена отклонена пользователем для: ");
+			line += names;
+			errors.push_back(line);
+		}
+	}
+
+	// Ресурсы могли добавиться/смениться — обновляем панель, свойства и холст.
+	m_wndDesignHost.RefreshResourcePane();
+	// Последний импортированный ресурс выделяется в списке (если открыта вкладка
+	// изображений): так видно, что именно попало в проект.
+	if (lastImported != (size_t)-1)
+		m_wndDesignHost.GetResourcePane().SelectImageResource(lastImported, underlay);
+	RefreshAfterSelectionChange();
+	ReportImportSummary(underlay ? _T("Импорт подложек") : _T("Импорт изображений"),
+		imported, replacedCount, unchanged, errors);
+}
+
+// Импорт шрифтов: мультивыбор любых *.cpp/*.c (имя файла ничего не значит,
+// годность определяет содержимое — объявление LCDUI_FONT font_*).
+void CMainFrame::ImportFontFiles()
+{
+	GuProject& project = GuGetProject();
+	const CString lastDir = CGuResourcePane::GetLastImportDir(TRUE);
+	CFileDialog dlg(TRUE, NULL, NULL,
+		OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER,
+		_T("Исходники шрифтов C/C++ (*.cpp;*.c)|*.cpp;*.c|Все файлы (*.*)|*.*||"),
+		this);
+	CString initialDir = lastDir;
+	if (!initialDir.IsEmpty())
+		dlg.m_ofn.lpstrInitialDir = initialDir;
+	if (dlg.DoModal() != IDOK)
+		return;
+
+	if (!dlg.GetFolderPath().IsEmpty())
+		CGuResourcePane::SetLastImportDir(TRUE, dlg.GetFolderPath());
+
+	int imported = 0;
+	int unchanged = 0;
+	std::vector<CString> errors;
+	std::vector<GuFontResource> pendingReplace;
+
+	POSITION pos = dlg.GetStartPosition();
+	while (pos != NULL)
+	{
+		const CString path = dlg.GetNextPathName(pos);
+		GuFontSourceData source;
+		CString error;
+		if (!GuLcdUiFontParserLoadFile(path, source, &error))
+		{
+			CString line;
+			line.Format(_T("%s: %s"), (LPCTSTR)path, (LPCTSTR)error);
+			errors.push_back(line);
+			continue;
+		}
+
+		GuFontResource font;
+		font.m_name = source.m_name;
+		font.m_bitmap = source.m_bitmap;
+
+		BOOL replaced = FALSE;
+		BOOL equal = FALSE;
+		const size_t index = project.ImportFont(font, FALSE, replaced, equal);
+		if (index != (size_t)-1)
+		{
+			if (equal)
+				++unchanged;
+			else
+				++imported;
+		}
+		else
+			pendingReplace.push_back(font);
+	}
+
+	int replacedCount = 0;
+	if (!pendingReplace.empty())
+	{
+		CString names;
+		for (size_t i = 0; i < pendingReplace.size(); ++i)
+		{
+			if (i > 0)
+				names += _T(", ");
+			names += pendingReplace[i].m_name;
+		}
+		CString question;
+		question.Format(
+			_T("В проекте уже есть %d шрифт(ов) с такими же именами, но другим содержимым:\n\n%s\n\n")
+			_T("Заменить их? Текст элементов, использующих эти шрифты, нарисуется заново."),
+			(int)pendingReplace.size(), (LPCTSTR)names);
+		if (AfxMessageBox(question, MB_YESNO | MB_ICONQUESTION) == IDYES)
+		{
+			for (size_t i = 0; i < pendingReplace.size(); ++i)
+			{
+				BOOL replaced = FALSE;
+				BOOL equal = FALSE;
+				const size_t index = project.ImportFont(pendingReplace[i], TRUE, replaced, equal);
+				if (index != (size_t)-1 && replaced)
+					++replacedCount;
+			}
+		}
+		else
+		{
+			CString line = _T("Замена отклонена пользователем для: ");
+			line += names;
+			errors.push_back(line);
+		}
+	}
+
+	m_wndDesignHost.RefreshResourcePane();
+	RefreshAfterSelectionChange();
+	ReportImportSummary(_T("Импорт шрифтов"), imported, replacedCount, unchanged, errors);
+}
+
+void CMainFrame::OnProjectImportImages()
+{
+	ImportImageFiles(FALSE);
+}
+
+void CMainFrame::OnProjectImportUnderlays()
+{
+	ImportImageFiles(TRUE);
+}
+
+void CMainFrame::OnProjectImportFonts()
+{
+	ImportFontFiles();
 }
 
 // При получении фокуса рамкой передаём его холсту, чтобы работал Delete.

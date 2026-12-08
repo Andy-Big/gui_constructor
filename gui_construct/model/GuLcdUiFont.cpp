@@ -125,5 +125,12 @@ const UINT8* GuLcdUiFontBitmap::GetCharData(UINT8 ansiCode) const
 	const UINT32 offset = m_glyphOffset[(size_t)index];
 	if (offset >= (UINT32)m_data.size())
 		return NULL;
+	// Глиф должен целиком лежать в m_data: отрисовка (view/GuLcdUiText.cpp DrawGlyph)
+	// читает ceil(w*h/8) байт по этому указателю без собственных проверок, поэтому
+	// укороченный/битый массив данных иначе дал бы чтение за концом вектора.
+	const UINT16 glyphWidth = (UINT16)(m_width[(size_t)index] & 0x7FFF);
+	const size_t glyphBytes = ((size_t)glyphWidth * (size_t)m_height + 7u) / 8u;
+	if ((size_t)offset + glyphBytes > m_data.size())
+		return NULL;
 	return &m_data[(size_t)offset];
 }

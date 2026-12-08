@@ -1,9 +1,33 @@
-﻿// GuLcdUiFontParser.h : разбор fnt*.cpp / fnt*.c из каталога lcd_ui без компиляции.
+﻿// GuLcdUiFontParser.h : разбор шрифта lcd_ui из исходника C/C++ без компиляции.
+//
+// Импорт шрифта (§7.4 plan.md): пользователь выбирает ОДИН ИЛИ НЕСКОЛЬКО файлов
+// `*.cpp` / `*.c` (маска не ограничена `fnt*`), в каждом ищется объявление
+//   LCDUI_FONT font_<name> = { <width[]>, <data[]>, <height>, <symCount> };
+// Из объявления берутся:
+//   - имя ресурса  — имя структуры `font_*` в нижнем регистре (единственный идентификатор);
+//   - имена массивов ширины и битов глифов — из первого и второго полей инициализатора
+//     (файл может называться как угодно, стем не используется);
+//   - height — единственный целочисленный литерал инициализатора (поле 3, если оно
+//     записано числом; иначе — единственный литерал среди всех полей). Поле symCount
+//     обычно записано как `sizeof(width)/sizeof(uint16_t)` — это не литерал.
+// `lcd_ui_fonts.h` прошивки НЕ разбирается: файл шрифта самодостаточен.
 
 #pragma once
 
-class GuLcdUiFontBitmap;
+#include "GuLcdUiFont.h"
 
-// Прочитать файл шрифта прошивки и заполнить bitmap (width[], data[], height).
-// path — абсолютный путь к fnt14.cpp и т.п.; FALSE при ошибке чтения/разбора.
-BOOL GuLcdUiFontParserLoadFile(LPCTSTR absoluteSourcePath, GuLcdUiFontBitmap& outBitmap);
+// Данные шрифта, готовые к загрузке в таблицу ресурсов проекта.
+struct GuFontSourceData
+{
+	CString				m_name;		// имя ресурса: `font_<name>` в нижнем регистре
+	GuLcdUiFontBitmap	m_bitmap;	// width[]/data[]/height/symCount распакованного растра
+};
+
+// Разобрать один исходник шрифта и заполнить outData.
+// absoluteSourcePath — полный путь к файлу *.c/*.cpp (читается в бинарном режиме);
+// outData          — результат: имя ресурса и растр (при ошибке очищается);
+// errorText        — необязательное описание причины отказа по-русски (для UI).
+// Возвращает TRUE при успехе; FALSE — файл не читается, не содержит объявления
+// LCDUI_FONT font_*, массивы не найдены или растр не прошёл проверки.
+BOOL GuLcdUiFontParserLoadFile(LPCTSTR absoluteSourcePath, GuFontSourceData& outData,
+	CString* errorText = NULL);
