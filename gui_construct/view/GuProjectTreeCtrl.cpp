@@ -11,7 +11,7 @@
 // --- Раскладка упакованных данных узла дерева в DWORD_PTR (64 бита на x64) ---
 // биты  0..23 — индекс элемента на экране со смещением +1 (0 — «узел не элемент»);
 // биты 24..55 — индекс экрана (до 4 294 967 295);
-// биты 56..63 — тип узла GuProjectTreeNodeKind (1..3).
+// биты 56..63 — тип узла GuProjectTreeNodeKind (1..6).
 //
 // Смещение +1 у индекса элемента — чтобы явно отличать «нет элемента» от индекса 0
 // (fixes.md P2.13): раньше -1 паковалось как 0xFFFF, а распаковывалось в 65535,
@@ -38,15 +38,15 @@ DWORD_PTR GuProjectTreePackData(GuProjectTreeNodeKind kind, size_t screenIndex, 
 
 // Распаковать данные узла дерева (см. GuProjectTreePackData).
 // kind — тип узла; screenIndex — индекс экрана; elementIndex — индекс элемента
-// или -1, если узел — экран/корень конфигурации.
-// Возвращает TRUE, если тип узла допустим (1..3), иначе FALSE.
+// или -1, если узел — экран/корень конфигурации (у примитива «слот» хранит его индекс).
+// Возвращает TRUE, если тип узла допустим (1..6), иначе FALSE.
 BOOL GuProjectTreeUnpackData(DWORD_PTR packed, GuProjectTreeNodeKind& kind, size_t& screenIndex, int& elementIndex)
 {
 	kind = (GuProjectTreeNodeKind)((packed >> 56) & 0xFF);
 	screenIndex = (size_t)((packed >> kTreeElementIndexBits) & 0xFFFFFFFF);
 	const DWORD_PTR elementField = packed & kTreeElementIndexMask;
 	elementIndex = (elementField == 0) ? -1 : (int)(elementField - 1);
-	return kind >= GuProjectTree_Config && kind <= GuProjectTree_Element;
+	return kind >= GuProjectTree_Config && kind <= GuProjectTree_Primitive;
 }
 
 // Подтверждение удаления экрана (fixes.md P2.16) — единый диалог для контекстного
@@ -117,6 +117,8 @@ BEGIN_MESSAGE_MAP(GuProjectTreeCtrl, CTreeCtrl)
 	ON_WM_RBUTTONDOWN()
 	ON_WM_CAPTURECHANGED()
 	ON_WM_KEYDOWN()
+	// Серый текст узлов неактивного слоя (CDDS_ITEMPREPAINT).
+	ON_NOTIFY_REFLECT(NM_CUSTOMDRAW, &GuProjectTreeCtrl::OnCustomDraw)
 END_MESSAGE_MAP()
 
 // Команды контекстного меню дерева. Меню строится программно (не ресурс .rc):
@@ -198,28 +200,112 @@ HTREEITEM GuProjectTreeCtrl::GetScreenTreeItem(size_t screenIndex) const
 	return h;
 }
 
-HTREEITEM GuProjectTreeCtrl::GetElementTreeItem(size_t screenIndex, size_t elementIndex) const
+HTREEITEM GuProjectTreeCtrl::GetElementBranchItem(size_t screenIndex) const
 {
 	const HTREEITEM hScr = GetScreenTreeItem(screenIndex);
 	if (hScr == NULL)
 		return NULL;
+	// Ветка «Элементы» вставляется первой (см. OnScreenAdded), поэтому берём первого
+	// ребёнка, но проверяем тип: после будущих правок порядок не должен «съезжать» молча.
 	HTREEITEM h = GetChildItem(hScr);
+	GuProjectTreeNodeKind kind;
+	size_t si = 0;
+	int ei = -1;
+	if (h != NULL && GuProjectTreeUnpackData((DWORD_PTR)GetItemData(h), kind, si, ei)
+		&& kind == GuProjectTree_ElementsBranch)
+		return h;
+	return NULL;
+}
+
+HTREEITEM GuProjectTreeCtrl::GetBackgroundBranchItem(size_t screenIndex) const
+{
+	const HTREEITEM hScr = GetScreenTreeItem(screenIndex);
+	if (hScr == NULL)
+		return NULL;
+	// «Фон» — второй ребёнок узла экрана.
+	HTREEITEM h = GetChildItem(hScr);
+	if (h == NULL)
+		return NULL;
+	h = GetNextSiblingItem(h);
+	GuProjectTreeNodeKind kind;
+	size_t si = 0;
+	int ei = -1;
+	if (h != NULL && GuProjectTreeUnpackData((DWORD_PTR)GetItemData(h), kind, si, ei)
+		&& kind == GuProjectTree_BackgroundBranch)
+		return h;
+	return NULL;
+}
+
+HTREEITEM GuProjectTreeCtrl::GetElementTreeItem(size_t screenIndex, size_t elementIndex) const
+{
+	// Элементы — дети ветки «Элементы», а не узла экрана (слои добавлены в
+	// todo_primitives.md §2.4, этап 1).
+	const HTREEITEM hBranch = GetElementBranchItem(screenIndex);
+	if (hBranch == NULL)
+		return NULL;
+	HTREEITEM h = GetChildItem(hBranch);
 	for (size_t i = 0; h != NULL && i < elementIndex; ++i)
+		h = GetNextSiblingItem(h);
+	return h;
+}
+
+HTREEITEM GuProjectTreeCtrl::GetPrimitiveTreeItem(size_t screenIndex, size_t primitiveIndex) const
+{
+	const HTREEITEM hBranch = GetBackgroundBranchItem(screenIndex);
+	if (hBranch == NULL)
+		return NULL;
+	HTREEITEM h = GetChildItem(hBranch);
+	for (size_t i = 0; h != NULL && i < primitiveIndex; ++i)
 		h = GetNextSiblingItem(h);
 	return h;
 }
 
 void GuProjectTreeCtrl::ReindexElementBranch(size_t screenIndex)
 {
-	const HTREEITEM hScr = GetScreenTreeItem(screenIndex);
-	if (hScr == NULL)
+	const HTREEITEM hBranch = GetElementBranchItem(screenIndex);
+	if (hBranch == NULL)
 		return;
 	int ei = 0;
-	for (HTREEITEM h = GetChildItem(hScr); h != NULL; h = GetNextSiblingItem(h))
+	for (HTREEITEM h = GetChildItem(hBranch); h != NULL; h = GetNextSiblingItem(h))
 	{
 		SetItemPackedData(h, GuProjectTree_Element, screenIndex, ei);
 		++ei;
 	}
+}
+
+void GuProjectTreeCtrl::ReindexPrimitiveBranch(size_t screenIndex)
+{
+	const HTREEITEM hBranch = GetBackgroundBranchItem(screenIndex);
+	if (hBranch == NULL)
+		return;
+	int pi = 0;
+	for (HTREEITEM h = GetChildItem(hBranch); h != NULL; h = GetNextSiblingItem(h))
+	{
+		SetItemPackedData(h, GuProjectTree_Primitive, screenIndex, pi);
+		++pi;
+	}
+}
+
+// Подпись узла-заголовка слоя: галочка — СИМВОЛ в тексте, а не состояние чекбокса.
+// TVS_CHECKBOXES показывал бы чекбокс у каждой строки (корень, экраны, элементы),
+// а своя state-image-лента сломала бы отступ у всего дерева (§2.4).
+CString GuProjectTreeCtrl::LayerBranchLabel(LPCTSTR title, BOOL active)
+{
+	CString label;
+	label.Format(_T("%s %s"), active ? _T("☑") : _T("☐"), title);
+	return label;
+}
+
+void GuProjectTreeCtrl::UpdateLayerBranchLabels(size_t screenIndex)
+{
+	const BOOL elementsActive =
+		(GuGetProject().GetActiveLayer() == GuCanvasLayer_Elements);
+	const HTREEITEM hElemBranch = GetElementBranchItem(screenIndex);
+	if (hElemBranch != NULL)
+		SetItemText(hElemBranch, LayerBranchLabel(_T("Элементы"), elementsActive));
+	const HTREEITEM hBgBranch = GetBackgroundBranchItem(screenIndex);
+	if (hBgBranch != NULL)
+		SetItemText(hBgBranch, LayerBranchLabel(_T("Фон"), !elementsActive));
 }
 
 void GuProjectTreeCtrl::ReindexScreenBranchesFrom(size_t firstScreenIndex)
@@ -228,7 +314,16 @@ void GuProjectTreeCtrl::ReindexScreenBranchesFrom(size_t firstScreenIndex)
 	for (size_t si = firstScreenIndex; hScr != NULL; ++si, hScr = GetNextSiblingItem(hScr))
 	{
 		SetItemPackedData(hScr, GuProjectTree_Screen, si, -1);
+		// Узлы-заголовки слоёв тоже хранят индекс экрана (упакованные данные),
+		// поэтому при вставке/удалении экрана их нужно обновить вместе с детьми.
+		const HTREEITEM hElemBranch = GetElementBranchItem(si);
+		if (hElemBranch != NULL)
+			SetItemPackedData(hElemBranch, GuProjectTree_ElementsBranch, si, -1);
+		const HTREEITEM hBgBranch = GetBackgroundBranchItem(si);
+		if (hBgBranch != NULL)
+			SetItemPackedData(hBgBranch, GuProjectTree_BackgroundBranch, si, -1);
 		ReindexElementBranch(si);
+		ReindexPrimitiveBranch(si);
 	}
 }
 
@@ -275,16 +370,38 @@ void GuProjectTreeCtrl::OnScreenAdded(size_t screenIndex)
 	if (hScr == NULL)
 		return;
 
-	for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+	// Два узла-заголовка слоёв (todo_primitives.md §2.4): под экраном сначала
+	// «Элементы», затем «Фон». Элементы переехали на уровень ниже — в ветку.
+	const BOOL elementsActive =
+		(project.GetActiveLayer() == GuCanvasLayer_Elements);
+	const HTREEITEM hElemBranch = InsertTreeChild(
+		*this, hScr, LayerBranchLabel(_T("Элементы"), elementsActive),
+		GuProjectTreePackData(GuProjectTree_ElementsBranch, screenIndex, -1));
+	const HTREEITEM hBgBranch = InsertTreeChild(
+		*this, hScr, LayerBranchLabel(_T("Фон"), !elementsActive),
+		GuProjectTreePackData(GuProjectTree_BackgroundBranch, screenIndex, -1));
+
+	if (hElemBranch != NULL)
 	{
-		const GuElement* elem = scr->GetElement(ei);
-		if (elem == NULL)
-			continue;
-		InsertTreeChild(
-			*this, hScr, ElementTreeLabel(elem),
-			GuProjectTreePackData(GuProjectTree_Element, screenIndex, (int)ei));
+		for (size_t ei = 0; ei < scr->GetElementCount(); ++ei)
+		{
+			const GuElement* elem = scr->GetElement(ei);
+			if (elem == NULL)
+				continue;
+			InsertTreeChild(
+				*this, hElemBranch, ElementTreeLabel(elem),
+				GuProjectTreePackData(GuProjectTree_Element, screenIndex, (int)ei));
+		}
 	}
+	// Этап 1: ветка «Фон» пуста (примитивов ещё нет). Узел присутствует визуально —
+	// его подпись-галочка переключает активный слой.
+
 	Expand(hScr, TVE_EXPAND);
+	// Показываем содержимое активного слоя (по умолчанию — элементы, как до этапа 1).
+	if (elementsActive && hElemBranch != NULL)
+		Expand(hElemBranch, TVE_EXPAND);
+	else if (!elementsActive && hBgBranch != NULL)
+		Expand(hBgBranch, TVE_EXPAND);
 
 	// Экран мог быть вставлен не в конец списка (контекстное меню «Вставить новый
 	// экран»/«Дублировать экран»): экраны ниже сдвинулись на одну позицию, а в их
@@ -323,13 +440,14 @@ void GuProjectTreeCtrl::OnElementAdded(size_t screenIndex, size_t elementIndex)
 	if (elem == NULL)
 		return;
 
-	HTREEITEM hScr = GetScreenTreeItem(screenIndex);
-	if (hScr == NULL)
+	HTREEITEM hElemBranch = GetElementBranchItem(screenIndex);
+	if (hElemBranch == NULL)
 	{
+		// Узла экрана (или его веток) ещё нет — создаём экран целиком.
+		// OnScreenAdded вставит в ветку все элементы экрана, включая новый,
+		// поэтому отдельная вставка ниже не нужна.
 		OnScreenAdded(screenIndex);
-		hScr = GetScreenTreeItem(screenIndex);
-		if (hScr == NULL)
-			return;
+		return;
 	}
 
 	HTREEITEM insertAfter = TVI_LAST;
@@ -341,9 +459,15 @@ void GuProjectTreeCtrl::OnElementAdded(size_t screenIndex, size_t elementIndex)
 	}
 
 	InsertTreeChild(
-		*this, hScr, ElementTreeLabel(elem),
+		*this, hElemBranch, ElementTreeLabel(elem),
 		GuProjectTreePackData(GuProjectTree_Element, screenIndex, (int)elementIndex),
 		insertAfter == TVI_LAST ? TVI_LAST : insertAfter);
+
+	// Новый элемент должен быть виден: раскрываем ветку и узел экрана.
+	const HTREEITEM hScr = GetScreenTreeItem(screenIndex);
+	if (hScr != NULL)
+		Expand(hScr, TVE_EXPAND);
+	Expand(hElemBranch, TVE_EXPAND);
 
 	ReindexElementBranch(screenIndex);
 }
@@ -388,25 +512,75 @@ void GuProjectTreeCtrl::SyncSelectionFromProject()
 		return;
 
 	const GuProject& project = GuGetProject();
+	const size_t activeScreen = project.GetActiveScreenIndex();
 	DWORD_PTR want = 0;
-	if (project.IsProjectConfigSelected())
-		want = GuProjectTreePackData(GuProjectTree_Config, 0, -1);
-	else
+	switch (project.GetSelectionKind())
 	{
-		const int selElem = project.GetSelectedElementIndex();
-		if (selElem >= 0)
-			want = GuProjectTreePackData(GuProjectTree_Element, project.GetActiveScreenIndex(), selElem);
-		else
-			want = GuProjectTreePackData(GuProjectTree_Screen, project.GetActiveScreenIndex(), -1);
+	case GuSelection_Config:
+		want = GuProjectTreePackData(GuProjectTree_Config, 0, -1);
+		break;
+	case GuSelection_Element:
+		want = GuProjectTreePackData(GuProjectTree_Element, activeScreen,
+			project.GetSelectedElementIndex());
+		break;
+	case GuSelection_Primitive:
+		want = GuProjectTreePackData(GuProjectTree_Primitive, activeScreen,
+			project.GetSelectedPrimitiveIndex());
+		break;
+	default:
+		// Ничего не выделено — подсвечиваем сам экран (как до появления слоёв).
+		want = GuProjectTreePackData(GuProjectTree_Screen, activeScreen, -1);
+		break;
+	}
+
+	// Ветка с выделенным объектом должна быть раскрыта, иначе SelectItem
+	// выделит невидимый ребёнок свёрнутого узла.
+	if (project.GetSelectionKind() == GuSelection_Element)
+	{
+		const HTREEITEM hBranch = GetElementBranchItem(activeScreen);
+		if (hBranch != NULL)
+			Expand(hBranch, TVE_EXPAND);
+	}
+	else if (project.GetSelectionKind() == GuSelection_Primitive)
+	{
+		const HTREEITEM hBranch = GetBackgroundBranchItem(activeScreen);
+		if (hBranch != NULL)
+			Expand(hBranch, TVE_EXPAND);
 	}
 
 	m_syncingSelection = TRUE;
 	HTREEITEM hHit = FindTreeItemByPackedData(*this, m_hConfigRoot, want);
 	if (hHit != NULL)
+	{
 		SelectItem(hHit);
+		EnsureVisible(hHit);
+	}
 	else
 		SelectItem(m_hConfigRoot);
 	m_syncingSelection = FALSE;
+}
+
+// Обновить представление активного слоя во всех экранах: подписи-галочки веток
+// и (через перерисовку) серый цвет пунктов неактивной ветки.
+// Раскрываем ветку активного слоя: при переключении на «Фон» пользователь должен
+// сразу видеть содержимое слоя, в который он перешёл.
+void GuProjectTreeCtrl::RefreshLayerPresentation()
+{
+	if (m_hConfigRoot == NULL)
+		return;
+	const GuProject& project = GuGetProject();
+	const BOOL elementsActive = (project.GetActiveLayer() == GuCanvasLayer_Elements);
+	for (size_t si = 0; si < project.GetScreenCount(); ++si)
+		UpdateLayerBranchLabels(si);
+
+	const size_t activeScreen = project.GetActiveScreenIndex();
+	const HTREEITEM hBranch = elementsActive
+		? GetElementBranchItem(activeScreen) : GetBackgroundBranchItem(activeScreen);
+	if (hBranch != NULL)
+		Expand(hBranch, TVE_EXPAND);
+
+	// Серый цвет неактивной ветки задаётся в OnCustomDraw — перерисовать список.
+	Invalidate();
 }
 
 void GuProjectTreeCtrl::OnUserSelection(DWORD_PTR itemData)
@@ -430,11 +604,89 @@ void GuProjectTreeCtrl::OnUserSelection(DWORD_PTR itemData)
 			project.ClearSelection();
 		}
 		break;
+	case GuProjectTree_ElementsBranch:
+	case GuProjectTree_BackgroundBranch:
+	{
+		// Клик по узлу-заголовку переключает активный слой, а не выбирает объект.
+		// Повторный клик по активному слою ничего не меняет (§2.4).
+		//
+		// Заголовок принадлежит КОНКРЕТНОМУ экрану, поэтому клик по ветке другого
+		// экрана должен вдобавок сделать этот экран активным: иначе холст продолжал
+		// бы показывать прежний экран, а режим переключался «невидимо». Раньше
+		// screenIndex из упакованных данных использовался только для поиска узла,
+		// и у второго и следующих экранов клик по «Фон»/«Элементам» не работал.
+		BOOL screenChanged = FALSE;
+		if (screenIndex < project.GetScreenCount()
+			&& project.GetActiveScreenIndex() != screenIndex)
+		{
+			project.SetActiveScreenIndex(screenIndex);	// сбрасывает выделение
+			screenChanged = TRUE;
+		}
+		const GuCanvasLayer layer = (kind == GuProjectTree_ElementsBranch)
+			? GuCanvasLayer_Elements : GuCanvasLayer_Background;
+		const BOOL layerChanged = (project.GetActiveLayer() != layer);
+		project.SetActiveLayer(layer);		// смена слоя снимает выделение
+		RefreshLayerPresentation();
+		// Ни слой, ни экран не сменились — состояние не трогаем: возвращаем подсветку
+		// тому, что реально выделено в модели («ничего не меняется»); если выделения
+		// нет — заголовок остаётся подсвеченным как индикатор слоя, а панель свойств
+		// показывает экран.
+		if (!layerChanged && !screenChanged)
+		{
+			if (project.GetSelectionKind() != GuSelection_None)
+				SyncSelectionFromProject();
+			return;
+		}
+
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+		{
+			// Активный слой — состояние инструмента: сохраняем в профиль сразу,
+			// чтобы он не зависел от корректного закрытия приложения. При простой
+			// смене экрана в том же слое профиль не меняется — не перезаписываем.
+			if (layerChanged)
+				pFrame->SaveActiveCanvasLayer();
+			pFrame->RefreshAfterSelectionChange();
+		}
+		// RefreshAfterSelectionChange → RefreshPropertiesPane синхронизирует выделение
+		// дерева с моделью, а в модели после смены слоя выделения нет — контрол
+		// подсветил бы узел экрана. Возвращаем подсветку на заголовок слоя.
+		const HTREEITEM hBranch = (layer == GuCanvasLayer_Elements)
+			? GetElementBranchItem(screenIndex) : GetBackgroundBranchItem(screenIndex);
+		if (hBranch != NULL)
+		{
+			m_syncingSelection = TRUE;
+			SelectItem(hBranch);
+			m_syncingSelection = FALSE;
+		}
+		// Узел-заголовок остаётся выделенным в дереве; модель при этом хранит
+		// «ничего не выделено».
+		return;
+	}
 	case GuProjectTree_Element:
+		// Строгий режим: в слое «Фон» элементы не выбираются ни на холсте, ни в дереве.
+		if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		{
+			SyncSelectionFromProject();
+			return;
+		}
 		if (screenIndex < project.GetScreenCount())
 		{
 			project.SetActiveScreenIndex(screenIndex);
 			project.SetSelectedElementIndex(elementIndex);
+		}
+		break;
+	case GuProjectTree_Primitive:
+		// Зеркальное правило: в слое «Элементы» примитивы фона не выбираются.
+		if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		{
+			SyncSelectionFromProject();
+			return;
+		}
+		if (screenIndex < project.GetScreenCount())
+		{
+			project.SetActiveScreenIndex(screenIndex);
+			project.SelectPrimitive(elementIndex);
 		}
 		break;
 	default:
@@ -463,6 +715,52 @@ void GuProjectTreeCtrl::OnSelchanged(NMHDR* /*pNMHDR*/, LRESULT* pResult)
 	*pResult = 0;
 }
 
+// Серый текст пунктов слоя, который сейчас неактивен (todo_primitives.md §2.4).
+// Серыми рисуются и узлы-заголовки веток, и их содержимое: элементы при активном
+// «Фоне», примитивы — при активных «Элементах». Активный слой показывается
+// обычным цветом и «☑» в подписи заголовка, неактивный — серым (COLOR_GRAYTEXT)
+// с «☐». Механизм — NM_CUSTOMDRAW: CDDS_PREPAINT просит CDDS_ITEMPREPAINT для
+// каждой строки, и только у узлов слоёв мы меняем цвет.
+// pNMHDR — NMTVCUSTOMDRAW (dwItemSpec — HTREEITEM строки);
+// pResult — CDRF_NOTIFYITEMDRAW на этапе PREPAINT, CDRF_NEWFONT — если цвет изменён.
+void GuProjectTreeCtrl::OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	NMTVCUSTOMDRAW* pCD = reinterpret_cast<NMTVCUSTOMDRAW*>(pNMHDR);
+	*pResult = CDRF_DODEFAULT;
+
+	if (pCD->nmcd.dwDrawStage == CDDS_PREPAINT)
+	{
+		// Нужны уведомления по каждой строке — без этого ITEMPREPAINT не придёт.
+		*pResult = CDRF_NOTIFYITEMDRAW;
+		return;
+	}
+	if (pCD->nmcd.dwDrawStage != CDDS_ITEMPREPAINT)
+		return;
+
+	// Меняем цвет только у узлов слоёв: корень и экраны должны выглядеть как раньше.
+	const HTREEITEM hItem = (HTREEITEM)pCD->nmcd.dwItemSpec;
+	GuProjectTreeNodeKind kind;
+	size_t screenIndex = 0;
+	int elementIndex = -1;
+	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex))
+		return;
+	if (kind != GuProjectTree_ElementsBranch && kind != GuProjectTree_BackgroundBranch
+		&& kind != GuProjectTree_Element && kind != GuProjectTree_Primitive)
+		return;
+
+	// «Элементы» активны при GuCanvasLayer_Elements, «Фон» — наоборот.
+	const BOOL elementsActive =
+		(GuGetProject().GetActiveLayer() == GuCanvasLayer_Elements);
+	const BOOL belongsToElements =
+		(kind == GuProjectTree_ElementsBranch || kind == GuProjectTree_Element);
+	if (belongsToElements != elementsActive)
+	{
+		pCD->clrText = ::GetSysColor(COLOR_GRAYTEXT);
+		// NEWFONT сообщает контролу, что clrText/iLevel изменены и их нужно применить.
+		*pResult = CDRF_NEWFONT;
+	}
+}
+
 // Начало перетаскивания узла дерева (уведомление TVN_BEGINDRAG).
 // Перетаскивать разрешено только элементы экрана: корень «Настройки GUI»
 // и сами экраны — статичные узлы иерархии.
@@ -482,6 +780,9 @@ void GuProjectTreeCtrl::OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult)
 	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex))
 		return;
 	if (kind != GuProjectTree_Element || elementIndex < 0)
+		return;
+	// В слое «Фон» элементы видны, но неактивны (§2.5): перетаскивать их нельзя.
+	if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
 		return;
 
 	// Один элемент переставлять некуда — перетаскивание не начинаем.
@@ -592,21 +893,28 @@ BOOL GuProjectTreeCtrl::ComputeDropSlot(
 		return TRUE;
 	}
 
-	if (kind == GuProjectTree_Screen)
+	// Бросок на заголовок экрана или на узел «Элементы» — в конец списка:
+	// элемент рисуется поверх остальных. Ветка «Фон» и примитивы — другой слой,
+	// бросать туда элементы нельзя.
+	if (kind == GuProjectTree_Screen || kind == GuProjectTree_ElementsBranch)
 	{
-		// Бросок на заголовок экрана — в конец списка: элемент рисуется поверх остальных.
-		// Линию рисуем под последним элементом (под заголовком она выглядела бы
-		// как вставка перед первым элементом, хотя это не так).
 		const GuScreen* scr = GuGetProject().GetScreen(m_dragScreenIndex);
 		if (scr == NULL || scr->GetElementCount() == 0)
 			return FALSE;
 		slot = scr->GetElementCount();
 		markerItem = GetElementTreeItem(m_dragScreenIndex, slot - 1);
 		markerAfter = TRUE;
-		return markerItem != NULL;
+		if (markerItem == NULL)
+			return FALSE;
+		// Если ветка «Элементы» свёрнута, у ребёнка нет прямоугольника: линию
+		// рисуем под самим узлом-заголовком, куда бросили (наглядно — «в ветку»).
+		CRect rcChild;
+		if (!GetItemRect(markerItem, &rcChild, TRUE))
+			markerItem = hTarget;
+		return TRUE;
 	}
 
-	return FALSE;	// корень «Настройки GUI»
+	return FALSE;	// корень «Настройки GUI», «Фон», примитивы
 }
 
 // Обновить состояние вставки под курсором и перерисовать линию, если позиция изменилась.
@@ -718,17 +1026,19 @@ void GuProjectTreeCtrl::EndElementDrag(BOOL applyDrop)
 
 // Перестроить только ветку элементов одного экрана (после смены порядка).
 // Полный RebuildFromProject здесь не нужен: остальные узлы не меняются.
+// Важно: перестраиваются ТОЛЬКО дети ветки «Элементы» — узел-заголовок слоя и
+// ветка «Фон» остаются на месте (и сохраняют своё состояние раскрытия).
 // screenIndex — индекс экрана, ветку которого перестраиваем.
 void GuProjectTreeCtrl::RebuildElementBranch(size_t screenIndex)
 {
-	const HTREEITEM hScr = GetScreenTreeItem(screenIndex);
-	if (hScr == NULL)
+	const HTREEITEM hBranch = GetElementBranchItem(screenIndex);
+	if (hBranch == NULL)
 		return;
 
 	// На время удаления/вставки узлов подавляем TVN_SELCHANGED: иначе контрол
 	// может отправить уведомление при удалении выделенного узла и сбросить выделение.
 	m_syncingSelection = TRUE;
-	HTREEITEM h = GetChildItem(hScr);
+	HTREEITEM h = GetChildItem(hBranch);
 	while (h != NULL)
 	{
 		const HTREEITEM hNext = GetNextSiblingItem(h);
@@ -746,11 +1056,14 @@ void GuProjectTreeCtrl::RebuildElementBranch(size_t screenIndex)
 			if (elem == NULL)
 				continue;
 			InsertTreeChild(
-				*this, hScr, ElementTreeLabel(elem),
+				*this, hBranch, ElementTreeLabel(elem),
 				GuProjectTreePackData(GuProjectTree_Element, screenIndex, (int)ei));
 		}
 	}
-	Expand(hScr, TVE_EXPAND);
+	const HTREEITEM hScr = GetScreenTreeItem(screenIndex);
+	if (hScr != NULL)
+		Expand(hScr, TVE_EXPAND);
+	Expand(hBranch, TVE_EXPAND);
 	m_syncingSelection = FALSE;
 
 	// Модель уже хранит новый индекс выделенного элемента — подсветить его и показать.
@@ -923,16 +1236,29 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 	if (hItem == NULL)
 		return;
 
-	// Выделение узла переводит выбор в модель (экран/элемент) — команды меню
-	// применяются к тому объекту, на котором вызвано меню.
-	SelectItem(hItem);
-	SetFocus();
-
 	GuProjectTreeNodeKind kind;
 	size_t screenIndex = 0;
 	int elementIndex = -1;
 	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex))
 		return;
+
+	// Узлы-заголовки слоёв на этапе 1 меню не имеют. Выделять их правым кликом
+	// не нужно: смена режима — действие левого клика, а не запрос контекста.
+	if (kind == GuProjectTree_ElementsBranch
+		|| kind == GuProjectTree_BackgroundBranch
+		|| kind == GuProjectTree_Primitive)
+		return;
+	// В неактивном слое содержимое ветки не выбирается и меню не имеет (§2.5):
+	// элемент в режиме «Фон» кликом не выделить — правый клик тоже не исключение.
+	if (kind == GuProjectTree_Element
+		&& GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+		return;
+
+	// Выделение узла переводит выбор в модель (экран/элемент) — команды меню
+	// применяются к тому объекту, на котором вызвано меню.
+	SelectItem(hItem);
+	SetFocus();
+
 	if (kind != GuProjectTree_Screen && kind != GuProjectTree_Element)
 		return;
 
@@ -942,11 +1268,15 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 		return;
 
 	const GuProject& project = GuGetProject();
+	// В слое «Фон» элементы не создаются (todo_primitives.md §2.5) — пункт «Вставить
+	// новый элемент» погашен, как и команда «Проект → Добавить элемент» (Insert).
+	const UINT addElementFlags = (project.GetActiveLayer() == GuCanvasLayer_Elements)
+		? MF_STRING : (MF_STRING | MF_GRAYED);
 	if (kind == GuProjectTree_Screen)
 	{
 		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertScreen, _T("Вставить новый экран"));
 		menu.AppendMenu(MF_STRING, GuTreeCmd_DuplicateScreen, _T("Дублировать экран"));
-		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertElement, _T("Вставить новый элемент"));
+		menu.AppendMenu(addElementFlags, GuTreeCmd_InsertElement, _T("Вставить новый элемент"));
 		menu.AppendMenu(MF_SEPARATOR);
 		// Последний экран удалять нельзя (инвариант проекта: хотя бы один экран).
 		const UINT deleteFlags = (project.GetScreenCount() > 1)
@@ -1026,6 +1356,11 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	}
 	case GuTreeCmd_InsertElement:
 	{
+		// В слое «Фон» элементы не создаются (todo_primitives.md §2.5): пункт меню
+		// там погашен, но команда проверяет режим ещё раз — её может вызвать
+		// акселератор или будущий код в обход меню.
+		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+			return;
 		// Центр вставки — центр дисплея. Для узла экрана элемент идёт в конец
 		// списка (поверх остальных), для узла элемента — сразу под ним.
 		const size_t insertIndex = (kind == GuProjectTree_Element && elementIndex >= 0)
@@ -1044,6 +1379,9 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	case GuTreeCmd_DuplicateElement:
 	{
 		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		// Как и вставка: дублировать элемент можно только в слое «Элементы».
+		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
 			return;
 		const size_t newIndex = project.DuplicateElement(screenIndex, (size_t)elementIndex);
 		if (newIndex == (size_t)-1)

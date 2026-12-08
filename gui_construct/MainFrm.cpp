@@ -44,11 +44,12 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_APP_EXIT, &CMainFrame::OnAppExit)
 END_MESSAGE_MAP()
 
-// Панели строки состояния: масштаб, координаты курсора, геометрия выделения.
+// Панели строки состояния: масштаб, координаты курсора, активный слой, геометрия выделения.
 static UINT indicators[] =
 {
 	ID_INDICATOR_GU_ZOOM,
 	ID_INDICATOR_GU_CURSOR,
+	ID_INDICATOR_GU_LAYER,
 	ID_INDICATOR_GU_SELECTION,
 };
 
@@ -119,10 +120,15 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		return -1;      // не удалось создать
 	}
 	m_wndStatusBar.SetIndicators(indicators, sizeof(indicators)/sizeof(UINT));
-	// Ширины панелей: zoom и курсор фиксированные, выделение — растягивается.
+	// Ширины панелей: zoom, курсор и слой фиксированные, выделение — растягивается.
 	m_wndStatusBar.SetPaneInfo(0, ID_INDICATOR_GU_ZOOM, SBPS_NORMAL, 110);
 	m_wndStatusBar.SetPaneInfo(1, ID_INDICATOR_GU_CURSOR, SBPS_NORMAL, 120);
-	m_wndStatusBar.SetPaneInfo(2, ID_INDICATOR_GU_SELECTION, SBPS_STRETCH, 160);
+	m_wndStatusBar.SetPaneInfo(2, ID_INDICATOR_GU_LAYER, SBPS_NORMAL, 130);
+	m_wndStatusBar.SetPaneInfo(3, ID_INDICATOR_GU_SELECTION, SBPS_STRETCH, 160);
+
+	// Активный слой — из профиля приложения: до создания области конструктора,
+	// чтобы дерево проекта сразу построило ветки с правильной галочкой.
+	LoadActiveCanvasLayer();
 
 	if (!m_wndDesignHost.Create(NULL, NULL, AFX_WS_DEFAULT_VIEW,
 		CRect(0, 0, 0, 0), this, AFX_IDW_PANE_FIRST, NULL))
@@ -146,12 +152,19 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 // В дереве проекта Del обрабатывает само дерево: удаляет выделенный экран/элемент
 // с подтверждением, как контекстное меню (fixes.md P2.14). Поэтому для дерева
 // акселератор не применяем — сообщение уходит в GuProjectTreeCtrl::OnKeyDown.
+// Insert по той же причине не доходит до команды при фокусе в property grid:
+// там он переключает режим вставки символа в строковом поле, а не создаёт элемент.
 BOOL CMainFrame::PreTranslateMessage(MSG* pMsg)
 {
 	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_DELETE)
 	{
 		if (m_wndDesignHost.IsFocusInPropertiesSubtree()
 			|| m_wndDesignHost.IsFocusInProjectTreeSubtree())
+			return CWnd::PreTranslateMessage(pMsg);
+	}
+	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_INSERT)
+	{
+		if (m_wndDesignHost.IsFocusInPropertiesSubtree())
 			return CWnd::PreTranslateMessage(pMsg);
 	}
 	return CFrameWnd::PreTranslateMessage(pMsg);
@@ -223,7 +236,14 @@ void CMainFrame::UpdateDesignStatusBar()
 	}
 	if (selection.IsEmpty())
 		selection = _T("—");
-	m_wndStatusBar.SetPaneText(2, selection);
+	m_wndStatusBar.SetPaneText(3, selection);
+
+	// Активный слой холста — режим инструмента (todo_primitives.md §2.6):
+	// «Элементы» или «Фон». Смена слоя снимает выделение, поэтому панель
+	// выделения выше уже показывает «—».
+	CString layer;
+	layer.Format(_T("Слой: %s"), GuCanvasLayerDisplayName(project.GetActiveLayer()));
+	m_wndStatusBar.SetPaneText(2, layer);
 }
 
 // При смене текста сообщения в строке состояния MFC перерисовывает её —
@@ -340,6 +360,35 @@ void CMainFrame::SaveMainFrameLayout()
 
 	AfxGetApp()->WriteProfileBinary(_T("Settings"), kProfileMainFrameLayout,
 		reinterpret_cast<LPBYTE>(&layout), (UINT)sizeof(layout));
+}
+
+// --- Активный слой холста (профиль приложения) ---
+//
+// Слой — состояние инструмента, а не данные проекта (todo_primitives.md §2.9):
+// в .guip он не пишется, иначе открытие чужого проекта меняло бы режим работы.
+// Значение: 0 — «Элементы», 1 — «Фон»; всё прочее читается как «Элементы».
+
+// Ключ профиля приложения с активным слоем холста.
+static LPCTSTR kProfileActiveCanvasLayer = _T("ActiveCanvasLayer");
+
+// Прочитать активный слой из профиля и применить к проекту.
+// Вызывается один раз при создании главного окна — до построения дерева,
+// чтобы подпись-галочка ветки сразу соответствовала режиму.
+void CMainFrame::LoadActiveCanvasLayer()
+{
+	const int value = AfxGetApp()->GetProfileInt(
+		_T("Settings"), kProfileActiveCanvasLayer, 0);
+	GuGetProject().SetActiveLayer(
+		(value == 1) ? GuCanvasLayer_Background : GuCanvasLayer_Elements);
+}
+
+// Запомнить активный слой в профиле приложения (вызывается сразу при переключении,
+// чтобы режим не зависел от корректного закрытия приложения).
+void CMainFrame::SaveActiveCanvasLayer()
+{
+	const int value =
+		(GuGetProject().GetActiveLayer() == GuCanvasLayer_Background) ? 1 : 0;
+	AfxGetApp()->WriteProfileInt(_T("Settings"), kProfileActiveCanvasLayer, value);
 }
 
 // Холст, статусбар, property grid и подсветка узла дерева — без DeleteAllItems.

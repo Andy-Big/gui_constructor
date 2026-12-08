@@ -61,6 +61,9 @@ protected:
 	afx_msg void OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags);
 	afx_msg UINT OnGetDlgCode();
 	afx_msg void OnProjectAddElement();
+	// Доступность «Проект → Добавить элемент» (и клавиши Insert): команда работает
+	// только в активном слое «Элементы» (todo_primitives.md §2.5).
+	afx_msg void OnUpdateProjectAddElement(CCmdUI* pCmdUI);
 	afx_msg void OnProjectAddScreen();
 	afx_msg void OnProjectDeleteScreen();
 	afx_msg void OnUpdateProjectDeleteScreen(CCmdUI* pCmdUI);

@@ -97,6 +97,19 @@ inline BOOL GuFontIsUnset(GuFont font) { return font == kGuFontUnset; }
 static const UINT16 kGuImageNone = (UINT16)0xFFFF;
 inline BOOL GuImageIsNone(UINT16 index) { return index == kGuImageNone; }
 
+// Активный слой холста конструктора: определяет, кто ловит клики — элементы
+// интерфейса или графические примитивы фона (todo_primitives.md §2.5).
+// Это состояние ИНСТРУМЕНТА, а не данные проекта: хранится в профиле приложения
+// (Settings\ActiveCanvasLayer), в .guip не пишется.
+enum GuCanvasLayer
+{
+	GuCanvasLayer_Elements = 0,	// слой элементов интерфейса (режим по умолчанию)
+	GuCanvasLayer_Background = 1	// слой фона: только графические примитивы
+};
+
+// Подпись слоя для строки состояния («Элементы» / «Фон»).
+LPCTSTR GuCanvasLayerDisplayName(GuCanvasLayer layer);
+
 // Способ заливки фона элемента — BGPAINT_TYPE прошивки.
 enum GuBgPaint
 {

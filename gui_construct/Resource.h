@@ -39,6 +39,7 @@
 #define ID_INDICATOR_GU_ZOOM				0xE910
 #define ID_INDICATOR_GU_CURSOR				0xE911
 #define ID_INDICATOR_GU_SELECTION			0xE912
+#define ID_INDICATOR_GU_LAYER				0xE913
 
 // Следующие стандартные значения для новых объектов
 //

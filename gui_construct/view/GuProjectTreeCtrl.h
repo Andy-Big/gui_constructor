@@ -3,11 +3,17 @@
 #pragma once
 
 // Тип узла в дереве навигации редактора (не совпадает с prevscreen/childscreen tgui).
+// Под экраном два узла-заголовка слоёв (todo_primitives.md §2.4): «Элементы» и «Фон».
+// Галочка в подписи (☑/☐) показывает активный слой; это НЕ TVS_CHECKBOXES —
+// чекбокс тогда появился бы у каждой строки (корень, экраны, элементы).
 enum GuProjectTreeNodeKind
 {
-	GuProjectTree_Config = 1,	// корень «Настройки GUI» (GuTguiConfig)
-	GuProjectTree_Screen = 2,	// экран проекта
-	GuProjectTree_Element = 3	// элемент на экране
+	GuProjectTree_Config = 1,			// корень «Настройки GUI» (GuTguiConfig)
+	GuProjectTree_Screen = 2,			// экран проекта
+	GuProjectTree_Element = 3,			// элемент на экране
+	GuProjectTree_ElementsBranch = 4,	// узел-заголовок слоя «Элементы»
+	GuProjectTree_BackgroundBranch = 5,	// узел-заголовок слоя «Фон»
+	GuProjectTree_Primitive = 6			// графический примитив фона экрана
 };
 
 // Упаковать тип узла и индексы в LPARAM дерева (см. GuProjectTreePackData).
@@ -30,6 +36,11 @@ public:
 	void OnElementRemoved(size_t screenIndex, size_t removedElementIndex);
 	void OnElementRenamed(size_t screenIndex, size_t elementIndex);
 
+	// Обновить представление активного слоя: подписи-галочки веток и серый цвет
+	// пунктов неактивной ветки. Вызывается после смены слоя (клик по заголовку
+	// или загрузка значения из профиля).
+	void RefreshLayerPresentation();
+
 protected:
 	afx_msg void OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult);
 	// Начало перетаскивания узла (разрешено только для элементов экрана).
@@ -45,6 +56,8 @@ protected:
 	// Ctrl+↑ / Ctrl+↓ — сдвиг выделенного элемента в порядке отрисовки;
 	// Delete — удаление выделенного экрана/элемента с подтверждением.
 	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
+	// Серый текст пунктов неактивной ветки (NM_CUSTOMDRAW, CDDS_ITEMPREPAINT).
+	afx_msg void OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult);
 	DECLARE_MESSAGE_MAP()
 
 private:
@@ -87,9 +100,24 @@ private:
 
 	BOOL EnsureConfigRoot();
 	HTREEITEM GetScreenTreeItem(size_t screenIndex) const;
+	// Узел-заголовок слоя «Элементы» экрана (первый ребёнок узла экрана).
+	HTREEITEM GetElementBranchItem(size_t screenIndex) const;
+	// Узел-заголовок слоя «Фон» экрана (второй ребёнок узла экрана).
+	HTREEITEM GetBackgroundBranchItem(size_t screenIndex) const;
+	// Элемент — N-й ребёнок ветки «Элементы» (а не экрана: элементы сдвинуты на уровень ниже).
 	HTREEITEM GetElementTreeItem(size_t screenIndex, size_t elementIndex) const;
+	// Примитив — N-й ребёнок ветки «Фон» (этап 1: ветка пуста, но функция нужна
+	// для переиндексации и будущих операций).
+	HTREEITEM GetPrimitiveTreeItem(size_t screenIndex, size_t primitiveIndex) const;
 	void ReindexScreenBranchesFrom(size_t firstScreenIndex);
+	// Перенумеровать элементы внутри ветки «Элементы» (данные узлов хранят индекс).
 	void ReindexElementBranch(size_t screenIndex);
+	// Перенумеровать примитивы внутри ветки «Фон».
+	void ReindexPrimitiveBranch(size_t screenIndex);
+	// Подпись узла-заголовка слоя: «☑ Элементы» у активного, «☐ Фон» у неактивного.
+	static CString LayerBranchLabel(LPCTSTR title, BOOL active);
+	// Обновить подпись ветки и раскрыть её (вызывается после переключения слоя).
+	void UpdateLayerBranchLabels(size_t screenIndex);
 	static CString ElementTreeLabel(const class GuElement* elem);
 
 	void SetItemPackedData(HTREEITEM hItem, GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex);

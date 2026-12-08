@@ -85,6 +85,9 @@ struct GuipElementAttrsV3
 // v10: GuipElementBorderV10 — v9 + corner_radius + border_width.
 // v11: GuipElementFuncsV11 + 4×UTF-8 имён кастомных funcs (после border, до text).
 // v12: UTF-8 имя childscreen (пусто → NULL); после блока v11, до text.
+// v18: после блока v15 «Дизайн» экрана — UINT16 primitiveCount и записи
+//      GuipPrimitiveRecordV18 (примитивы фона, порядок = порядок перекрытия).
+//      Файлы v17 и ниже читаются как «0 примитивов», миграции нет.
 //
 // --- v17: встроенные ресурсы, внешних путей нет (§7.1–7.4) ---
 // Изменения в блоках экрана и элемента:
@@ -215,6 +218,27 @@ struct GuipScreenDesignV15
 	UINT8 reserved[2];
 };
 
+// Запись примитива фона экрана (v18). Раскладка 1:1 повторяет GuPrimitive
+// (model/GuPrimitive.h) — 20 байт; смысл полей зависит от kind (см. §2.12
+// todo_primitives.md): Rect/RoundRect — углы, Circle — центр + radius,
+// Line — два конца. Геометрия хранится INT16, поэтому круг и произвольный
+// наклонный отрезок не требуют «ограничивающего прямоугольника» в файле.
+struct GuipPrimitiveRecordV18
+{
+	UINT8  kind;			// GuPrimitiveKind
+	UINT8  style;			// GuPrimStyle: биты Fill | Border
+	UINT8  flags;			// бит 0 — зафиксирован
+	UINT8  reserved;		// 0
+	UINT16 borderWidth;		// толщина контура/линии, px
+	UINT16 radius;			// радиус RoundRect и Circle, px (Rect/Line — 0)
+	UINT16 colorFill;		// RGB565 заливки (bgcolor)
+	UINT16 colorBorder;		// RGB565 контура/линии (frcolor)
+	INT16  x1;				// геометрия, смысл по kind
+	INT16  y1;
+	INT16  x2;
+	INT16  y2;
+};
+
 #pragma pack(pop)
 
 // Заголовок записи шрифта в секции FONT (v17): имя идёт как UTF-8 строка, затем
@@ -241,14 +265,18 @@ struct GuipImageRecordV17
 };
 #pragma pack(pop)
 
-static const UINT kGuipFormatVersion = 17;
+static const UINT kGuipFormatVersion = 18;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
+// Размер записи примитива фона (v18) — проверяется при чтении, чтобы раскладка
+// GuipPrimitiveRecordV18 не разъехалась с GuPrimitive молча.
+static const UINT kGuipPrimitiveRecordSize = 20;
 
 // Проверить сигнатуру и поддерживаемую версию формата.
 // Возвращает TRUE, если файл можно пытаться читать.
-// Верхняя граница версии берётся из kGuipFormatVersion (P2.17): при выпуске v17
-// достаточно поменять одну константу, литерал в проверке не разъедется с записью.
+// Верхняя граница версии берётся из kGuipFormatVersion (P2.17): при выпуске
+// следующей версии достаточно поменять одну константу, литерал в проверке
+// не разъедется с записью.
 inline BOOL GuipHeaderIsValid(const GuipFileHeader& h)
 {
 	return h.magic[0] == 'G' && h.magic[1] == 'U' && h.magic[2] == 'I' && h.magic[3] == 'P'

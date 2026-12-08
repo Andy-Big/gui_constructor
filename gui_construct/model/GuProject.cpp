@@ -26,8 +26,11 @@ GuProject::GuProject()
 	SetDefaults();
 	m_modified = FALSE;
 	m_activeScreenIndex = 0;
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
+	// Активный слой — состояние инструмента: NewDocument его не сбрасывает,
+	// при запуске значение приходит из профиля приложения (Settings\ActiveCanvasLayer).
+	m_activeLayer = GuCanvasLayer_Elements;
 }
 
 // Сброс в исходное состояние: 320×240, сетка 10 с привязкой, один экран, ничего не выделено.
@@ -40,8 +43,8 @@ void GuProject::SetDefaults()
 	m_gridVisible = TRUE;
 	m_screens.clear();
 	m_activeScreenIndex = 0;
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 	// Ресурсы проекта — только встроенные в .guip (v17): новый документ начинает пустым,
 	// внешних каталогов/путей нет.
 	m_resources.Clear();
@@ -363,8 +366,8 @@ void GuProject::SetActiveScreenIndex(size_t index)
 	if (index >= m_screens.size())
 		return;
 	m_activeScreenIndex = index;
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 }
 
 // Активный экран для изменения; при необходимости создаёт экран по умолчанию.
@@ -402,8 +405,8 @@ size_t GuProject::InsertScreenAt(size_t insertIndex)
 	scr.SetName(MakeDefaultScreenName());
 	m_screens.insert(m_screens.begin() + (ptrdiff_t)insertIndex, scr);
 	m_activeScreenIndex = insertIndex;
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 	SetModified(TRUE);
 	return insertIndex;
 }
@@ -422,8 +425,8 @@ size_t GuProject::DuplicateScreen(size_t screenIndex)
 	const size_t insertIndex = screenIndex + 1;
 	m_screens.insert(m_screens.begin() + (ptrdiff_t)insertIndex, copy);
 	m_activeScreenIndex = insertIndex;
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 	SetModified(TRUE);
 	return insertIndex;
 }
@@ -457,8 +460,8 @@ BOOL GuProject::DeleteScreen(size_t index)
 	// значит получить в export ссылку на несуществующий tguiScreen*.
 	ClearScreenReferences(deletedName);
 	// Выделение элемента принадлежало экрану (возможно, удалённому) — сбрасываем.
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 	SetModified(TRUE);
 	return TRUE;
 }
@@ -469,7 +472,13 @@ BOOL GuProject::SelectPrevScreen()
 	if (m_activeScreenIndex == 0)
 		return FALSE;
 	--m_activeScreenIndex;
-	m_selectedElementIndex = -1;
+	// Выделение объекта принадлежало прежнему экрану; выбор «Настройки GUI»
+	// (GuSelection_Config) сохраняется — как и раньше.
+	if (m_selectionKind == GuSelection_Element || m_selectionKind == GuSelection_Primitive)
+	{
+		m_selectionKind = GuSelection_None;
+		m_selectionIndex = -1;
+	}
 	return TRUE;
 }
 
@@ -479,7 +488,12 @@ BOOL GuProject::SelectNextScreen()
 	if (m_activeScreenIndex + 1 >= m_screens.size())
 		return FALSE;
 	++m_activeScreenIndex;
-	m_selectedElementIndex = -1;
+	// См. SelectPrevScreen: сбрасываем только объектное выделение.
+	if (m_selectionKind == GuSelection_Element || m_selectionKind == GuSelection_Primitive)
+	{
+		m_selectionKind = GuSelection_None;
+		m_selectionIndex = -1;
+	}
 	return TRUE;
 }
 
@@ -532,8 +546,8 @@ size_t GuProject::InsertElementOnScreen(
 		scr->ResetElementDesignDefaults(index);
 	}
 	m_activeScreenIndex = screenIndex;
-	m_selectedElementIndex = (int)index;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_Element;
+	m_selectionIndex = (int)index;
 	SetModified(TRUE);
 	return index;
 }
@@ -569,8 +583,8 @@ size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
 		scr->SetElementNameUnique(newIndex, srcName);
 
 	m_activeScreenIndex = screenIndex;
-	m_selectedElementIndex = (int)newIndex;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_Element;
+	m_selectionIndex = (int)newIndex;
 	SetModified(TRUE);
 	return newIndex;
 }
@@ -586,21 +600,24 @@ BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
 	if (!scr->RemoveElement(elementIndex))
 		return FALSE;
 
-	if (screenIndex == m_activeScreenIndex && m_selectedElementIndex >= 0)
+	if (screenIndex == m_activeScreenIndex && m_selectionKind == GuSelection_Element)
 	{
-		size_t sel = (size_t)m_selectedElementIndex;
-		if (sel > elementIndex)
+		int sel = m_selectionIndex;
+		if (sel > (int)elementIndex)
 			--sel;
-		else if (sel == elementIndex)
+		else if (sel == (int)elementIndex)
 		{
 			// Элемент под выделением удалён: выделяем следующий на его месте,
 			// а если он был последним — предыдущий. Пустой экран — без выделения.
 			if (scr->GetElementCount() == 0)
-				sel = (size_t)-1;
-			else if (sel >= scr->GetElementCount())
-				sel = scr->GetElementCount() - 1;
+				sel = -1;
+			else if ((size_t)sel >= scr->GetElementCount())
+				sel = (int)scr->GetElementCount() - 1;
 		}
-		m_selectedElementIndex = (sel == (size_t)-1) ? -1 : (int)sel;
+		m_selectionIndex = sel;
+		// Удалён последний элемент пустого экрана — выделять больше нечего.
+		if (sel < 0)
+			m_selectionKind = GuSelection_None;
 	}
 	SetModified(TRUE);
 	return TRUE;
@@ -610,9 +627,9 @@ BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
 // После удаления выделение остаётся на той же позиции (или на последнем элементе).
 BOOL GuProject::DeleteSelectedElement()
 {
-	if (m_selectedElementIndex < 0)
+	if (m_selectionKind != GuSelection_Element || m_selectionIndex < 0)
 		return FALSE;
-	return DeleteElement(m_activeScreenIndex, (size_t)m_selectedElementIndex);
+	return DeleteElement(m_activeScreenIndex, (size_t)m_selectionIndex);
 }
 
 // Переместить элемент экрана (порядок = порядок отрисовки: последний — сверху).
@@ -634,9 +651,9 @@ BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotInd
 	// Выделение хранится как индекс в активном экране — сдвигаем его вслед за элементами:
 	// удаление перемещаемого элемента сдвигает индексы выше него на -1, вставка на новое
 	// место — индексы от позиции вставки на +1.
-	if (screenIndex == m_activeScreenIndex && m_selectedElementIndex >= 0)
+	if (screenIndex == m_activeScreenIndex && m_selectionKind == GuSelection_Element)
 	{
-		size_t sel = (size_t)m_selectedElementIndex;
+		size_t sel = (size_t)m_selectionIndex;
 		if (sel == fromIndex)
 			sel = newIndex;		// перемещённый элемент остаётся выделенным
 		else
@@ -646,7 +663,7 @@ BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotInd
 			if (sel >= newIndex)
 				++sel;
 		}
-		m_selectedElementIndex = (int)sel;
+		m_selectionIndex = (int)sel;
 	}
 
 	SetModified(TRUE);
@@ -657,32 +674,63 @@ BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotInd
 void GuProject::SetSelectedElementIndex(int index)
 {
 	const GuScreen* scr = GetActiveScreen();
-	if (scr == NULL)
+	if (scr == NULL || index < 0 || (size_t)index >= scr->GetElementCount())
 	{
-		m_selectedElementIndex = -1;
+		// Выделения элемента больше нет. Выбор «Настройки GUI» при этом
+		// сохраняется — так было и до общей пары «вид + индекс».
+		if (m_selectionKind == GuSelection_Element)
+		{
+			m_selectionKind = GuSelection_None;
+			m_selectionIndex = -1;
+		}
 		return;
 	}
-	if (index < 0 || (size_t)index >= scr->GetElementCount())
-		m_selectedElementIndex = -1;
-	else
-	{
-		m_selectedElementIndex = index;
-		m_projectConfigSelected = FALSE;
-	}
+	m_selectionKind = GuSelection_Element;
+	m_selectionIndex = index;
 }
 
-// Снять выделение с элемента.
+// Выделить примитив фона активного экрана; недопустимый индекс снимает выделение.
+void GuProject::SelectPrimitive(int index)
+{
+	const GuScreen* scr = GetActiveScreen();
+	if (scr == NULL || index < 0 || (size_t)index >= scr->GetPrimitiveCount())
+	{
+		if (m_selectionKind == GuSelection_Primitive)
+		{
+			m_selectionKind = GuSelection_None;
+			m_selectionIndex = -1;
+		}
+		return;
+	}
+	m_selectionKind = GuSelection_Primitive;
+	m_selectionIndex = index;
+}
+
+// Снять выделение с объекта (экран остаётся активным).
 void GuProject::ClearSelection()
 {
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 }
 
 // Выбрать узел «Настройки GUI» в дереве; холст показывает активный экран без выделения элемента.
 void GuProject::SelectProjectConfig()
 {
-	m_projectConfigSelected = TRUE;
-	m_selectedElementIndex = -1;
+	m_selectionKind = GuSelection_Config;
+	m_selectionIndex = -1;
+}
+
+// Сделать активным слой холста (элементы или фон).
+// Смена слоя снимает выделение: строгий режим (todo_primitives.md §2.5) не должен
+// оставлять «висящее» выделение объекта из другого слоя.
+void GuProject::SetActiveLayer(GuCanvasLayer layer)
+{
+	if (layer != GuCanvasLayer_Elements && layer != GuCanvasLayer_Background)
+		layer = GuCanvasLayer_Elements;
+	if (layer == m_activeLayer)
+		return;
+	m_activeLayer = layer;
+	ClearSelection();
 }
 
 // Заменить весь набор экранов (после загрузки .guip) и проверить активный индекс.
@@ -695,13 +743,17 @@ void GuProject::AssignScreens(const std::vector<GuScreen>& screens, size_t activ
 	m_activeScreenIndex = activeScreenIndex;
 	if (m_activeScreenIndex >= m_screens.size())
 		m_activeScreenIndex = m_screens.size() - 1;
-	m_selectedElementIndex = -1;
-	m_projectConfigSelected = FALSE;
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
 	ClampElementsToDisplay();
 }
 
-// Пройти по всем экранам и прижать прямоугольники элементов к дисплею
-// (актуально после уменьшения разрешения или загрузки «чужих» файлов).
+// Пройти по всем экранам и прижать прямоугольники элементов и геометрию примитивов
+// фона к дисплею (актуально после уменьшения разрешения или загрузки «чужих» файлов).
+// Примитивы проверяются теми же инвариантами, что при загрузке (.guip §5.6):
+// отрицательные координаты на МК уходят в uint16 и рисуют мусор (§5.1), поэтому
+// кламп делается в модели. Непригодную запись (неизвестный kind) здесь не удаляем:
+// после загрузки таких записей нет, а молча терять данные при смене разрешения нельзя.
 void GuProject::ClampElementsToDisplay()
 {
 	for (size_t s = 0; s < m_screens.size(); ++s)
@@ -717,6 +769,13 @@ void GuProject::ClampElementsToDisplay()
 			GuRect rc = elem->GetPosition();
 			GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
 			elem->SetPosition(rc);
+		}
+		for (size_t p = 0; p < scr->GetPrimitiveCount(); ++p)
+		{
+			GuPrimitive* prim = scr->GetPrimitive(p);
+			if (prim == NULL)
+				continue;
+			GuPrimitiveValidateAndClamp(*prim, m_displayWidth, m_displayHeight);
 		}
 	}
 }

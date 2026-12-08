@@ -1,0 +1,144 @@
+﻿// GuPrimitive.cpp : проверка/кламп графического примитива фона экрана.
+
+#include "stdafx.h"
+#include "GuPrimitive.h"
+
+// Ограничить целое значение диапазоном [lo, hi].
+// lo должен быть не больше hi (вызывающие это гарантируют).
+static int ClampInt(int value, int lo, int hi)
+{
+	if (value < lo)
+		return lo;
+	if (value > hi)
+		return hi;
+	return value;
+}
+
+// Новый примитив: прямоугольник с контуром 1 px; цвета и геометрию задаёт вызывающий.
+GuPrimitive::GuPrimitive()
+	: kind(GuPrim_Rect)
+	, style((UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border))
+	, flags(0)
+	, reserved(0)
+	, borderWidth(1)
+	, radius(0)
+	, colorFill(0)
+	, colorBorder(0)
+	, x1(0)
+	, y1(0)
+	, x2(0)
+	, y2(0)
+{
+}
+
+// Прямоугольник, который примитив занимает на дисплее (TG_RECT, границы включительные).
+// Для круга — описанный квадрат: центр (x1, y1) и радиус radius.
+// Для отрезка — ограничивающий прямоугольник; толстая линия выходит за него на
+// borderWidth / 2 с каждой стороны, это учитывает вызывающий (инвалидация).
+GuRect GuPrimitive::GetBoundsRect() const
+{
+	if (kind == GuPrim_Circle)
+	{
+		const int r = (int)radius;
+		return GuRect(
+			(INT16)((int)x1 - r), (INT16)((int)y1 - r),
+			(INT16)((int)x1 + r), (INT16)((int)y1 + r));
+	}
+	// Rect/RoundRect уже нормализованы валидацией; нормализация здесь страхует
+	// от «вывернутой» геометрии и ничего не меняет в штатном случае.
+	GuRect rc(x1, y1, x2, y2);
+	GuRectNormalize(rc);
+	return rc;
+}
+
+// Проверить примитив по инвариантам todo_primitives.md §5.6 и привести его
+// к допустимому виду. Возвращает FALSE, если запись нужно отбросить.
+//
+// displayWidth/displayHeight — размер дисплея проекта, px. Размер не меньше 1:
+// нулевые значения трактуются как 1, чтобы не делить на ноль и не получить
+// отрицательный «максимальный» индекс.
+BOOL GuPrimitiveValidateAndClamp(GuPrimitive& prim, UINT displayWidth, UINT displayHeight)
+{
+	if (prim.kind >= GuPrim_KindCount)
+		return FALSE;
+
+	const int w = (displayWidth > 0) ? (int)displayWidth : 1;
+	const int h = (displayHeight > 0) ? (int)displayHeight : 1;
+	const int maxX = w - 1;	// правая допустимая координата (включительно)
+	const int maxY = h - 1;	// нижняя допустимая координата (включительно)
+
+	prim.reserved = 0;
+	// У отрезка заливки нет: функции FillLine в библиотеке не существует,
+	// поэтому style принудительно равен Border (§2.12).
+	if (prim.kind == GuPrim_Line)
+		prim.style = GuPrimStyle_Border;
+	// Неизвестные биты style отбрасываем, пустой style — примитив ничего не рисует.
+	prim.style &= (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
+	if (prim.style == 0)
+		return FALSE;
+
+	// --- Прямоугольник и скруглённый прямоугольник: углы, идущие в FillRect ---
+	if (prim.kind == GuPrim_Rect || prim.kind == GuPrim_RoundRect)
+	{
+		// Нормализация углов и сдвиг внутрь дисплея тем же помощником, что у элементов:
+		// отрицательные координаты на МК уходят в uint16 и рисуют мусор (§5.1), поэтому
+		// кламп делается в модели, а не в кодогене.
+		GuRect rc(prim.x1, prim.y1, prim.x2, prim.y2);
+		GuRectClampToDisplay(rc, (UINT)w, (UINT)h);
+		prim.x1 = rc.left;
+		prim.y1 = rc.top;
+		prim.x2 = rc.right;
+		prim.y2 = rc.bottom;
+
+		const int rw = rc.Width() + 1;	// ширина включительно, px
+		const int rh = rc.Height() + 1;	// высота включительно, px
+		const int half = min(rw, rh) / 2;
+
+		// Скругление есть только у RoundRect; у Rect поле обязано быть 0.
+		if (prim.kind == GuPrim_Rect)
+			prim.radius = 0;
+		else
+			prim.radius = (UINT16)ClampInt((int)prim.radius, 0, half);
+
+		// Толщина контура действует только при style & Border; при одной заливке
+		// значение хранится как есть (переключение Fill ↔ Fill|Border не теряет
+		// заданную толщину, §2.12).
+		if ((prim.style & GuPrimStyle_Border) != 0)
+			prim.borderWidth = (UINT16)ClampInt((int)prim.borderWidth, 1, max(1, half));
+		return TRUE;
+	}
+
+	// --- Круг: центр (x1, y1) и радиус radius; x2/y2 не используются ---
+	if (prim.kind == GuPrim_Circle)
+	{
+		// Описанный квадрат 2r+1 должен целиком лежать на дисплее: cx-r >= 0 и
+		// cx+r <= W-1. Следовательно r <= (min(W, H) - 1) / 2.
+		const int maxRadius = min(maxX, maxY) / 2;
+		if (maxRadius < 1)
+			return FALSE;	// дисплей меньше 3×3 — круг не нарисовать
+
+		prim.radius = (UINT16)ClampInt((int)prim.radius, 1, maxRadius);
+		const int r = (int)prim.radius;
+		prim.x1 = (INT16)ClampInt((int)prim.x1, r, maxX - r);
+		prim.y1 = (INT16)ClampInt((int)prim.y1, r, maxY - r);
+		prim.x2 = 0;
+		prim.y2 = 0;
+
+		if ((prim.style & GuPrimStyle_Border) != 0)
+			prim.borderWidth = (UINT16)ClampInt((int)prim.borderWidth, 1, max(1, r));
+		return TRUE;
+	}
+
+	// --- Отрезок: концы внутри дисплея, radius = 0 ---
+	// Координаты библиотеки uint16_t (§5.5): отрицательный конец превратился бы
+	// в 65535 и нарисовал линию через весь экран, поэтому кламп обязателен.
+	prim.radius = 0;
+	prim.x1 = (INT16)ClampInt((int)prim.x1, 0, maxX);
+	prim.y1 = (INT16)ClampInt((int)prim.y1, 0, maxY);
+	prim.x2 = (INT16)ClampInt((int)prim.x2, 0, maxX);
+	prim.y2 = (INT16)ClampInt((int)prim.y2, 0, maxY);
+	// У тонкой линии min(w, h) = 1, поэтому предел «половина меньшей стороны»
+	// к ней неприменим — используется разумный предел толщины.
+	prim.borderWidth = (UINT16)ClampInt((int)prim.borderWidth, 1, 255);
+	return TRUE;
+}

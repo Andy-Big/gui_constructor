@@ -108,6 +108,7 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_WM_KEYDOWN()
 	ON_WM_GETDLGCODE()
 	ON_COMMAND(ID_PROJECT_ADD_ELEMENT, &CChildView::OnProjectAddElement)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_ADD_ELEMENT, &CChildView::OnUpdateProjectAddElement)
 	ON_COMMAND(ID_PROJECT_ADD_SCREEN, &CChildView::OnProjectAddScreen)
 	ON_COMMAND(ID_PROJECT_DELETE_SCREEN, &CChildView::OnProjectDeleteScreen)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_DELETE_SCREEN, &CChildView::OnUpdateProjectDeleteScreen)
@@ -550,7 +551,9 @@ void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 		const GuProject& project = GuGetProject();
 		const int sel = project.GetSelectedElementIndex();
 		const GuScreen* scr = project.GetActiveScreen();
-		if (sel >= 0 && scr != NULL)
+		// В слое «Фон» элементы не имеют ручек (см. OnLButtonDown): курсор не должен
+		// показывать изменение размера для объекта, который не участвует в hit-test.
+		if (project.GetActiveLayer() == GuCanvasLayer_Elements && sel >= 0 && scr != NULL)
 		{
 			const GuElement* elem = scr->GetElement((size_t)sel);
 			if (elem != NULL && !scr->GetElementDesignLocked((size_t)sel))
@@ -1608,6 +1611,11 @@ BOOL CChildView::NudgeSelectedElement(int dx, int dy, BOOL snapToGrid)
 	const int sel = project.GetSelectedElementIndex();
 	if (scr == NULL || sel < 0)
 		return FALSE;
+	// Стрелки двигают элементы только в активном слое «Элементы» (строгий режим
+	// §2.5): в слое «Фон» элемент не редактируется, даже если остался выделенным
+	// программно (например, командой «Добавить элемент» в неактивной ветке).
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return FALSE;
 
 	GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
@@ -1679,8 +1687,14 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	int lx = 0, ly = 0;
 	const BOOL inDevice = ClientToLogical(point, lx, ly);
 
+	// Строгий режим слоя (todo_primitives.md §2.5): в слое «Фон» элементы не
+	// участвуют в hit-test — ни выделение, ни ручки resize. На этапе 1 слой «Фон»
+	// ещё пуст (примитивов нет), поэтому клик по холсту просто снимает выделение.
+	const BOOL elementsLayer =
+		(project.GetActiveLayer() == GuCanvasLayer_Elements);
+
 	int hit = -1;
-	if (inDevice)
+	if (inDevice && elementsLayer)
 		hit = HitTestElement(lx, ly);
 
 	// Сначала проверяем ручки выделенного элемента: они приоритетнее перемещения.
@@ -1693,7 +1707,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	GuRect oldSelRects[kMaxVisualRects];
 	int oldSelCount = 0;
 
-	if (sel >= 0 && activeScr != NULL)
+	if (elementsLayer && sel >= 0 && activeScr != NULL)
 	{
 		const GuElement* selElem = activeScr->GetElement((size_t)sel);
 		if (selElem != NULL)
@@ -1900,8 +1914,15 @@ void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 
 // «Проект → Добавить элемент»: центр нового элемента — под курсором,
 // либо центр дисплея, если курсор вне холста.
+// Работает только в активном слое «Элементы»: в слое «Фон» элементы не редактируются
+// (todo_primitives.md §2.5), поэтому Insert/команда меню ничего не создают.
+// Дублирующая проверка нужна и потому, что акселератор VK_INSERT → ID_PROJECT_ADD_ELEMENT
+// приходит мимо пункта меню (пункт при этом ещё и гасится через ON_UPDATE_COMMAND_UI).
 void CChildView::OnProjectAddElement()
 {
+	if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+		return;
+
 	CPoint cursor;
 	::GetCursorPos(&cursor);
 	ScreenToClient(&cursor);
@@ -1971,6 +1992,14 @@ void CChildView::OnProjectDeleteScreen()
 void CChildView::OnUpdateProjectDeleteScreen(CCmdUI* pCmdUI)
 {
 	pCmdUI->Enable(GuGetProject().GetScreenCount() > 1);
+}
+
+// «Проект → Добавить элемент» (и акселератор Insert) доступно только в слое
+// «Элементы»: в слое «Фон» создавать элементы некуда — там живут примитивы (§2.5).
+// Пункт меню гаснет, а не молча игнорирует нажатие, чтобы режим был очевиден.
+void CChildView::OnUpdateProjectAddElement(CCmdUI* pCmdUI)
+{
+	pCmdUI->Enable(GuGetProject().GetActiveLayer() == GuCanvasLayer_Elements);
 }
 
 // «Проект → Предыдущий экран».

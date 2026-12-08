@@ -49,6 +49,13 @@ public:
 	// Запомнить текущий размер, положение и состояние (обычное/развёрнутое) окна.
 	void SaveMainFrameLayout();
 
+	// Активный слой холста — состояние инструмента, хранится в профиле приложения
+	// (todo_primitives.md §2.9), а не в .guip.
+	// Прочитать сохранённый слой (0 — «Элементы», 1 — «Фон») и применить к проекту.
+	void LoadActiveCanvasLayer();
+	// Записать текущий активный слой в профиль приложения.
+	void SaveActiveCanvasLayer();
+
 	CChildView& DesignView() { return m_wndDesignHost.GetChildView(); }
 	CDesignHostWnd& GetDesignHost() { return m_wndDesignHost; }
 

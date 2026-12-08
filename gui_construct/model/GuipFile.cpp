@@ -18,6 +18,11 @@
 // Объявления хелперов работы со строками (определены ниже).
 static BOOL ReadUtf8String(CFile& file, CString& outText);
 
+// Раскладка записи примитива v18 должна совпадать с объявленной длиной: иначе
+// файл, записанный одной версией компилятора, не прочитается другой без ошибки.
+static_assert(sizeof(GuipPrimitiveRecordV18) == kGuipPrimitiveRecordSize,
+	"GuipPrimitiveRecordV18 must be 20 bytes");
+
 // Длина строки в байтах UTF-8 без завершающего нуля.
 // Возвращает -1, если строку нельзя представить в UTF-8 (битая UTF-16 в CString).
 // Нужна и записи файла (предел поля длины UINT16), и панели свойств для раннего отказа.
@@ -225,13 +230,45 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 	design.underlay_transparency = (UINT8)scr.GetDesignUnderlayTransparency();
 	design.underlay_disabled = scr.IsDesignUnderlayDisabled() ? 1 : 0;
 	buf.Put(design);
+
+	// v18: примитивы фона экрана. Порядок в векторе = порядок перекрытия;
+	// блок идёт сразу после «Дизайна» и не сдвигает поля предыдущих версий.
+	// Счётчик — UINT16: экрана с 65536 примитивами не бывает по смыслу формата.
+	const size_t primCount = scr.GetPrimitiveCount();
+	if (primCount > 0xFFFF)
+		return FALSE;
+	const UINT16 primCountField = (UINT16)primCount;
+	buf.Put(primCountField);
+	for (size_t p = 0; p < primCount; ++p)
+	{
+		const GuPrimitive* prim = scr.GetPrimitive(p);
+		if (prim == NULL)
+			return FALSE;
+		GuipPrimitiveRecordV18 rec;
+		memset(&rec, 0, sizeof(rec));
+		rec.kind = prim->kind;
+		rec.style = prim->style;
+		rec.flags = prim->flags;
+		rec.borderWidth = prim->borderWidth;
+		rec.radius = prim->radius;
+		rec.colorFill = prim->colorFill;
+		rec.colorBorder = prim->colorBorder;
+		rec.x1 = prim->x1;
+		rec.y1 = prim->y1;
+		rec.x2 = prim->x2;
+		rec.y2 = prim->y2;
+		buf.Put(rec);
+	}
 	return TRUE;
 }
 
 // Прочитать атрибуты экрана v8; для версий < 8 оставить дефолты конструктора GuScreen.
 // legacyDropped — сюда добавляются ссылки на внешние файлы, потерянные при чтении
 // файла версии ниже v17 (у таких файлов в модели хранились строки путей, а не индексы).
-static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& legacyDropped)
+// displayWidth/displayHeight — размер дисплея проекта: по нему проверяются и
+// прижимаются примитивы фона v18 (инварианты todo_primitives.md §5.6).
+static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& legacyDropped,
+	UINT displayWidth, UINT displayHeight)
 {
 	if (formatVersion >= 8)
 	{
@@ -325,6 +362,39 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 			scr.SetCallPaintKind(GuScreenFunc_Default);
 			scr.SetCustomCallPaintName(_T(""));
 			scr.SetPrevScreenName(_T(""));
+		}
+
+		// v18: примитивы фона (после «Дизайна», до количества элементов).
+		// Старые файлы (v17 и ниже) примитивов не имеют — блок отсутствует.
+		if (formatVersion >= 18)
+		{
+			UINT16 primCount = 0;
+			if (file.Read(&primCount, sizeof(primCount)) != sizeof(primCount))
+				return FALSE;
+			for (UINT32 p = 0; p < primCount; ++p)
+			{
+				GuipPrimitiveRecordV18 rec;
+				if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
+					return FALSE;
+				GuPrimitive prim;
+				prim.kind = rec.kind;
+				prim.style = rec.style;
+				prim.flags = rec.flags;
+				prim.reserved = rec.reserved;
+				prim.borderWidth = rec.borderWidth;
+				prim.radius = rec.radius;
+				prim.colorFill = rec.colorFill;
+				prim.colorBorder = rec.colorBorder;
+				prim.x1 = rec.x1;
+				prim.y1 = rec.y1;
+				prim.x2 = rec.x2;
+				prim.y2 = rec.y2;
+				// Валидация и кламп при загрузке обязательны (§2.8): битая запись
+				// отбрасывается, не портя остальные. Неизвестный kind, пустой style
+				// или круг, не помещающийся на дисплее, — FALSE.
+				if (GuPrimitiveValidateAndClamp(prim, displayWidth, displayHeight))
+					scr.AddPrimitive(prim);
+			}
 		}
 	}
 	return TRUE;
@@ -1289,7 +1359,8 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 		loadedOrigNames.push_back(loadedName);
 		loadedScreenNames.push_back(appliedName);
 		scr.SetName(appliedName);
-		if (!ReadScreenBody(file, header.formatVersion, scr, legacyDropped))
+		if (!ReadScreenBody(file, header.formatVersion, scr, legacyDropped,
+				project.GetDisplayWidth(), project.GetDisplayHeight()))
 			return FALSE;
 
 		UINT32 elemCount = 0;

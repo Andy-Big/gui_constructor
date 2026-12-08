@@ -42,6 +42,9 @@
     <ClInclude Include="model\GuElementBgBmp.h">
       <Filter>model</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuPrimitive.h">
+      <Filter>model</Filter>
+    </ClInclude>
     <ClInclude Include="model\GuScreen.h">
       <Filter>model</Filter>
     </ClInclude>
@@ -147,6 +150,9 @@
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="model\GuElementBgBmp.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuPrimitive.cpp">
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="model\GuScreen.cpp">

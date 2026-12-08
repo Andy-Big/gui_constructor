@@ -81,6 +81,29 @@ const GuElement* GuScreen::GetElement(size_t index) const
 	return &m_elements[index];
 }
 
+// Примитив фона по индексу для изменения; NULL — индекс вне диапазона.
+GuPrimitive* GuScreen::GetPrimitive(size_t index)
+{
+	if (index >= m_primitives.size())
+		return NULL;
+	return &m_primitives[index];
+}
+
+// Примитив фона по индексу только для чтения; NULL — индекс вне диапазона.
+const GuPrimitive* GuScreen::GetPrimitive(size_t index) const
+{
+	if (index >= m_primitives.size())
+		return NULL;
+	return &m_primitives[index];
+}
+
+// Добавить примитив в конец списка (поверх ранее добавленных) и вернуть его индекс.
+size_t GuScreen::AddPrimitive(const GuPrimitive& prim)
+{
+	m_primitives.push_back(prim);
+	return m_primitives.size() - 1;
+}
+
 // Проверка и САМОВОССТАНОВЛЕНИЕ согласованности векторов элементов и «Дизайн».
 //
 // Штатно размеры совпадают (InsertElement/RemoveElement/MoveElementToSlot правят

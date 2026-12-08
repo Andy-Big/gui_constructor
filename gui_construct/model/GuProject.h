@@ -7,6 +7,17 @@
 #include "GuTguiConfig.h"
 #include "GuResources.h"
 
+// Вид текущего выделения в модели. Одна пара «вид + индекс» вместо набора
+// независимых флагов: иначе возможны противоречивые состояния («выделен элемент
+// и примитив одновременно»), а панель свойств не знает, что показывать.
+enum GuSelectionKind
+{
+	GuSelection_None = 0,		// ничего не выделено: холст показывает активный экран
+	GuSelection_Config = 1,		// узел «Настройки GUI» (TG_CONFIG)
+	GuSelection_Element = 2,	// элемент активного экрана
+	GuSelection_Primitive = 3	// графический примитив фона активного экрана
+};
+
 // Параметры текущего проекта; сериализация .guip (E2+).
 //
 // Один экземпляр-синглтон на приложение (см. GuGetProject()); панели и холст
@@ -138,14 +149,41 @@ public:
 	// Возвращает TRUE, если порядок элементов действительно изменился.
 	BOOL MoveElement(size_t screenIndex, size_t fromIndex, size_t slotIndex);
 
-	int GetSelectedElementIndex() const { return m_selectedElementIndex; }	// -1 — нет выделения
+	// Текущее выделение: вид + индекс одной парой. Два независимых флага
+	// (элемент / настройки GUI) допускали противоречивое состояние «выделены оба»,
+	// а с появлением примитивов фона флагов стало бы три. Индекс относится
+	// к активному экрану; -1 — выделения нет.
+	GuSelectionKind GetSelectionKind() const { return m_selectionKind; }
+	int GetSelectionIndex() const { return m_selectionIndex; }
+	// Обёртка: индекс выделенного элемента активного экрана, -1 — выделен не элемент.
+	int GetSelectedElementIndex() const
+	{
+		return (m_selectionKind == GuSelection_Element) ? m_selectionIndex : -1;
+	}
 	// Выделить элемент по индексу; недопустимый индекс снимает выделение.
 	void SetSelectedElementIndex(int index);
+	// Обёртка: индекс выделенного примитива фона активного экрана, -1 — не примитив.
+	int GetSelectedPrimitiveIndex() const
+	{
+		return (m_selectionKind == GuSelection_Primitive) ? m_selectionIndex : -1;
+	}
+	// Выделить примитив фона активного экрана; недопустимый индекс снимает выделение.
+	void SelectPrimitive(int index);
+	// Снять выделение (вид None).
 	void ClearSelection();
 
 	// Выбор в дереве проекта: узел «Настройки GUI» (TG_CONFIG).
-	BOOL IsProjectConfigSelected() const { return m_projectConfigSelected; }
+	BOOL IsProjectConfigSelected() const { return m_selectionKind == GuSelection_Config; }
 	void SelectProjectConfig();
+
+	// --- Активный слой холста (state инструмента, профиль приложения) ---
+
+	GuCanvasLayer GetActiveLayer() const { return m_activeLayer; }
+	// Сделать слой активным. Смена слоя СНИМАЕТ выделение: строгий режим
+	// (todo_primitives.md §2.5) не допускает состояния «выделен примитив,
+	// а активны элементы» — иначе непонятно, чьи свойства показывает панель.
+	// Повторная установка того же слоя ничего не меняет.
+	void SetActiveLayer(GuCanvasLayer layer);
 
 	GuTguiConfig& GetTguiConfig() { return m_tguiConfig; }
 	const GuTguiConfig& GetTguiConfig() const { return m_tguiConfig; }
@@ -170,7 +208,7 @@ public:
 	// счётчик; 0 — миграция ничего не потеряла (предупреждать не о чем).
 	int ConsumeLegacyAssetsDroppedWarning();
 
-	// Прижать все элементы всех экранов к текущим размерам дисплея.
+	// Прижать все элементы и примитивы фона всех экранов к текущим размерам дисплея.
 	void ClampElementsToDisplay();
 
 	// --- Встроенные ресурсы .guip v17 (§7.1–7.4 plan.md) ---
@@ -263,8 +301,9 @@ private:
 	CString m_path;					// путь к файлу .guip (пусто — документ не сохранён)
 	std::vector<GuScreen> m_screens;	// экраны проекта (индекс = номер в списке слева)
 	size_t  m_activeScreenIndex;	// индекс активного экрана
-	int     m_selectedElementIndex;	// индекс выделенного элемента активного экрана (-1 — нет)
-	BOOL    m_projectConfigSelected;// TRUE — в property grid свойства GuTguiConfig
+	GuSelectionKind m_selectionKind;	// вид выделения (None/Config/Element/Primitive)
+	int     m_selectionIndex;		// индекс элемента/примитива активного экрана (-1 — нет)
+	GuCanvasLayer m_activeLayer;	// активный слой холста (элементы или фон), не в .guip
 	GuTguiConfig m_tguiConfig;		// глобальные настройки GUI (TG_CONFIG)
 	GuProjectResources m_resources;	// встроенные ресурсы v17: шрифты, изображения, подложки
 	int     m_nameNormalizeCount;	// имён исправлено при последнем Open (P2.10, для предупреждения)

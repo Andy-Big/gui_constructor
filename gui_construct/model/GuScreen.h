@@ -4,6 +4,7 @@
 
 #include <vector>
 #include "GuElement.h"
+#include "GuPrimitive.h"
 #include "GuTypes.h"
 
 // Поля группы «Дизайн» для одного элемента (хранятся отдельно от GuElement — см. m_elementDesign).
@@ -97,6 +98,23 @@ public:
 	// (в т.ч. fromIndex вне диапазона, slotIndex вне 0..count или вставка на своё место).
 	size_t MoveElementToSlot(size_t fromIndex, size_t slotIndex);
 
+	// --- Графические примитивы фона (декоративный слой, .guip v18) ---
+	//
+	// Отдельный вектор, а не общий список с дискриминатором: иначе затрагивался бы
+	// весь ChildView (hit-test, выделение, drag), дерево и панель свойств
+	// (todo_primitives.md §2.1). Порядок вектора = порядок перекрытия: поздний
+	// примитив рисуется поверх раннего. Элементы всегда рисуются поверх примитивов.
+
+	size_t GetPrimitiveCount() const { return m_primitives.size(); }
+	// Примитив по индексу; NULL, если индекс вне диапазона.
+	GuPrimitive* GetPrimitive(size_t index);
+	const GuPrimitive* GetPrimitive(size_t index) const;
+	// Добавить примитив в конец списка (он окажется поверх остальных).
+	// Возвращает индекс вставленной записи.
+	size_t AddPrimitive(const GuPrimitive& prim);
+	// Удалить все примитивы (загрузка экрана из .guip).
+	void ClearPrimitives() { m_primitives.clear(); }
+
 	// --- Группа «Дизайн» (параллельно m_elements, тот же индекс) ---
 
 	GuVisualState GetElementDesignPreviewState(size_t index) const;
@@ -143,6 +161,7 @@ private:
 	BOOL    m_designUnderlayDisabled;		// не рисовать подложку
 	std::vector<GuElement> m_elements;		// элементы экрана в порядке отрисовки
 	std::vector<GuElementDesignData> m_elementDesign;	// «Дизайн» по индексу элемента
+	std::vector<GuPrimitive> m_primitives;	// примитивы фона в порядке перекрытия
 	// Приёмник записи GetElementDesignData() для индекса вне диапазона: вектор
 	// остаётся нетронутым, «пустышка» живёт на экране (fixes.md P3.25).
 	GuElementDesignData m_designFallback;

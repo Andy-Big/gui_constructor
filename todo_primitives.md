@@ -4,7 +4,7 @@
 (прямоугольники, скруглённые прямоугольники, круги и отрезки), которыми
 рисуется составной фон экрана вместо фоновой картинки.
 
-Статус: **проектирование согласовано 2026-12-08, реализация не начата.**
+Статус: **проектирование согласовано 2026-12-08; этап 1 реализован, этапы 2–3 — в работе.**
 
 > **Документацию (`docs/plan.md`, `AGENTS.md`, `.cursor/rules/gui_construct.mdc`)
 > пока не трогаем.** Правки вносятся по мере реализации, после того как каждый
@@ -381,42 +381,47 @@ primitiveCount × {
 Цель: ввести инфраструктуру и проверить, что **работа с элементами не
 изменилась**. Это регрессионный тест самого рефакторинга.
 
-- [ ] `GuProjectTreeNodeKind` (`view/GuProjectTreeCtrl.h:6–11`): добавить виды
+- [x] `GuProjectTreeNodeKind` (`view/GuProjectTreeCtrl.h:6–11`): добавить виды
       «ветка Элементы», «ветка Фон», «примитив». Упаковка
       `kind << 56 | screenIndex << 24 | (elementIndex + 1)` это выдерживает
       (для примитива слот хранит индекс примитива).
-- [ ] Перестроить навигацию дерева: элементы переезжают на уровень ниже.
+- [x] Перестроить навигацию дерева: элементы переезжают на уровень ниже.
       Затрагиваются минимум:
-      - [ ] `GetElementTreeItem` (`GuProjectTreeCtrl.cpp:201–211`) — сейчас берёт
+      - [x] `GetElementTreeItem` (`GuProjectTreeCtrl.cpp:201–211`) — сейчас берёт
             N-го ребёнка экрана, станет N-м ребёнком ветки;
-      - [ ] `ReindexElementBranch` (`:214–222`) — перебор детей ветки;
-      - [ ] `OnElementAdded` / `OnElementRemoved` / `OnElementRenamed`;
-      - [ ] `RebuildElementBranch` — перестраивать только ветку «Элементы»;
-      - [ ] `ComputeDropSlot` (`:563+`) — считать по детям ветки и **отвергать**
+      - [x] `ReindexElementBranch` (`:214–222`) — перебор детей ветки;
+      - [x] `OnElementAdded` / `OnElementRemoved` / `OnElementRenamed`;
+      - [x] `RebuildElementBranch` — перестраивать только ветку «Элементы»;
+      - [x] `ComputeDropSlot` (`:563+`) — считать по детям ветки и **отвергать**
             бросок в чужую ветку и в «Фон»;
-      - [ ] `OnSelchanged` / `OnUserSelection` (`:456`) — клик по узлу-заголовку
+      - [x] `OnSelchanged` / `OnUserSelection` (`:456`) — клик по узлу-заголовку
             переключает режим, а не выбирает объект;
-      - [ ] `SyncSelectionFromProject` — раскрывать нужную ветку;
-      - [ ] `DeleteSelectedItemByKeyboard` / `ExecuteContextCommand` — на
+      - [x] `SyncSelectionFromProject` — раскрывать нужную ветку;
+      - [x] `DeleteSelectedItemByKeyboard` / `ExecuteContextCommand` — на
             узле-заголовке удалять нечего, меню другое.
-      - [ ] `GetScreenTreeItem` **не меняется**: экраны остаются прямыми детьми
+      - [x] `GetScreenTreeItem` **не меняется**: экраны остаются прямыми детьми
             корня, поэтому `ReindexScreenBranchesFrom` почти не трогается.
-- [ ] Подписи узлов-заголовков с галочкой (`☑`/`☐`), переключение режима кликом.
-- [ ] Серый текст неактивной ветки: `NM_CUSTOMDRAW` + `CDRF_NEWFONT`.
-- [ ] Единое выделение в модели: вид (`None / Config / Element / Primitive`)
+- [x] Подписи узлов-заголовков с галочкой (`☑`/`☐`), переключение режима кликом.
+- [x] Серый текст неактивной ветки: `NM_CUSTOMDRAW` + `CDRF_NEWFONT`.
+- [x] Единое выделение в модели: вид (`None / Config / Element / Primitive`)
       + индекс, вместо двух независимых флагов (`m_selectedElementIndex`,
       `m_projectConfigSelected`, `model/GuProject.h:266–267`). Третий флаг дал бы
       противоречивые состояния. `GetSelectedElementIndex()` /
       `IsProjectConfigSelected()` оставить **обёртками**, чтобы не править сразу
       ~20 мест использования.
-- [ ] Активный слой: поле + сохранение/загрузка в профиле (`Settings`).
-- [ ] Статусбар: строка активного слоя (`UpdateDesignStatusBar`).
-- [ ] `m_primitives` в `GuScreen` (`std::vector<GuPrimitive>`) и `GuPrimitive`
+- [x] Активный слой: поле + сохранение/загрузка в профиле (`Settings`).
+- [x] Статусбар: строка активного слоя (`UpdateDesignStatusBar`).
+- [x] `m_primitives` в `GuScreen` (`std::vector<GuPrimitive>`) и `GuPrimitive`
       в `model/GuPrimitive.h` — пока без UI и без отрисовки.
-- [ ] `.guip` v18: запись/чтение блока примитивов, `kGuipFormatVersion = 18`,
+- [x] `.guip` v18: запись/чтение блока примитивов, `kGuipFormatVersion = 18`,
       нормализация и кламп при загрузке.
-- [ ] Ветка «Фон» пустая (0 элементов) — визуально присутствует, добавление
+- [x] Ветка «Фон» пустая (0 элементов) — визуально присутствует, добавление
       примитивов появится на этапе 2.
+- [x] По итогам приёмки: клик по заголовку слоя **другого** экрана активирует
+      этот экран (`OnUserSelection`, ветка `ElementsBranch`/`BackgroundBranch`),
+      а создание элементов в слое «Фон» закрыто во всех точках входа —
+      `CChildView::OnProjectAddElement` (команда и `Insert`), `GuTreeCmd_InsertElement`
+      и `GuTreeCmd_DuplicateElement`; пункты меню гаснут.
 
 **Приёмка этапа 1:** все существующие сценарии работы с элементами (выбор,
 перетаскивание, resize, стрелки, `Delete`, `Ctrl+↑↓`, drag-and-drop в дереве,

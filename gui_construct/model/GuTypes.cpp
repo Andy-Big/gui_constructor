@@ -207,6 +207,12 @@ void GuRectSnapResizeCorner(GuRect& rc, int gridStep, int cornerIndex)
 	}
 }
 
+// Подпись активного слоя холста для строки состояния.
+LPCTSTR GuCanvasLayerDisplayName(GuCanvasLayer layer)
+{
+	return (layer == GuCanvasLayer_Background) ? _T("Фон") : _T("Элементы");
+}
+
 // Таблица подписей состояний предпросмотра (порядок = GuVisualState).
 LPCTSTR GuVisualStateDisplayName(GuVisualState state)
 {
