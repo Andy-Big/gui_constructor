@@ -109,6 +109,10 @@ private:
 	// накопленный растр выводится и очищается, чтобы надпись легла в правильном
 	// порядке слоёв (fixes.md 2.1).
 	void DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);
+	// Нарисовать примитивы фона активного экрана (слой ниже сетки и элементов).
+	// Растеризаторы — 1:1 с ili9341 (view/GuPrimRaster), порядок вектора =
+	// порядок перекрытия. Вызывается из DrawDesignCanvas до сетки.
+	void DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);
 	// Вывести нарисованные пиксели m_logicalSurface в буфер кадра (device-координаты)
 	// и очистить растр. Область ограничивается клипом dc и видимой частью дисплея.
 	void FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);

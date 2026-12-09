@@ -165,10 +165,48 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Идентификатор в tgui_*screenfuncs (export E5)");
 	case GuPropUi_OtherGroup:
 		return _T("Другое");
+	case GuPropUi_RepaintOnPress:
+		return _T("Перерисовывать при нажатии");
+	case GuPropUi_RepaintOnPressDesc:
+		return _T("options.repaintonpress: нажатие рисует press-цвета; выключено — вид при нажатии не меняется");
 	case GuPropUi_ChildScreen:
 		return _T("Дочерний экран");
 	case GuPropUi_ChildScreenNone:
 		return _T("Нет");
+	case GuPropUi_PrimGroup:
+		return _T("Примитив");
+	case GuPropUi_PrimKind:
+		return _T("Вид");
+	case GuPropUi_PrimKindDesc:
+		return _T("Только справка: вид примитива не меняется, создайте другой");
+	case GuPropUi_PrimGeometry:
+		return _T("Геометрия");
+	case GuPropUi_PrimStyle:
+		return _T("Стиль");
+	case GuPropUi_PrimFillOn:
+		return _T("Заливка");
+	case GuPropUi_PrimBorderOn:
+		return _T("Контур");
+	case GuPropUi_PrimFillColor:
+		return _T("Цвет заливки");
+	case GuPropUi_PrimBorderColor:
+		return _T("Цвет контура");
+	case GuPropUi_PrimBorderWidth:
+		return _T("Толщина контура");
+	case GuPropUi_PrimRadius:
+		return _T("Радиус");
+	case GuPropUi_PrimCenterX:
+		return _T("X центра");
+	case GuPropUi_PrimCenterY:
+		return _T("Y центра");
+	case GuPropUi_PrimPointX1:
+		return _T("X1");
+	case GuPropUi_PrimPointY1:
+		return _T("Y1");
+	case GuPropUi_PrimPointX2:
+		return _T("X2");
+	case GuPropUi_PrimPointY2:
+		return _T("Y2");
 	default:
 		return _T("");
 	}

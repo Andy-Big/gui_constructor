@@ -91,6 +91,12 @@ public:
 	INT8 GetGroupId() const { return m_groupId; }		// группа радиокнопок (-1/0 — нет)
 	void SetGroupId(INT8 id);
 
+	// options.repaintonpress (TG_BUTTON, .guip v19): TRUE — нажатие перерисовывает
+	// кнопку press-цветами (индикация нажатия); FALSE — вид при нажатии не меняется,
+	// как у обнулённого TG_BUTTON на МК.
+	BOOL GetRepaintOnPress() const { return m_repaintOnPress; }
+	void SetRepaintOnPress(BOOL repaint) { m_repaintOnPress = repaint ? TRUE : FALSE; }
+
 	// childscreen в TG_BUTTON: имя экрана проекта (пусто → NULL в export); parentscreen — при Init.
 	const CString& GetChildScreenName() const { return m_childScreenName; }
 	void SetChildScreenName(const CString& screenName) { m_childScreenName = screenName; }
@@ -180,6 +186,10 @@ public:
 	UINT16 GetBorderColorForVisualState(GuVisualState state) const;
 	// Индекс изображения фона для заданного визуального состояния (0xFFFF — нет).
 	UINT16 GetBgImageIndexForVisualState(GuVisualState state) const;
+	// Состояние для предпросмотра на холсте: Pressed без options.repaintonpress
+	// показывается как Enabled — на МК press-цвета в этом случае не выводятся
+	// (_tgui_DefaultButtonPaint проверяет флаг перед выбором цвета).
+	GuVisualState GetPreviewVisualState(GuVisualState state) const;
 
 private:
 	// Сбросить текст, шрифт, выравнивание и цвета в значения по умолчанию (стиль tgui).
@@ -202,6 +212,7 @@ private:
 
 	UINT8 m_buttonId;			// button_id для tgui (0 — не кнопка)
 	INT8  m_groupId;			// group_id радиогруппы (0 — вне группы)
+	BOOL  m_repaintOnPress;		// options.repaintonpress: перерисовывать ли при нажатии
 	CString m_childScreenName;	// childscreen: имя целевого экрана (UTF-8 в .guip v12+)
 
 	UINT16 m_textColorEn;		// цвет текста, состояние Enabled

@@ -36,6 +36,9 @@ public:
 	void NotifyElementAdded(size_t screenIndex, size_t elementIndex);
 	void NotifyElementRemoved(size_t screenIndex, size_t removedElementIndex);
 	void NotifyElementRenamed(size_t screenIndex, size_t elementIndex);
+	// Примитивы фона: вставка/удаление узла в ветке «Фон».
+	void NotifyPrimitiveAdded(size_t screenIndex, size_t primitiveIndex);
+	void NotifyPrimitiveRemoved(size_t screenIndex, size_t removedPrimitiveIndex);
 	// Перестроить панель свойств по текущему выделению.
 	void RefreshPropertiesPane();
 	void SyncPropertiesPaneGeometry();

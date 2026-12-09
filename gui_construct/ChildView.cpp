@@ -22,6 +22,7 @@
 #include "model/GuFileTrace.h"
 #include "view/GuLogicalPixelDraw.h"
 #include "view/GuLogicalSurface.h"
+#include "view/GuPrimRaster.h"
 #include "model/GuElementBgBmp.h"
 #include <vector>
 
@@ -334,8 +335,9 @@ int CChildView::CollectElementVisualRects(const GuScreen* scr, int index, GuRect
 	if (textRect.right >= textRect.left && textRect.bottom >= textRect.top)
 		outRects[count++] = textRect;
 
-	// Состояние предпросмотра из группы «Дизайн» — то же, что берёт DrawElements.
-	const GuVisualState vis = scr->GetElementDesignPreviewState(index);
+	// Состояние предпросмотра из группы «Дизайн» — то же, что берёт DrawElements,
+	// и с той же поправкой на options.repaintonpress (Pressed без флага → Enabled).
+	const GuVisualState vis = elem->GetPreviewVisualState(scr->GetElementDesignPreviewState(index));
 	const GuBgPaint bgPaint = elem->GetBgPaint();
 
 	// 3. Реально занятые глифы. Для lcd_ui спрашиваем точные границы у того же
@@ -785,12 +787,52 @@ void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 	dc.FillSolidRect(cx - half, cy - half, kHandleSizePx, kHandleSizePx, color);
 }
 
-// Заливка и рамка в логических px position; пишутся в растр дисплея, а на холст
-// попадают раскрытием растра — те же device-блоки, что у lcd_ui-текста.
+// Заливка и рамка элемента в логических px position; пишутся в растр дисплея,
+// а на холст попадают раскрытием растра — те же device-блоки, что у lcd_ui-текста.
+//
+// Сплошной фон (fillPattern == GuLogicalFill_Solid) рисуется портом растеризаторов
+// МК — теми же GuPrim* функциями, что и примитивы фона, и той же парой, которой
+// tgui рисует кнопку (DrawFillRect / DrawFillRoundRect). Поэтому превью и МК
+// совпадают пиксель в пиксель, включая толщину рамки и скругление.
+//
+// Шахматка «прозрачности» — редакторская заглушка (когда фон-BMP не загрузился),
+// на МК её нет: рисуется прежней попиксельной маской.
 void CChildView::DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRect& logicalOuter,
 	int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
 	GuLogicalFillPattern fillPattern) const
 {
+	if (fillPattern == GuLogicalFill_Solid)
+	{
+		// Границы включительные (TG_RECT), как у FillRect/DrawRect в библиотеке.
+		const int x1 = (int)logicalOuter.left;
+		const int y1 = (int)logicalOuter.top;
+		const int x2 = (int)logicalOuter.right;
+		const int y2 = (int)logicalOuter.bottom;
+		if (x2 < x1 || y2 < y1)
+			return;
+
+		const int r = (cornerRadiusLogical > 0) ? cornerRadiusLogical : 0;
+		if (r > 0)
+		{
+			// Скруглённые углы: та же пара, что у DrawFillRoundRect в библиотеке.
+			if (borderWidthLogical > 0)
+				GuPrimDrawFillRoundRect(surface, x1, y1, x2, y2, r,
+					borderWidthLogical, fillCr, borderCr);
+			else
+				GuPrimFillRoundRect(surface, x1, y1, x2, y2, r, fillCr);
+		}
+		else
+		{
+			// Прямые углы: DrawFillRect, иначе одна заливка.
+			if (borderWidthLogical > 0)
+				GuPrimDrawFillRect(surface, x1, y1, x2, y2,
+					borderWidthLogical, fillCr, borderCr);
+			else
+				GuPrimFillRect(surface, x1, y1, x2, y2, fillCr);
+		}
+		return;
+	}
+
 	GuDrawRoundRectFillBorderLogical(
 		surface,
 		logicalOuter,
@@ -799,6 +841,44 @@ void CChildView::DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRec
 		fillCr,
 		borderCr,
 		fillPattern);
+}
+
+// Нарисовать примитивы фона активного экрана и вывести растр в кадр.
+//
+// Примитивы — это фон экрана, поэтому они рисуются ПЕРВЫМИ: подложка «Дизайн»
+// (редакторский макет) ложится поверх них, а сетка и элементы — ещё выше (§2.3).
+// Сетка рисуется в device-координатах поверх кадра, элементы выводятся позже,
+// поэтому вызов стоит в DrawDesignCanvas ДО подложки и сетки. Иначе примитивы
+// попали бы в кадр внутри DrawElements — то есть поверх сетки.
+//
+// Кэша нет: растр пересобирается каждый кадр теми же FillPixel/FillRun, что и
+// элементы, а растеризаторы берутся из GuPrimRaster (порт ili9341, §5.4).
+void CChildView::DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight)
+{
+	// Константный аксессор: в отрисовке нельзя создавать экран (fixes.md P3.25).
+	const GuProject& roProject = GuGetProject();
+	const GuScreen* scr = roProject.GetActiveScreen();
+	if (scr == NULL || scr->GetPrimitiveCount() == 0)
+		return;
+
+	// Растр — ровно размер дисплея проекта; при смене размера пересоздаётся.
+	if (!m_logicalSurface.EnsureSize(
+		(int)roProject.GetDisplayWidth(), (int)roProject.GetDisplayHeight()))
+	{
+		return;		// нет памяти: как и элементы, примитивы вывести нечем
+	}
+	m_logicalSurface.Clear();
+
+	// Порядок вектора = порядок перекрытия: поздний примитив рисуется поверх.
+	for (size_t i = 0; i < scr->GetPrimitiveCount(); ++i)
+	{
+		const GuPrimitive* prim = scr->GetPrimitive(i);
+		if (prim == NULL)
+			continue;
+		GuPrimDrawPrimitive(m_logicalSurface, *prim);
+	}
+
+	FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight);
 }
 
 // Нарисовать элементы активного экрана с учётом designPreviewState каждого.
@@ -835,7 +915,10 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 		if (elem == NULL)
 			continue;
 		// Состояние предпросмотра из группы «Дизайн» хранится у каждого элемента.
-		const GuVisualState vis = scr->GetElementDesignPreviewState(i);
+		// GetPreviewVisualState учитывает options.repaintonpress: при выключенном
+		// флаге нажатие на МК не перерисовывает кнопку, поэтому «Pressed» рисуется
+		// цветами Enabled — иначе превью расходилось бы с железом.
+		const GuVisualState vis = elem->GetPreviewVisualState(scr->GetElementDesignPreviewState(i));
 		// Заливка без обводки (рамка только у выделенного — DrawSelection).
 		const GuBgPaint bgPaint = elem->GetBgPaint();
 		if (bgPaint == GuBgPaint_Fill)
@@ -990,13 +1073,14 @@ void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed)
 		DrawHandle(dc, corners[i][0], corners[i][1], selColor);
 }
 
-// Полная отрисовка холста: серый фон, белый дисплей, подложка, сетка, элементы,
-// выделение, рамка.
+// Полная отрисовка холста: серый фон, дисплей, примитивы фона, подложка «Дизайн»,
+// сетка, элементы, выделение, рамка.
 //
-// Порядок слоёв НЕ меняется относительно прежней GDI-версии: подложка и сетка
-// рисуются в кадр до элементов. Элементы рисуются в логический растр и затем
-// раскрываются в кадр — их «прозрачные» пиксели (alpha = 0) не закрывают то,
-// что уже нарисовано ниже (fixes.md 2.1).
+// Порядок слоёв: примитивы — это часть фона экрана, поэтому они идут первыми,
+// подложка (редакторский макет для сверки) ложится поверх них, сетка и элементы —
+// ещё выше. Подложка и сетка рисуются в кадр до элементов. Элементы рисуются в
+// логический растр и затем раскрываются в кадр — их «прозрачные» пиксели
+// (alpha = 0) не закрывают то, что уже нарисовано ниже (fixes.md 2.1).
 void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, int targetHeight)
 {
 	CRect client;
@@ -1018,9 +1102,16 @@ void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, i
 		displayFill = GuRgb565ToColorRef(scr->GetBackColor());
 	dc.FillSolidRect(&device, displayFill);
 
-	// Подложка «Дизайн» экрана (между фоном и сеткой); не в export tgui.
-	// После E4.5 подложка — встроенный ресурс: индекс + байты из таблицы UNDERLAY,
-	// кэш ключуется «индекс + ревизия таблицы ресурсов» (plan.md §7.4).
+	// Примитивы фона — часть фона экрана (как фоновое изображение): рисуются в
+	// логический растр и выводятся в кадр первыми (todo_primitives.md §2.3).
+	DrawPrimitives(dc, device, targetBits, targetWidth, targetHeight);
+
+	// Подложка «Дизайн» — редакторский слой для сверки: это макет экрана целиком,
+	// поэтому она ложится ПОВЕРХ фона (примитивов), но под сеткой и элементами.
+	// Не в export tgui. После E4.5 подложка — встроенный ресурс: индекс + байты
+	// из таблицы UNDERLAY, кэш ключуется «индекс + ревизия таблицы ресурсов»
+	// (plan.md §7.4). Порядок важен: примитивы уже выведены FlushLogicalSurface,
+	// а подложка — GDI-AlphaBlend поверх кадра.
 	if (scr != NULL)
 	{
 		const UINT16 underlayIndex = scr->GetDesignUnderlayIndex();

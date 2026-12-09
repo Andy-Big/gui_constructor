@@ -31,6 +31,10 @@ void GuElement::ApplyDefaultStyle()
 	m_alignV = GuAlignV_Center;
 	m_buttonId = 0;
 	m_groupId = 0;
+	// Дефолт редактора — press-индикация включена (пользователь задаёт отдельные
+	// press-цвета и ожидает их увидеть). На МК обнулённый TG_BUTTON даёт 0, но
+	// generated-код E5 пишет бит явно, поэтому расхождения нет.
+	m_repaintOnPress = TRUE;
 
 	m_textColorEn = GuRgb565FromColor24(0x00272E);
 	m_textColorPress = GuRgb565FromColor24(0x8080FF);
@@ -295,6 +299,17 @@ void GuElement::SyncAfterNewPlacement()
 	m_textFullElement = TRUE;
 	SyncFullTextRect();
 	ApplyDefaultStyle();
+}
+
+// Состояние, которое реально увидит МК: _tgui_DefaultButtonPaint берёт press-цвета
+// только при options.repaintonpress, иначе остаётся Enabled/Active. Active — тоже
+// состояние выполнения (switched-кнопки), в редакторе выбирается вручную, поэтому
+// «Pressed без флага» откатывается именно в Enabled.
+GuVisualState GuElement::GetPreviewVisualState(GuVisualState state) const
+{
+	if (state == GuVisualState_Press && !m_repaintOnPress)
+		return GuVisualState_En;
+	return state;
 }
 
 // Цвет текста для выбранного визуального состояния (RGB565).

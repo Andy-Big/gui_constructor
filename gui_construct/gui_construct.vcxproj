@@ -196,6 +196,7 @@
     <ClInclude Include="model\GuLcdUiFont.h" />
     <ClInclude Include="model\GuLcdUiFontParser.h" />
     <ClInclude Include="view\GuLcdUiText.h" />
+    <ClInclude Include="view\GuPrimRaster.h" />
     <ClInclude Include="view\GuLogicalPixelDraw.h" />
     <ClInclude Include="view\GuLogicalSurface.h" />
     <ClInclude Include="view\DesignHostWnd.h" />
@@ -234,6 +235,7 @@
     <ClCompile Include="model\GuLcdUiFont.cpp" />
     <ClCompile Include="model\GuLcdUiFontParser.cpp" />
     <ClCompile Include="view\GuLcdUiText.cpp" />
+    <ClCompile Include="view\GuPrimRaster.cpp" />
     <ClCompile Include="view\GuLogicalPixelDraw.cpp" />
     <ClCompile Include="view\GuLogicalSurface.cpp" />
     <ClCompile Include="view\DesignHostWnd.cpp" />

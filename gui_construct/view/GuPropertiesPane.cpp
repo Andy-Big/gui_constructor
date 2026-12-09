@@ -15,6 +15,7 @@
 #include "../Resource.h"
 #include "../model/GuProject.h"
 #include "../model/GuElement.h"
+#include "../model/GuPrimitive.h"
 #include "../model/GuScreen.h"
 #include "../model/GuTguiConfig.h"
 #include "../model/GuRgb565.h"
@@ -747,6 +748,19 @@ void CGuPropertiesPane::RebuildGrid()
 		m_refreshing = FALSE;
 		return;
 	}
+
+	// Выделен примитив фона — своя ветка свойств (набор строк зависит от вида).
+	if (project.GetSelectionKind() == GuSelection_Primitive)
+	{
+		const int primSel = project.GetSelectedPrimitiveIndex();
+		if (primSel >= 0)
+		{
+			RebuildPrimitiveGrid(scr, (size_t)primSel);
+			RestoreGroupExpandState();
+			m_refreshing = FALSE;
+			return;
+		}
+	}
 	// Нет выделенного элемента — свойства активного экрана.
 	if (sel < 0)
 	{
@@ -941,11 +955,20 @@ void CGuPropertiesPane::RebuildGrid()
 		elem->GetCallLongpress() == GuElementFunc_Custom, PropCustomCallLongpress));
 	m_wndPropGrid.AddProperty(pFuncsGroup);
 
-	// Группа «Другое»: button_id, group_id, childscreen (TG_BUTTON).
+	// Группа «Другое»: button_id, group_id, options.repaintonpress, childscreen (TG_BUTTON).
 	const GuProject& projectForScreens = GuGetProject();
 	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
 	pOther->AddSubItem(AddIntProp(_T("button_id"), (int)elem->GetButtonId(), PropButtonId));
 	pOther->AddSubItem(AddIntProp(_T("group_id"), (int)elem->GetGroupId(), PropGroupId));
+
+	// options.repaintonpress: при выключенном флаге нажатие не перерисовывает
+	// кнопку — на МК press-цвета не видны, и предпросмотр «Pressed» тоже
+	// показывается цветами Enabled (GuElement::GetPreviewVisualState).
+	pOther->AddSubItem(NewListProperty(
+		GU_PROP_STR_REPAINT_ON_PRESS,
+		VariantFromBool(elem->GetRepaintOnPress()),
+		GU_PROP_STR_REPAINT_ON_PRESS_DESC,
+		PropRepaintOnPress));
 
 	CString childScreenValue = GU_PROP_STR_CHILD_SCREEN_NONE;
 	if (!elem->GetChildScreenName().IsEmpty())
@@ -1229,6 +1252,10 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	if (project.IsProjectConfigSelected())
 		return ApplyProjectConfigPropertyChange(pProp, project);
 
+	// Выделен примитив фона — правка идёт в его ветку (свой набор полей).
+	if (project.GetSelectionKind() == GuSelection_Primitive)
+		return ApplyPrimitivePropertyChange(pProp, project);
+
 	const int sel = project.GetSelectedElementIndex();
 	GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
@@ -1441,6 +1468,20 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		elem->SetGroupId((INT8)VariantToInt(var, elem->GetGroupId()));
 		project.SetModified(TRUE);
 		return TRUE;
+	case PropRepaintOnPress:
+	{
+		// Как у остальных чекбоксов панели: флаг приходит VT_BOOL либо "0"/"1".
+		bool on = false;
+		if (var.vt == VT_BOOL)
+			on = (var.boolVal != VARIANT_FALSE);
+		else
+			on = (VariantToInt(var, 0) != 0);
+		elem->SetRepaintOnPress(on ? TRUE : FALSE);
+		project.SetModified(TRUE);
+		// Вид элемента на холсте зависит от флага: если включён предпросмотр
+		// «Pressed», меняются цвета — полагаемся на общую перерисовку после правки.
+		return TRUE;
+	}
 	case PropChildScreen:
 	{
 		if (str == GU_PROP_STR_CHILD_SCREEN_NONE)
@@ -1614,6 +1655,371 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		// возвращаем в панель фактические значения и пересчитываем область текста.
 		SyncGridGeometryFromElement();
 	}
+
+	project.SetModified(TRUE);
+	return TRUE;
+}
+
+// --- Примитивы фона (.guip v18, todo_primitives.md §5.7) ---
+
+// Построить свойства выделенного примитива фона активного экрана.
+// scr — активный экран (примитивы принадлежат только ему); primitiveIndex —
+// индекс в GuScreen::m_primitives (0..GetPrimitiveCount()-1).
+//
+// Набор строк НЕ универсальный: у прямоугольника это углы и ширина/высота,
+// у круга — центр и радиус, у линии — два конца. Единая таблица показывала бы
+// поля, которые ни на что не влияют (правка «X2» у круга молча терялась),
+// поэтому вид выбирает свою группу «Геометрия» и свой набор стиля.
+// Вид примитива — только для справки: строка нередактируемая (§5.7).
+void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primitiveIndex)
+{
+	const GuPrimitive* prim = (scr != NULL) ? scr->GetPrimitive(primitiveIndex) : NULL;
+	if (prim == NULL)
+		return;
+
+	// --- Группа «Примитив»: вид (read only) и фиксация ---
+	CMFCPropertyGridProperty* pPrim = new CMFCPropertyGridProperty(GU_PROP_STR_PRIM_GROUP);
+	CMFCPropertyGridProperty* pKind = new CMFCPropertyGridProperty(
+		GU_PROP_STR_PRIM_KIND,
+		(_variant_t)GuPrimitiveKindDisplayName((GuPrimitiveKind)prim->kind),
+		GU_PROP_STR_PRIM_KIND_DESC);
+	pKind->SetData((DWORD_PTR)PropPrimKind);
+	// AllowEdit(FALSE) убирает выпадающий список/поле ввода, Enable(FALSE) —
+	// серый цвет строки: пользователь видит значение, но не может его изменить.
+	pKind->AllowEdit(FALSE);
+	pKind->Enable(FALSE);
+	pPrim->AddSubItem(pKind);
+	pPrim->AddSubItem(NewListProperty(
+		GU_PROP_STR_DESIGN_LOCKED,
+		VariantFromBool(prim->IsLocked()),
+		GU_PROP_STR_DESIGN_LOCKED_DESC,
+		PropPrimLocked));
+	m_wndPropGrid.AddProperty(pPrim);
+
+	// --- Геометрия: свой набор строк на каждый вид ---
+	// Границы включительные (как TG_RECT), поэтому ширина = x2 - x1 + 1.
+	CMFCPropertyGridProperty* pGeom = new CMFCPropertyGridProperty(GU_PROP_STR_PRIM_GEOMETRY);
+	if (prim->kind == GuPrim_Circle)
+	{
+		// Центр (x1, y1) + radius; x2/y2 в модели не используются.
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_CENTER_X, (int)prim->x1, PropPrimX));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_CENTER_Y, (int)prim->y1, PropPrimY));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_RADIUS, (int)prim->radius, PropPrimRadius));
+	}
+	else if (prim->kind == GuPrim_Line)
+	{
+		// Оба конца хранятся как есть: наклон и порядок точек произвольные.
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_POINT_X1, (int)prim->x1, PropPrimLineX1));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_POINT_Y1, (int)prim->y1, PropPrimLineY1));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_POINT_X2, (int)prim->x2, PropPrimLineX2));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_PRIM_POINT_Y2, (int)prim->y2, PropPrimLineY2));
+	}
+	else
+	{
+		// Rect: левый верхний угол + размер (правая/нижняя границы производные).
+		const GuRect bounds = prim->GetBoundsRect();
+		pGeom->AddSubItem(AddIntProp(_T("X"), (int)prim->x1, PropPrimX));
+		pGeom->AddSubItem(AddIntProp(_T("Y"), (int)prim->y1, PropPrimY));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_WIDTH, bounds.Width() + 1, PropPrimW));
+		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_HEIGHT, bounds.Height() + 1, PropPrimH));
+	}
+	m_wndPropGrid.AddProperty(pGeom);
+
+	// --- Стиль: у линии нет заливки (FillLine в библиотеке отсутствует) ---
+	CMFCPropertyGridProperty* pStyle = new CMFCPropertyGridProperty(GU_PROP_STR_PRIM_STYLE);
+	const BOOL isLine = (prim->kind == GuPrim_Line);
+	if (!isLine)
+	{
+		pStyle->AddSubItem(NewListProperty(
+			GU_PROP_STR_PRIM_FILL_ON,
+			VariantFromBool((prim->style & GuPrimStyle_Fill) != 0),
+			_T(""),
+			PropPrimFillOn));
+	}
+	// Снять оба флага нельзя: style == 0 — примитив ничего не рисует, и загрузка
+	// .guip отбросила бы запись (GuPrimitiveValidateAndClamp). Отказ — в Apply.
+	pStyle->AddSubItem(NewListProperty(
+		GU_PROP_STR_PRIM_BORDER_ON,
+		VariantFromBool((prim->style & GuPrimStyle_Border) != 0),
+		_T(""),
+		PropPrimBorderOn));
+	if (!isLine)
+	{
+		pStyle->AddSubItem(AddColorProp(
+			GU_PROP_STR_PRIM_FILL_COLOR, prim->colorFill, PropPrimFillColor));
+	}
+	pStyle->AddSubItem(AddColorProp(
+		GU_PROP_STR_PRIM_BORDER_COLOR, prim->colorBorder, PropPrimBorderColor));
+	pStyle->AddSubItem(AddIntProp(
+		GU_PROP_STR_PRIM_BORDER_WIDTH, (int)prim->borderWidth, PropPrimBorderWidth));
+	// Скругление — свойство формы прямоугольника, а не отдельный вид (§5.7).
+	if (prim->kind == GuPrim_Rect)
+	{
+		pStyle->AddSubItem(AddIntProp(
+			GU_PROP_STR_CORNER_RADIUS, (int)prim->radius, PropPrimCornerRadius));
+	}
+	m_wndPropGrid.AddProperty(pStyle);
+}
+
+// Переписать строку числового свойства примитива фактическим значением из
+// модели. Нужно потому, что клэмп/нормализация (GuPrimitiveValidateAndClamp)
+// может подрезать введённое число — панель обязана показывать то, что реально
+// нарисовано, иначе пользователь видит значение, которого нет в модели.
+//
+// pProp — свойство панели, id — его GuPropId. Возвращает TRUE, если значение
+// записано; FALSE — поле не числовое (флаг/цвет), нет выделенного примитива
+// или свойство уже удалено.
+BOOL CGuPropertiesPane::SyncPrimitiveIntProp(CMFCPropertyGridProperty* pProp, GuPropId id)
+{
+	if (pProp == NULL)
+		return FALSE;
+
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (sel < 0)
+		return FALSE;
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+	if (prim == NULL)
+		return FALSE;
+
+	// Ширина/высота — из производного GetBoundsRect(): у Rect правится
+	// только левый верхний угол, правая/нижняя границы вычисляются.
+	int actual = 0;
+	switch (id)
+	{
+	case PropPrimX:
+	case PropPrimLineX1:
+		actual = (int)prim->x1; break;
+	case PropPrimY:
+	case PropPrimLineY1:
+		actual = (int)prim->y1; break;
+	case PropPrimLineX2:
+		actual = (int)prim->x2; break;
+	case PropPrimLineY2:
+		actual = (int)prim->y2; break;
+	case PropPrimW:
+		actual = prim->GetBoundsRect().Width() + 1; break;
+	case PropPrimH:
+		actual = prim->GetBoundsRect().Height() + 1; break;
+	case PropPrimRadius:
+	case PropPrimCornerRadius:
+		actual = (int)prim->radius; break;
+	case PropPrimBorderWidth:
+		actual = (int)prim->borderWidth; break;
+	default:
+		return FALSE;	// флаги, цвета, вид — не числа
+	}
+
+	// ВАЖНО: CMFCPropertyGridProperty::SetValue ассертит при несовпадении типа
+	// варианта с уже сохранённым (afxpropertygridctrl.cpp:590–594:
+	// `ASSERT(FALSE); return;` при m_varValue.vt != varValue.vt). AddIntProp
+	// создаёт значение СТРОКОЙ (VT_BSTR), поэтому писать надо тоже строку:
+	// (_variant_t)int дал бы VT_I4 и «Debug Assertion Failed!». Так же
+	// обновляет геометрию элемента SyncGridGeometryFromElement.
+	CString s;
+	s.Format(_T("%d"), actual);
+	pProp->SetValue((_variant_t)s);
+	return TRUE;
+}
+
+// Применить изменение свойства выделенного примитива фона.
+// pProp — изменённое свойство (его SetData() хранит GuPropId); project —
+// документ, из него берутся активный экран, выделение и размер дисплея.
+// Возвращает TRUE, если значение записано в модель (и документ помечен
+// изменённым); FALSE — свойство не относится к примитиву или правка запрещена.
+BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* pProp,
+	GuProject& project)
+{
+	if (pProp == NULL)
+		return FALSE;
+	const GuPropId id = (GuPropId)pProp->GetData();
+	if (id < PropPrimKind || id > PropPrimLineY2)
+		return FALSE;
+
+	GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (sel < 0)
+		return FALSE;
+	GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+	if (prim == NULL)
+		return FALSE;
+
+	// Вид — только для информации: у готового примитива он не меняется (§5.7).
+	if (id == PropPrimKind)
+		return FALSE;
+	// Зафиксированный примитив: править можно только сам флаг фиксации.
+	if (prim->IsLocked() && id != PropPrimLocked)
+		return FALSE;
+
+	const COleVariant var = pProp->GetValue();
+
+	// Прочитать BOOL из свойства: чекбокс отдаёт VT_BOOL, но список/строка
+	// может прийти числом — трактуем «не ноль» как TRUE.
+	const BOOL flagOn = (var.vt == VT_BOOL)
+		? (var.boolVal != VARIANT_FALSE)
+		: (VariantToInt(var, 0) != 0);
+
+	// Копия до правки: если нормализация отбросит запись (круг не помещается
+	// на дисплее), возвращаем модель к прежнему состоянию.
+	const GuPrimitive before = *prim;
+
+	switch (id)
+	{
+	case PropPrimLocked:
+		if (flagOn)
+			prim->flags |= kGuPrimitiveFlagLocked;
+		else
+			prim->flags &= (UINT8)~kGuPrimitiveFlagLocked;
+		break;
+
+	case PropPrimFillOn:
+	case PropPrimBorderOn:
+	{
+		const UINT8 bit = (id == PropPrimFillOn) ? GuPrimStyle_Fill : GuPrimStyle_Border;
+		const UINT8 oldStyle = prim->style;
+		if (flagOn)
+			prim->style |= bit;
+		else
+			prim->style &= (UINT8)~bit;
+		// Нельзя выключить последний способ рисования: пустой style — запись,
+		// которую не нарисует ни холст, ни МК. Возвращаем флаг в панели назад.
+		if (prim->style == 0)
+		{
+			prim->style = oldStyle;
+			pProp->SetValue(VariantFromBool(!flagOn));
+			return FALSE;
+		}
+		break;
+	}
+
+	case PropPrimFillColor:
+	case PropPrimBorderColor:
+	{
+		// Как у элементов: цвет берём из свойства-цвета, иначе из значения.
+		COLORREF cr = RGB(0, 0, 0);
+		if (pProp->IsKindOf(RUNTIME_CLASS(CMFCPropertyGridColorProperty)))
+			cr = ((CMFCPropertyGridColorProperty*)pProp)->GetColor();
+		else
+			cr = (COLORREF)VariantToInt(var, 0);
+		const UINT32 rgb24 = ((UINT32)GetRValue(cr) << 16) |
+			((UINT32)GetGValue(cr) << 8) | (UINT32)GetBValue(cr);
+		const UINT16 rgb565 = GuRgb565FromColor24(rgb24);
+		if (id == PropPrimFillColor)
+			prim->colorFill = rgb565;
+		else
+			prim->colorBorder = rgb565;
+		break;
+	}
+
+	case PropPrimBorderWidth:
+		prim->borderWidth = (UINT16)max(1, VariantToInt(var, (int)prim->borderWidth));
+		break;
+
+	case PropPrimCornerRadius:
+		prim->radius = (UINT16)max(0, VariantToInt(var, (int)prim->radius));
+		break;
+
+	case PropPrimRadius:
+		prim->radius = (UINT16)max(1, VariantToInt(var, (int)prim->radius));
+		break;
+
+	case PropPrimX:
+	{
+		const int value = VariantToInt(var, (int)prim->x1);
+		if (prim->kind == GuPrim_Rect)
+		{
+			// Прямоугольник: X — это ПЕРЕМЕЩЕНИЕ левого края, а не правка угла.
+			// Если записать только x1, правая граница останется на месте, и при
+			// уходе x1 правее x2 валидация (нормализация left <= right) просто
+			// поменяет углы местами — пользователь увидит, что примитив не
+			// сдвинулся, а изменил ширину. Поэтому ширину сохраняем явно.
+			const int w = prim->GetBoundsRect().Width() + 1;
+			prim->x1 = (INT16)value;
+			prim->x2 = (INT16)(value + w - 1);
+		}
+		else
+		{
+			// Круг: x1 — X центра; радиус и клэмп делает валидация ниже.
+			prim->x1 = (INT16)value;
+		}
+		break;
+	}
+
+	case PropPrimY:
+	{
+		const int value = VariantToInt(var, (int)prim->y1);
+		if (prim->kind == GuPrim_Rect)
+		{
+			// Симметрично X: Y двигает примитив, сохраняя высоту.
+			const int h = prim->GetBoundsRect().Height() + 1;
+			prim->y1 = (INT16)value;
+			prim->y2 = (INT16)(value + h - 1);
+		}
+		else
+		{
+			prim->y1 = (INT16)value;
+		}
+		break;
+	}
+
+	case PropPrimW:
+	{
+		// Ширина включительно: правая граница = левый край + ширина - 1.
+		const int w = max(1, VariantToInt(var, prim->GetBoundsRect().Width() + 1));
+		prim->x2 = (INT16)((int)prim->x1 + w - 1);
+		break;
+	}
+
+	case PropPrimH:
+	{
+		const int h = max(1, VariantToInt(var, prim->GetBoundsRect().Height() + 1));
+		prim->y2 = (INT16)((int)prim->y1 + h - 1);
+		break;
+	}
+
+	case PropPrimLineX1:
+		prim->x1 = (INT16)VariantToInt(var, (int)prim->x1);
+		break;
+
+	case PropPrimLineY1:
+		prim->y1 = (INT16)VariantToInt(var, (int)prim->y1);
+		break;
+
+	case PropPrimLineX2:
+		prim->x2 = (INT16)VariantToInt(var, (int)prim->x2);
+		break;
+
+	case PropPrimLineY2:
+		prim->y2 = (INT16)VariantToInt(var, (int)prim->y2);
+		break;
+
+	default:
+		return FALSE;
+	}
+
+	// Один общий шаг нормализации: у Rect — нормализация углов и клэмп в дисплей,
+	// radius <= min(w, h)/2; у Circle — радиус и центр; у Line — концы, radius = 0
+	// и принудительный Border. Без него в модель могли бы попасть значения,
+	// не переживающие сохранение/загрузку .guip.
+	if (!GuPrimitiveValidateAndClamp(*prim,
+		project.GetDisplayWidth(), project.GetDisplayHeight()))
+	{
+		// Запись невалидна (например, круг не помещается на дисплее) —
+		// откатываем правку, чтобы модель осталась сохранной, и возвращаем
+		// в панель фактическое (прежнее) значение поля.
+		*prim = before;
+		SyncPrimitiveIntProp(pProp, id);
+		return FALSE;
+	}
+
+	// Клэмп мог подрезать введённые числа — показываем в панели фактическое
+	// значение поля (флаги и цвета помощник не трогает).
+	SyncPrimitiveIntProp(pProp, id);
 
 	project.SetModified(TRUE);
 	return TRUE;

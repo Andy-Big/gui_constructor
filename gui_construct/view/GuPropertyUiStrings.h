@@ -91,8 +91,29 @@ enum GuPropUiId
 	GuPropUi_FuncCustomName,		// «Имя функции» (при «Своя»)
 	GuPropUi_FuncCustomNameDesc,
 	GuPropUi_OtherGroup,			// группа «Другое» (button_id, group_id, childscreen)
+	GuPropUi_RepaintOnPress,		// «Перерисовывать при нажатии» (options.repaintonpress)
+	GuPropUi_RepaintOnPressDesc,	// описание флага
 	GuPropUi_ChildScreen,			// «Дочерний экран» (TG_BUTTON::childscreen)
 	GuPropUi_ChildScreenNone,		// пункт «Нет» в списке экранов
+	// Примитивы фона (todo_primitives.md §5.7): вид только для справки,
+	// геометрия и стиль — свой набор строк на каждый вид.
+	GuPropUi_PrimGroup,				// группа «Примитив»
+	GuPropUi_PrimKind,				// «Вид» (только чтение)
+	GuPropUi_PrimKindDesc,			// описание: вид не меняется
+	GuPropUi_PrimGeometry,			// группа «Геометрия»
+	GuPropUi_PrimStyle,				// группа «Стиль»
+	GuPropUi_PrimFillOn,			// флаг «Заливка»
+	GuPropUi_PrimBorderOn,			// флаг «Контур»
+	GuPropUi_PrimFillColor,			// «Цвет заливки»
+	GuPropUi_PrimBorderColor,		// «Цвет контура»
+	GuPropUi_PrimBorderWidth,		// «Толщина контура» / линии
+	GuPropUi_PrimRadius,			// радиус круга, px
+	GuPropUi_PrimCenterX,			// «X центра»
+	GuPropUi_PrimCenterY,			// «Y центра»
+	GuPropUi_PrimPointX1,			// «X1» линии
+	GuPropUi_PrimPointY1,			// «Y1» линии
+	GuPropUi_PrimPointX2,			// «X2» линии
+	GuPropUi_PrimPointY2,			// «Y2» линии
 };
 
 // Вернуть текст подписи; для неизвестного id — пустая строка.
@@ -179,5 +200,26 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_FUNC_CUSTOM_NAME      GuPropUiStr(GuPropUi_FuncCustomName)
 #define GU_PROP_STR_FUNC_CUSTOM_NAME_DESC GuPropUiStr(GuPropUi_FuncCustomNameDesc)
 #define GU_PROP_STR_OTHER_GROUP           GuPropUiStr(GuPropUi_OtherGroup)
+#define GU_PROP_STR_REPAINT_ON_PRESS       GuPropUiStr(GuPropUi_RepaintOnPress)
+#define GU_PROP_STR_REPAINT_ON_PRESS_DESC  GuPropUiStr(GuPropUi_RepaintOnPressDesc)
 #define GU_PROP_STR_CHILD_SCREEN          GuPropUiStr(GuPropUi_ChildScreen)
 #define GU_PROP_STR_CHILD_SCREEN_NONE     GuPropUiStr(GuPropUi_ChildScreenNone)
+
+// Примитивы фона (todo_primitives.md §5.7).
+#define GU_PROP_STR_PRIM_GROUP          GuPropUiStr(GuPropUi_PrimGroup)
+#define GU_PROP_STR_PRIM_KIND           GuPropUiStr(GuPropUi_PrimKind)
+#define GU_PROP_STR_PRIM_KIND_DESC      GuPropUiStr(GuPropUi_PrimKindDesc)
+#define GU_PROP_STR_PRIM_GEOMETRY       GuPropUiStr(GuPropUi_PrimGeometry)
+#define GU_PROP_STR_PRIM_STYLE          GuPropUiStr(GuPropUi_PrimStyle)
+#define GU_PROP_STR_PRIM_FILL_ON        GuPropUiStr(GuPropUi_PrimFillOn)
+#define GU_PROP_STR_PRIM_BORDER_ON      GuPropUiStr(GuPropUi_PrimBorderOn)
+#define GU_PROP_STR_PRIM_FILL_COLOR     GuPropUiStr(GuPropUi_PrimFillColor)
+#define GU_PROP_STR_PRIM_BORDER_COLOR   GuPropUiStr(GuPropUi_PrimBorderColor)
+#define GU_PROP_STR_PRIM_BORDER_WIDTH   GuPropUiStr(GuPropUi_PrimBorderWidth)
+#define GU_PROP_STR_PRIM_RADIUS         GuPropUiStr(GuPropUi_PrimRadius)
+#define GU_PROP_STR_PRIM_CENTER_X       GuPropUiStr(GuPropUi_PrimCenterX)
+#define GU_PROP_STR_PRIM_CENTER_Y       GuPropUiStr(GuPropUi_PrimCenterY)
+#define GU_PROP_STR_PRIM_POINT_X1       GuPropUiStr(GuPropUi_PrimPointX1)
+#define GU_PROP_STR_PRIM_POINT_Y1       GuPropUiStr(GuPropUi_PrimPointY1)
+#define GU_PROP_STR_PRIM_POINT_X2       GuPropUiStr(GuPropUi_PrimPointX2)
+#define GU_PROP_STR_PRIM_POINT_Y2       GuPropUiStr(GuPropUi_PrimPointY2)

@@ -149,6 +149,43 @@ public:
 	// Возвращает TRUE, если порядок элементов действительно изменился.
 	BOOL MoveElement(size_t screenIndex, size_t fromIndex, size_t slotIndex);
 
+	// --- Примитивы фона (.guip v18, todo_primitives.md) ---
+	//
+	// Создание всегда идёт через "центр" в логических пикселях: габарит нового
+	// примитива одинаков для всех видов (kNewPrimitiveSize × kNewPrimitiveSize,
+	// как у нового элемента), а видовая геометрия выводится из этого квадрата.
+	// Цвета — из «Настроек GUI» (btnbackcolor_en / btnbordercolor_en), привязка
+	// к сетке и клэмп к дисплею — те же помощники, что у элементов.
+
+	// Габарит нового примитива по обеим осям, логические px.
+	static const int kNewPrimitiveSize = 20;
+
+	// Собрать примитив вида kind с центром (centerX, centerY): квадрат 20×20,
+	// привязка к сетке (если включена) и клэмп к дисплею, затем видовая
+	// нормализация GuPrimitiveValidateAndClamp. Результат всегда валиден.
+	GuPrimitive MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, int centerY) const;
+	// Вставить примитив на активный экран в позицию insertIndex (в конец, если
+	// insertIndex вне диапазона); примитив становится выделенным, документ —
+	// изменённым. Возвращает индекс или (size_t)-1, если экрана нет или запись
+	// отвергнута валидацией.
+	size_t AddPrimitiveOnActiveScreen(GuPrimitiveKind kind, int centerX, int centerY,
+		size_t insertIndex);
+	// То же для явно заданного экрана; экран становится активным.
+	size_t InsertPrimitiveOnScreen(size_t screenIndex, GuPrimitiveKind kind,
+		int centerX, int centerY, size_t insertIndex);
+	// Дублировать примитив: копия вставляется сразу за исходной (выше в порядке
+	// перекрытия) и становится выделенной. (size_t)-1 — исходной записи нет.
+	size_t DuplicatePrimitive(size_t screenIndex, size_t primitiveIndex);
+	// Удалить примитив; выделение активного экрана корректируется так же, как
+	// при удалении элемента (следующий на месте удалённого или последний).
+	BOOL DeletePrimitive(size_t screenIndex, size_t primitiveIndex);
+	// Удалить выделенный примитив; FALSE — выделен не примитив.
+	BOOL DeleteSelectedPrimitive();
+	// Переместить примитив в позицию вставки slotIndex (порядок = порядок
+	// перекрытия). Индекс выделения пересчитывается, чтобы выделение осталось
+	// на перемещённом объекте.
+	BOOL MovePrimitive(size_t screenIndex, size_t fromIndex, size_t slotIndex);
+
 	// Текущее выделение: вид + индекс одной парой. Два независимых флага
 	// (элемент / настройки GUI) допускали противоречивое состояние «выделены оба»,
 	// а с появлением примитивов фона флагов стало бы три. Индекс относится
@@ -284,6 +321,10 @@ private:
 	// (en/press/dis/act), шрифт (btnfont), радиус углов и толщину границы (btn*).
 	// Аналог инициализации TG_BUTTON из TG_CONFIG при _tgui_*ScreenInit.
 	void ApplyTguiConfigToElement(GuElement& element) const;
+	// Цвета нового примитива фона из TG_CONFIG: заливка — btnbackcolor_en,
+	// контур/линия — btnbordercolor_en. Это дефолты при создании, а не ссылки:
+	// правка «Настроек GUI» на уже созданные примитивы не влияет.
+	void ApplyTguiConfigToPrimitive(GuPrimitive& primitive) const;
 	// После переименования экрана: childscreen по старому имени → новое (все экраны).
 	void SyncChildScreenReferencesAfterRename(const CString& oldName, const CString& newName);
 	// Обновить TG_SCREEN::prevscreen по всем экранам при переименовании экрана.

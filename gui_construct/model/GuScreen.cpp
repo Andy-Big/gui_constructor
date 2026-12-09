@@ -104,6 +104,51 @@ size_t GuScreen::AddPrimitive(const GuPrimitive& prim)
 	return m_primitives.size() - 1;
 }
 
+// Вставить примитив на позицию insertIndex (0..count, то есть как у элементов) и
+// вернуть фактический индекс. Позиция за концом зажимается в конец: команда
+// создания приходит из UI, где индекс уже проверен, но защита не лишняя.
+size_t GuScreen::InsertPrimitiveAt(size_t insertIndex, const GuPrimitive& prim)
+{
+	if (insertIndex > m_primitives.size())
+		insertIndex = m_primitives.size();
+	const ptrdiff_t pos = (ptrdiff_t)insertIndex;
+	m_primitives.insert(m_primitives.begin() + pos, prim);
+	return insertIndex;
+}
+
+// Удалить примитив по индексу; FALSE — такого индекса нет.
+// Индексы записей после удалённой сдвигаются на единицу (как у RemoveElement).
+BOOL GuScreen::RemovePrimitive(size_t index)
+{
+	if (index >= m_primitives.size())
+		return FALSE;
+	m_primitives.erase(m_primitives.begin() + index);
+	return TRUE;
+}
+
+// Переместить примитив на позицию slotIndex (0..count).
+// Алгоритм тот же, что у MoveElementToSlot: после erase целевой индекс
+// уменьшается на единицу, если элемент переезжает вниз. Возвращает новый
+// индекс или (size_t)-1, если порядок не изменился.
+size_t GuScreen::MovePrimitiveToSlot(size_t fromIndex, size_t slotIndex)
+{
+	const size_t count = m_primitives.size();
+	if (fromIndex >= count || slotIndex > count)
+		return (size_t)-1;
+	if (slotIndex == fromIndex || slotIndex == fromIndex + 1)
+		return (size_t)-1;
+
+	size_t toIndex = slotIndex;
+	if (fromIndex < slotIndex)
+		--toIndex;
+
+	// Копия (не ссылка): erase меняет вектор и инвалидирует ссылки.
+	GuPrimitive moved = m_primitives[fromIndex];
+	m_primitives.erase(m_primitives.begin() + fromIndex);
+	m_primitives.insert(m_primitives.begin() + toIndex, moved);
+	return toIndex;
+}
+
 // Проверка и САМОВОССТАНОВЛЕНИЕ согласованности векторов элементов и «Дизайн».
 //
 // Штатно размеры совпадают (InsertElement/RemoveElement/MoveElementToSlot правят

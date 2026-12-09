@@ -534,6 +534,13 @@ static BOOL PutElementV3(GuipImageBuilder& buf, const GuElement& elem, const GuE
 	buf.Put(elem.GetBgImagePressIndex());
 	buf.Put(elem.GetBgImageDisIndex());
 	buf.Put(elem.GetBgImageActIndex());
+
+	// 3b) v19: поведение кнопки (TG_BUTTON::options.repaintonpress). Поле
+	// дописано в конец записи элемента, чтобы не сдвигать более старые блоки.
+	GuipElementBehaviorV19 behavior;
+	memset(&behavior, 0, sizeof(behavior));
+	behavior.repaintOnPress = elem.GetRepaintOnPress() ? 1 : 0;
+	buf.Put(behavior);
 	return TRUE;
 }
 
@@ -715,6 +722,16 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem,
 	{
 		elem.SetCornerRadius(3);
 		elem.SetBorderWidth(1);
+	}
+	// 3b) v19+: поведение кнопки. В v18 и ниже флаг не хранился — остаётся дефолт
+	// редактора из ApplyDefaultStyle (перерисовывать при нажатии), поэтому вид
+	// старых проектов в предпросмотре не меняется.
+	if (formatVersion >= 19)
+	{
+		GuipElementBehaviorV19 behavior;
+		if (file.Read(&behavior, sizeof(behavior)) != sizeof(behavior))
+			return FALSE;
+		elem.SetRepaintOnPress(behavior.repaintOnPress != 0 ? TRUE : FALSE);
 	}
 
 	return TRUE;

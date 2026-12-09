@@ -112,6 +112,17 @@ public:
 	// Добавить примитив в конец списка (он окажется поверх остальных).
 	// Возвращает индекс вставленной записи.
 	size_t AddPrimitive(const GuPrimitive& prim);
+	// Вставить примитив на позицию insertIndex (0..GetPrimitiveCount()).
+	// Позиция вне диапазона зажимается в конец. Возвращает фактический индекс —
+	// по нему вызывающий выделяет созданный объект (как у InsertElement).
+	size_t InsertPrimitiveAt(size_t insertIndex, const GuPrimitive& prim);
+	// Удалить примитив по индексу; FALSE — такого индекса нет.
+	// Индексы записей после удалённой сдвигаются на единицу.
+	BOOL RemovePrimitive(size_t index);
+	// Переместить примитив на позицию вставки slotIndex (0..GetPrimitiveCount()).
+	// Возвращает новый индекс или (size_t)-1, если порядок не изменился
+	// (правила те же, что у MoveElementToSlot).
+	size_t MovePrimitiveToSlot(size_t fromIndex, size_t slotIndex);
 	// Удалить все примитивы (загрузка экрана из .guip).
 	void ClearPrimitives() { m_primitives.clear(); }
 

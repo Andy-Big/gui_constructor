@@ -44,11 +44,27 @@ GuRect GuPrimitive::GetBoundsRect() const
 			(INT16)((int)x1 - r), (INT16)((int)y1 - r),
 			(INT16)((int)x1 + r), (INT16)((int)y1 + r));
 	}
-	// Rect/RoundRect уже нормализованы валидацией; нормализация здесь страхует
-	// от «вывернутой» геометрии и ничего не меняет в штатном случае.
+	// Rect уже нормализован валидацией; нормализация здесь страхует от
+	// «вывернутой» геометрии и ничего не меняет в штатном случае.
 	GuRect rc(x1, y1, x2, y2);
 	GuRectNormalize(rc);
 	return rc;
+}
+
+// Подпись вида для дерева/панели свойств; неизвестный вид — нейтральное «(примитив)».
+LPCTSTR GuPrimitiveKindDisplayName(GuPrimitiveKind kind)
+{
+	switch (kind)
+	{
+	case GuPrim_Rect:
+		return _T("Прямоугольник");
+	case GuPrim_Circle:
+		return _T("Круг");
+	case GuPrim_Line:
+		return _T("Линия");
+	default:
+		return _T("(примитив)");
+	}
 }
 
 // Проверить примитив по инвариантам todo_primitives.md §5.6 и привести его
@@ -77,12 +93,12 @@ BOOL GuPrimitiveValidateAndClamp(GuPrimitive& prim, UINT displayWidth, UINT disp
 	if (prim.style == 0)
 		return FALSE;
 
-	// --- Прямоугольник и скруглённый прямоугольник: углы, идущие в FillRect ---
-	if (prim.kind == GuPrim_Rect || prim.kind == GuPrim_RoundRect)
+	// --- Прямоугольник: углы (radius > 0 — скруглённые) ---
+	if (prim.kind == GuPrim_Rect)
 	{
 		// Нормализация углов и сдвиг внутрь дисплея тем же помощником, что у элементов:
-		// отрицательные координаты на МК уходят в uint16 и рисуют мусор (§5.1), поэтому
-		// кламп делается в модели, а не в кодогене.
+		// координаты за краем нельзя ни выделить, ни перетащить, ни корректно
+		// инвалидировать, поэтому кламп делается в модели (§5.1).
 		GuRect rc(prim.x1, prim.y1, prim.x2, prim.y2);
 		GuRectClampToDisplay(rc, (UINT)w, (UINT)h);
 		prim.x1 = rc.left;
@@ -94,11 +110,10 @@ BOOL GuPrimitiveValidateAndClamp(GuPrimitive& prim, UINT displayWidth, UINT disp
 		const int rh = rc.Height() + 1;	// высота включительно, px
 		const int half = min(rw, rh) / 2;
 
-		// Скругление есть только у RoundRect; у Rect поле обязано быть 0.
-		if (prim.kind == GuPrim_Rect)
-			prim.radius = 0;
-		else
-			prim.radius = (UINT16)ClampInt((int)prim.radius, 0, half);
+		// Скругление — свойство формы, а не отдельный вид: 0 — прямые углы,
+		// radius > 0 — скруглённые (печать идёт RoundRect-функциями, §2.12).
+		// Верхний предел — половина меньшей стороны, иначе углы перекроют друг друга.
+		prim.radius = (UINT16)ClampInt((int)prim.radius, 0, half);
 
 		// Толщина контура действует только при style & Border; при одной заливке
 		// значение хранится как есть (переключение Fill ↔ Fill|Border не теряет

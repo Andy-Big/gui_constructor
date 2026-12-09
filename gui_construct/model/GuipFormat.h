@@ -88,6 +88,10 @@ struct GuipElementAttrsV3
 // v18: после блока v15 «Дизайн» экрана — UINT16 primitiveCount и записи
 //      GuipPrimitiveRecordV18 (примитивы фона, порядок = порядок перекрытия).
 //      Файлы v17 и ниже читаются как «0 примитивов», миграции нет.
+// v19: в конце записи элемента (после 4 индексов фоновых изображений) —
+//      GuipElementBehaviorV19 (options.repaintonpress). Файлы v18 и ниже
+//      читаются как repaintonpress = 1 (дефолт редактора), поэтому вид старых
+//      проектов в предпросмотре не меняется.
 //
 // --- v17: встроенные ресурсы, внешних путей нет (§7.1–7.4) ---
 // Изменения в блоках экрана и элемента:
@@ -139,6 +143,21 @@ struct GuipElementFuncsV11
 	UINT8 call_process;		// _call_process
 	UINT8 call_press;		// _call_press
 	UINT8 call_longpress;	// _call_longpress
+};
+
+#pragma pack(pop)
+
+#pragma pack(push, 1)
+
+// Поведение кнопки (v19) — зеркало TG_BUTTON::options.repaintonpress.
+// 0 — нажатие НЕ перерисовывает кнопку: на МК остаются цвета предыдущего
+//     состояния (press-цвета не видны), так выглядит обнулённый TG_BUTTON;
+// 1 — нажатие перерисовывает кнопку press-цветами (индикация нажатия).
+// Поле записано в конце записи элемента, после 4 индексов фоновых изображений.
+struct GuipElementBehaviorV19
+{
+	UINT8 repaintOnPress;	// 0/1 — options.repaintonpress
+	UINT8 reserved[3];		// резерв, 0 (выравнивание следующих версий)
 };
 
 #pragma pack(pop)
@@ -265,7 +284,7 @@ struct GuipImageRecordV17
 };
 #pragma pack(pop)
 
-static const UINT kGuipFormatVersion = 18;
+static const UINT kGuipFormatVersion = 19;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 // Размер записи примитива фона (v18) — проверяется при чтении, чтобы раскладка

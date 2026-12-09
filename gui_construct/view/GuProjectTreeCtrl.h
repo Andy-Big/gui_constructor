@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "../model/GuTypes.h"
+
 // Тип узла в дереве навигации редактора (не совпадает с prevscreen/childscreen tgui).
 // Под экраном два узла-заголовка слоёв (todo_primitives.md §2.4): «Элементы» и «Фон».
 // Галочка в подписи (☑/☐) показывает активный слой; это НЕ TVS_CHECKBOXES —
@@ -36,10 +38,23 @@ public:
 	void OnElementRemoved(size_t screenIndex, size_t removedElementIndex);
 	void OnElementRenamed(size_t screenIndex, size_t elementIndex);
 
+	// Примитивы фона: вставка/удаление в ветке «Фон» (без DeleteAllItems).
+	void OnPrimitiveAdded(size_t screenIndex, size_t primitiveIndex);
+	void OnPrimitiveRemoved(size_t screenIndex, size_t removedPrimitiveIndex);
+
 	// Обновить представление активного слоя: подписи-галочки веток и серый цвет
 	// пунктов неактивной ветки. Вызывается после смены слоя (клик по заголовку
 	// или загрузка значения из профиля).
 	void RefreshLayerPresentation();
+
+	// Сделать активными экран screenIndex и слой layer.
+	// Нужно перед выбором объекта, принадлежащего слою: узлы обеих веток видны
+	// в дереве всегда, но изменять и выделять объект можно только в его слое.
+	// screenIndex вне диапазона — экран не меняется (только слой).
+	// Возвращает TRUE, если экран или слой действительно сменились; при смене
+	// слоя активный слой сохраняется в профиль приложения (это состояние
+	// инструмента, а не документа).
+	BOOL ActivateScreenAndLayer(size_t screenIndex, GuCanvasLayer layer);
 
 protected:
 	afx_msg void OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult);
@@ -97,6 +112,8 @@ private:
 	void EndElementDrag(BOOL applyDrop);
 	// Перестроить ветку элементов экрана после смены порядка (без полного Rebuild).
 	void RebuildElementBranch(size_t screenIndex);
+	// Перестроить ветку «Фон» (после дублирования/смены порядка примитивов).
+	void RebuildPrimitiveBranch(size_t screenIndex);
 
 	BOOL EnsureConfigRoot();
 	HTREEITEM GetScreenTreeItem(size_t screenIndex) const;
@@ -119,6 +136,9 @@ private:
 	// Обновить подпись ветки и раскрыть её (вызывается после переключения слоя).
 	void UpdateLayerBranchLabels(size_t screenIndex);
 	static CString ElementTreeLabel(const class GuElement* elem);
+	// Подпись примитива: «Прямоугольник 1», «Круг 1», «Линия 1» — номер внутри
+	// вида (пользователю важен «который по счёту круг», а не общий номер).
+	static CString PrimitiveTreeLabel(const class GuScreen* scr, size_t primitiveIndex);
 
 	void SetItemPackedData(HTREEITEM hItem, GuProjectTreeNodeKind kind, size_t screenIndex, int elementIndex);
 

@@ -1,4 +1,8 @@
-﻿// GuLogicalPixelDraw.cpp : превью геометрии элемента в логическом растре дисплея.
+﻿// GuLogicalPixelDraw.cpp : служебные заливки в логическом растре дисплея.
+//
+// Геометрию элемента (сплошная заливка + рамка) рисует порт растеризаторов МК
+// (view/GuPrimRaster.*) — здесь осталась только шахматка «прозрачности» для
+// незагруженного фона-BMP, которой на МК нет.
 
 #include "stdafx.h"
 #include "GuLogicalPixelDraw.h"
@@ -42,6 +46,8 @@ static BOOL PointInRoundRectInclusive(
 }
 
 // Внутренний контур заливки при рамке внутрь (как DrawElementFillAndBorder на GDI).
+// Нужен только шахматке «прозрачности»: сплошную геометрию элемента считает порт
+// растеризаторов МК (view/GuPrimRaster.*) теми же вызовами, что и tgui.
 static void ComputeInnerRoundRect(
 	const GuRect& outer, int cornerRadius, int borderWidth, GuRect& outInner, int& outInnerRadius)
 {

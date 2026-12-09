@@ -155,6 +155,18 @@ void CDesignHostWnd::NotifyElementRemoved(size_t screenIndex, size_t removedElem
 		m_wndProjectTree.OnElementRemoved(screenIndex, removedElementIndex);
 }
 
+void CDesignHostWnd::NotifyPrimitiveAdded(size_t screenIndex, size_t primitiveIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnPrimitiveAdded(screenIndex, primitiveIndex);
+}
+
+void CDesignHostWnd::NotifyPrimitiveRemoved(size_t screenIndex, size_t removedPrimitiveIndex)
+{
+	if (m_wndProjectTree.GetSafeHwnd())
+		m_wndProjectTree.OnPrimitiveRemoved(screenIndex, removedPrimitiveIndex);
+}
+
 void CDesignHostWnd::NotifyElementRenamed(size_t screenIndex, size_t elementIndex)
 {
 	if (m_wndProjectTree.GetSafeHwnd())

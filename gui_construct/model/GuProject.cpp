@@ -670,6 +670,220 @@ BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotInd
 	return TRUE;
 }
 
+// ============================================================================
+// Примитивы фона (.guip v18, todo_primitives.md §2.1, §3 этап 2b)
+// ============================================================================
+
+// Цвета нового примитива из «Настроек GUI» (TG_CONFIG). Берутся цвета
+// состояния Enabled — так же, как элемент по умолчанию получает btn*_en.
+void GuProject::ApplyTguiConfigToPrimitive(GuPrimitive& primitive) const
+{
+	primitive.colorFill = m_tguiConfig.m_btnBackColorEn;	// btnbackcolor_en
+	primitive.colorBorder = m_tguiConfig.m_btnBorderColorEn;	// btnbordercolor_en
+}
+
+// Собрать примитив вида kind с центром (centerX, centerY).
+//
+// Габарит — квадрат kNewPrimitiveSize × kNewPrimitiveSize, как у нового элемента.
+// Порядок: квадрат → привязка к сетке (тем же GuRectSnapMove, что при вставке
+// элемента) → клэмп к дисплею → видовая геометрия → нормализация
+// GuPrimitiveValidateAndClamp. Привязка двигает левый верхний угол, поэтому все
+// виды «съезжают» на сетку одинаково, а не по-разному.
+GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, int centerY) const
+{
+	const int sz = kNewPrimitiveSize;
+	const int half = sz / 2;
+
+	// Квадрат вокруг точки вставки (границы включительные: правая = left + sz - 1).
+	GuRect rc;
+	rc.left = (INT16)(centerX - half);
+	rc.top = (INT16)(centerY - half);
+	rc.right = (INT16)(rc.left + sz - 1);
+	rc.bottom = (INT16)(rc.top + sz - 1);
+
+	// Привязка к сетке — свойство редактора (как у перетаскивания мышью), а не
+	// свойство примитива. Шаг 0/1 не даёт meaningful-линий, поэтому не применяется.
+	if (m_gridSnapEnabled && m_gridSize > 1)
+		GuRectSnapMove(rc, (int)m_gridSize);
+	GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
+
+	GuPrimitive prim;
+	prim.kind = (UINT8)kind;
+	// У линии заливки нет (FillLine в библиотеке не существует), у остальных
+	// видов новый примитив сразу виден: заливка + контур 1 px.
+	prim.style = (kind == GuPrim_Line)
+		? (UINT8)GuPrimStyle_Border
+		: (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
+	prim.flags = 0;
+	prim.reserved = 0;
+	prim.borderWidth = 1;	// толщина контура по умолчанию, px
+	prim.radius = 0;
+	ApplyTguiConfigToPrimitive(prim);
+
+	// Видовая геометрия из общего квадрата.
+	switch (kind)
+	{
+	case GuPrim_Circle:
+	{
+		// Центр квадрата и радиус 10: описанный квадрат круга — 21×21 px.
+		// Значение 1 px разницы с «квадратом 20» некритично, а чётный радиус
+		// (2r+1) не даёт «двух центров» — так же считает библиотека.
+		prim.radius = (UINT16)(sz / 2);
+		prim.x1 = (INT16)(((int)rc.left + (int)rc.right) / 2);
+		prim.y1 = (INT16)(((int)rc.top + (int)rc.bottom) / 2);
+		prim.x2 = 0;
+		prim.y2 = 0;
+		break;
+	}
+	case GuPrim_Line:
+		// Горизонтальный отрезок по средней строке квадрата: длина == ширина квадрата.
+		prim.x1 = rc.left;
+		prim.y1 = (INT16)(((int)rc.top + (int)rc.bottom) / 2);
+		prim.x2 = rc.right;
+		prim.y2 = prim.y1;
+		break;
+	default:
+		// Прямоугольник: углы квадрата как есть (radius = 0 — прямые углы).
+		prim.x1 = rc.left;
+		prim.y1 = rc.top;
+		prim.x2 = rc.right;
+		prim.y2 = rc.bottom;
+		break;
+	}
+
+	// Дисплей мог оказаться меньше квадрата или курсор — у края: нормализация
+	// гарантирует, что в модель попадёт валидная запись (§5.6).
+	GuPrimitiveValidateAndClamp(prim, m_displayWidth, m_displayHeight);
+	return prim;
+}
+
+// Вставить примитив на активный экран. Экран уже активен, но путь идёт через
+// InsertPrimitiveOnScreen — единая точка создания (и для будущего тулбара).
+size_t GuProject::AddPrimitiveOnActiveScreen(GuPrimitiveKind kind, int centerX,
+	int centerY, size_t insertIndex)
+{
+	return InsertPrimitiveOnScreen(m_activeScreenIndex, kind, centerX, centerY, insertIndex);
+}
+
+// Вставить примитив на экран screenIndex. Новый примитив становится выделенным,
+// экран — активным, документ — изменённым (как у InsertElementOnScreen).
+size_t GuProject::InsertPrimitiveOnScreen(size_t screenIndex, GuPrimitiveKind kind,
+	int centerX, int centerY, size_t insertIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return (size_t)-1;
+	if (kind >= GuPrim_KindCount)
+		return (size_t)-1;
+
+	GuPrimitive prim = MakeDefaultPrimitive(kind, centerX, centerY);
+	// Запись, которую нельзя исправить (например дисплей меньше круга), не создаём.
+	if (!GuPrimitiveValidateAndClamp(prim, m_displayWidth, m_displayHeight))
+		return (size_t)-1;
+
+	const size_t index = scr->InsertPrimitiveAt(insertIndex, prim);
+	m_activeScreenIndex = screenIndex;
+	m_selectionKind = GuSelection_Primitive;
+	m_selectionIndex = (int)index;
+	SetModified(TRUE);
+	return index;
+}
+
+// Дублировать примитив: копия вставляется сразу за исходной, то есть выше неё
+// в порядке перекрытия. Выделение переходит на копию (как у DuplicateElement).
+size_t GuProject::DuplicatePrimitive(size_t screenIndex, size_t primitiveIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return (size_t)-1;
+	const GuPrimitive* src = scr->GetPrimitive(primitiveIndex);
+	if (src == NULL)
+		return (size_t)-1;
+
+	GuPrimitive copy = *src;
+	// Копия — новый объект: снимаем фиксацию, иначе её нельзя будет сразу двигать.
+	copy.flags &= (UINT8)~kGuPrimitiveFlagLocked;
+	GuPrimitiveValidateAndClamp(copy, m_displayWidth, m_displayHeight);
+
+	const size_t index = scr->InsertPrimitiveAt(primitiveIndex + 1, copy);
+	m_activeScreenIndex = screenIndex;
+	m_selectionKind = GuSelection_Primitive;
+	m_selectionIndex = (int)index;
+	SetModified(TRUE);
+	return index;
+}
+
+// Удалить примитив; корректировка выделения повторяет DeleteElement:
+// удалённый под выделением заменяется следующим на его месте (или последним),
+// индексы выше удалённого уменьшаются на 1.
+BOOL GuProject::DeletePrimitive(size_t screenIndex, size_t primitiveIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+	if (!scr->RemovePrimitive(primitiveIndex))
+		return FALSE;
+
+	if (screenIndex == m_activeScreenIndex && m_selectionKind == GuSelection_Primitive)
+	{
+		int sel = m_selectionIndex;
+		if (sel > (int)primitiveIndex)
+			--sel;
+		else if (sel == (int)primitiveIndex)
+		{
+			if (scr->GetPrimitiveCount() == 0)
+				sel = -1;
+			else if ((size_t)sel >= scr->GetPrimitiveCount())
+				sel = (int)scr->GetPrimitiveCount() - 1;
+		}
+		m_selectionIndex = sel;
+		if (sel < 0)
+			m_selectionKind = GuSelection_None;
+	}
+	SetModified(TRUE);
+	return TRUE;
+}
+
+// Удалить выделенный примитив активного экрана; FALSE — выделен не примитив.
+BOOL GuProject::DeleteSelectedPrimitive()
+{
+	if (m_selectionKind != GuSelection_Primitive || m_selectionIndex < 0)
+		return FALSE;
+	return DeletePrimitive(m_activeScreenIndex, (size_t)m_selectionIndex);
+}
+
+// Переместить примитив в позицию вставки slotIndex (порядок = порядок
+// перекрытия). Выделение пересчитывается по тем же правилам, что в MoveElement:
+// при удалении из середины индексы выше сдвигаются на -1, при вставке — на +1.
+BOOL GuProject::MovePrimitive(size_t screenIndex, size_t fromIndex, size_t slotIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+
+	const size_t newIndex = scr->MovePrimitiveToSlot(fromIndex, slotIndex);
+	if (newIndex == (size_t)-1)
+		return FALSE;
+
+	if (screenIndex == m_activeScreenIndex && m_selectionKind == GuSelection_Primitive)
+	{
+		size_t sel = (size_t)m_selectionIndex;
+		if (sel == fromIndex)
+			sel = newIndex;		// перемещённый примитив остаётся выделенным
+		else
+		{
+			if (sel > fromIndex)
+				--sel;
+			if (sel >= newIndex)
+				++sel;
+		}
+		m_selectionIndex = (int)sel;
+	}
+
+	SetModified(TRUE);
+	return TRUE;
+}
+
 // Выделить элемент активного экрана; недопустимый индекс трактуется как «нет выделения».
 void GuProject::SetSelectedElementIndex(int index)
 {

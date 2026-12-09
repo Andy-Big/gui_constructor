@@ -53,6 +53,7 @@ private:
 		PropAlignV,				// вертикальное выравнивание текста
 		PropButtonId,			// button_id tgui
 		PropGroupId,			// group_id радиогруппы
+		PropRepaintOnPress,		// options.repaintonpress (перерисовка при нажатии)
 		PropChildScreen,		// childscreen: имя экрана проекта
 		PropTextColorEn,		// цвет текста, Enabled
 		PropTextColorPress,		// цвет текста, Pressed
@@ -83,6 +84,26 @@ private:
 		PropDesignPreviewState,	// «Состояние отображения» (группа «Дизайн», .guip v6+)
 		PropDesignLocked,		// «Зафиксирован» (.guip v6+)
 		PropDesignElementName,	// «Имя» элемента (.guip v7+)
+
+		// Примитивы фона (todo_primitives.md §5.7). Набор строк зависит от вида:
+		// у Rect — углы и radius, у Circle — центр и радиус, у Line — два конца.
+		PropPrimKind = 300,		// вид (только для чтения)
+		PropPrimLocked,			// «Зафиксирован»
+		PropPrimFillOn,			// стиль Fill
+		PropPrimBorderOn,		// стиль Border
+		PropPrimFillColor,		// цвет заливки (RGB565)
+		PropPrimBorderColor,	// цвет контура/линии (RGB565)
+		PropPrimBorderWidth,	// толщина контура/линии, px
+		PropPrimCornerRadius,	// радиус скругления Rect, px
+		PropPrimX,				// Rect: X левого края; Circle: X центра
+		PropPrimY,				// Rect: Y верхнего края; Circle: Y центра
+		PropPrimW,				// Rect: ширина
+		PropPrimH,				// Rect: высота
+		PropPrimRadius,			// Circle: радиус
+		PropPrimLineX1,			// Line: X первого конца
+		PropPrimLineY1,			// Line: Y первого конца
+		PropPrimLineX2,			// Line: X второго конца
+		PropPrimLineY2,			// Line: Y второго конца
 		PropScreenName = 100,	// имя активного экрана
 		PropScreenBackColor,	// цвет фона экрана (RGB565)
 		PropScreenTextColor,	// цвет текста экрана (RGB565)
@@ -131,9 +152,18 @@ private:
 	void RebuildScreenGrid(const GuScreen* scr);
 	// Построить свойства TG_CONFIG (узел «Настройки GUI»).
 	void RebuildProjectConfigGrid(const GuProject& project);
+	// Построить свойства примитива фона: вид (только чтение), фиксация,
+	// геометрия по виду и стиль (todo_primitives.md §5.7).
+	void RebuildPrimitiveGrid(const GuScreen* scr, size_t primitiveIndex);
 	// Применить изменение свойства активного экрана.
 	BOOL ApplyScreenPropertyChange(CMFCPropertyGridProperty* pProp, GuScreen* scr, GuProject& project);
 	BOOL ApplyProjectConfigPropertyChange(CMFCPropertyGridProperty* pProp, GuProject& project);
+	// Применить изменение свойства выделенного примитива фона (активный экран).
+	BOOL ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* pProp, GuProject& project);
+	// Переписать числовое свойство примитива фактическим значением из модели
+	// (после нормализации/клэмпа). FALSE — поле не числовое (флаг, цвет),
+	// его в панели не переписываем.
+	BOOL SyncPrimitiveIntProp(CMFCPropertyGridProperty* pProp, GuPropId id);
 	// Применить изменившееся свойство к модели.
 	// Возвращает TRUE, если изменение принято и нужно перерисовать холст/статус.
 	BOOL ApplyPropertyChange(CMFCPropertyGridProperty* pProp);
