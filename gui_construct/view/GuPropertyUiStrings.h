@@ -95,7 +95,7 @@ enum GuPropUiId
 	GuPropUi_RepaintOnPressDesc,	// описание флага
 	GuPropUi_ChildScreen,			// «Дочерний экран» (TG_BUTTON::childscreen)
 	GuPropUi_ChildScreenNone,		// пункт «Нет» в списке экранов
-	// Примитивы фона (todo_primitives.md §5.7): вид только для справки,
+	// Примитивы фона (plan.md §7.3): вид только для справки,
 	// геометрия и стиль — свой набор строк на каждый вид.
 	GuPropUi_PrimGroup,				// группа «Примитив»
 	GuPropUi_PrimKind,				// «Вид» (только чтение)
@@ -114,6 +114,8 @@ enum GuPropUiId
 	GuPropUi_PrimPointY1,			// «Y1» линии
 	GuPropUi_PrimPointX2,			// «X2» линии
 	GuPropUi_PrimPointY2,			// «Y2» линии
+	GuPropUi_PrimLineColor,			// «Цвет» линии (у линии нет «контура»)
+	GuPropUi_PrimLineWidth,			// «Толщина» линии
 };
 
 // Вернуть текст подписи; для неизвестного id — пустая строка.
@@ -205,7 +207,7 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_CHILD_SCREEN          GuPropUiStr(GuPropUi_ChildScreen)
 #define GU_PROP_STR_CHILD_SCREEN_NONE     GuPropUiStr(GuPropUi_ChildScreenNone)
 
-// Примитивы фона (todo_primitives.md §5.7).
+// Примитивы фона (plan.md §7.3).
 #define GU_PROP_STR_PRIM_GROUP          GuPropUiStr(GuPropUi_PrimGroup)
 #define GU_PROP_STR_PRIM_KIND           GuPropUiStr(GuPropUi_PrimKind)
 #define GU_PROP_STR_PRIM_KIND_DESC      GuPropUiStr(GuPropUi_PrimKindDesc)
@@ -223,3 +225,6 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_PRIM_POINT_Y1       GuPropUiStr(GuPropUi_PrimPointY1)
 #define GU_PROP_STR_PRIM_POINT_X2       GuPropUiStr(GuPropUi_PrimPointX2)
 #define GU_PROP_STR_PRIM_POINT_Y2       GuPropUiStr(GuPropUi_PrimPointY2)
+// У линии нет заливки и «контура»: одна линия, поэтому подписи без слова «контур».
+#define GU_PROP_STR_PRIM_LINE_COLOR     GuPropUiStr(GuPropUi_PrimLineColor)
+#define GU_PROP_STR_PRIM_LINE_WIDTH     GuPropUiStr(GuPropUi_PrimLineWidth)

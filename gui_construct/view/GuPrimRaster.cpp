@@ -1,4 +1,4 @@
-﻿// GuPrimRaster.cpp : 1:1 порт растеризаторов ili9341 (todo_primitives.md §5.4).
+﻿// GuPrimRaster.cpp : 1:1 порт растеризаторов ili9341 (plan.md §7.5.1).
 //
 // Исходник для сверки: D:\Projects\laser_z\PRG\laser_z_v1\src\tft\ili9341.cpp.
 // Порт намеренно повторяет структуру оригинала (включая имена и порядок

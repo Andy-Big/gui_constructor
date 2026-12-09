@@ -97,6 +97,7 @@ GuProjectTreeCtrl::GuProjectTreeCtrl()
 	: m_syncingSelection(FALSE)
 	, m_hConfigRoot(NULL)
 	, m_dragActive(FALSE)
+	, m_dragPrimitive(FALSE)
 	, m_dragScreenIndex(0)
 	, m_dragFromIndex(0)
 	, m_pDragImage(NULL)
@@ -132,7 +133,7 @@ enum GuProjectTreeContextCmd
 	GuTreeCmd_DuplicateElement = 4,	// дублировать элемент ниже узла
 	GuTreeCmd_DeleteScreen = 5,		// удалить экран (с подтверждением)
 	GuTreeCmd_DeleteElement = 6,	// удалить элемент (с подтверждением)
-	// Примитивы фона: три пункта подменю ветки «Фон» (todo_primitives.md §2.10)
+	// Примитивы фона: три пункта подменю ветки «Фон» (plan.md §7.3)
 	// и команды узла-примитива. Вид фиксируется пунктом меню — в панели свойств
 	// сменить его нельзя (§5.7).
 	GuTreeCmd_AddPrimitiveRect = 7,
@@ -174,8 +175,8 @@ CString GuProjectTreeCtrl::ElementTreeLabel(const GuElement* elem)
 }
 
 // Подпись примитива: вид + порядковый номер ВНУТРИ вида («Круг 2» — второй круг
-// экрана, а не второй примитив). Своего имени у примитива нет (todo_primitives.md
-// §2.1): символов в export он не даёт.
+// экрана, а не второй примитив). Своего имени у примитива нет (plan.md
+// §7.3): символов в export он не даёт.
 CString GuProjectTreeCtrl::PrimitiveTreeLabel(const GuScreen* scr, size_t primitiveIndex)
 {
 	const GuPrimitive* prim = (scr != NULL) ? scr->GetPrimitive(primitiveIndex) : NULL;
@@ -272,7 +273,7 @@ HTREEITEM GuProjectTreeCtrl::GetBackgroundBranchItem(size_t screenIndex) const
 HTREEITEM GuProjectTreeCtrl::GetElementTreeItem(size_t screenIndex, size_t elementIndex) const
 {
 	// Элементы — дети ветки «Элементы», а не узла экрана (слои добавлены в
-	// todo_primitives.md §2.4, этап 1).
+	// plan.md §7.3, этап 1).
 	const HTREEITEM hBranch = GetElementBranchItem(screenIndex);
 	if (hBranch == NULL)
 		return NULL;
@@ -403,7 +404,7 @@ void GuProjectTreeCtrl::OnScreenAdded(size_t screenIndex)
 	if (hScr == NULL)
 		return;
 
-	// Два узла-заголовка слоёв (todo_primitives.md §2.4): под экраном сначала
+	// Два узла-заголовка слоёв (plan.md §7.3): под экраном сначала
 	// «Элементы», затем «Фон». Элементы переехали на уровень ниже — в ветку.
 	const BOOL elementsActive =
 		(project.GetActiveLayer() == GuCanvasLayer_Elements);
@@ -826,7 +827,7 @@ void GuProjectTreeCtrl::OnSelchanged(NMHDR* /*pNMHDR*/, LRESULT* pResult)
 	*pResult = 0;
 }
 
-// Серый текст пунктов слоя, который сейчас неактивен (todo_primitives.md §2.4).
+// Серый текст пунктов слоя, который сейчас неактивен (plan.md §7.3).
 // Серыми рисуются и узлы-заголовки веток, и их содержимое: элементы при активном
 // «Фоне», примитивы — при активных «Элементах». Активный слой показывается
 // обычным цветом и «☑» в подписи заголовка, неактивный — серым (COLOR_GRAYTEXT)
@@ -890,18 +891,40 @@ void GuProjectTreeCtrl::OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult)
 	int elementIndex = -1;
 	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex))
 		return;
-	if (kind != GuProjectTree_Element || elementIndex < 0)
-		return;
-	// В слое «Фон» элементы видны, но неактивны (§2.5): перетаскивать их нельзя.
-	if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
-		return;
+	// Что перетаскиваем: элемент слоя «Элементы» или примитив слоя «Фон».
+	// Каждый слой переставляется только внутри себя — порядок отрисовки у них свой
+	// (элементы рисуются поверх примитивов, см. plan.md §7.3).
+	BOOL isPrimitive = FALSE;
+	if (kind == GuProjectTree_Element && elementIndex >= 0)
+	{
+		// В слое «Фон» элементы видны, но неактивны (§2.5): перетаскивать их нельзя.
+		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+			return;
+	}
+	else if (kind == GuProjectTree_Primitive && elementIndex >= 0)
+	{
+		// Примитив переставляется только в активном слое «Фон» — так же строго,
+		// как элемент в слое «Элементы».
+		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Background)
+			return;
+		isPrimitive = TRUE;
+	}
+	else
+	{
+		return;		// корень, экраны, заголовки слоёв — статичные узлы иерархии
+	}
 
-	// Один элемент переставлять некуда — перетаскивание не начинаем.
+	// Один объект переставлять некуда — перетаскивание не начинаем.
 	const GuScreen* scr = GuGetProject().GetScreen(screenIndex);
-	if (scr == NULL || scr->GetElementCount() < 2)
+	if (scr == NULL)
+		return;
+	const size_t objectCount = isPrimitive
+		? scr->GetPrimitiveCount() : scr->GetElementCount();
+	if (objectCount < 2)
 		return;
 
 	m_dragActive = TRUE;
+	m_dragPrimitive = isPrimitive;
 	m_dragScreenIndex = screenIndex;
 	m_dragFromIndex = (size_t)elementIndex;
 	m_dropAllowed = FALSE;
@@ -987,16 +1010,23 @@ BOOL GuProjectTreeCtrl::ComputeDropSlot(
 	int elementIndex = -1;
 	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hTarget), kind, screenIndex, elementIndex))
 		return FALSE;
-	// Переставляем элементы только внутри одного экрана.
+	// Переставляем объекты только внутри одного экрана и только в своём слое.
 	if (screenIndex != m_dragScreenIndex)
 		return FALSE;
 
-	if (kind == GuProjectTree_Element && elementIndex >= 0)
+	// Ожидаемый вид узла-цели: перетаскиваем примитив — узлы «Фон», иначе «Элементы».
+	// Бросок на строку другого слоя запрещён: порядок отрисовки у слоёв независимый.
+	const GuProjectTreeNodeKind objectKind = m_dragPrimitive
+		? GuProjectTree_Primitive : GuProjectTree_Element;
+	const GuProjectTreeNodeKind branchKind = m_dragPrimitive
+		? GuProjectTree_BackgroundBranch : GuProjectTree_ElementsBranch;
+
+	if (kind == objectKind && elementIndex >= 0)
 	{
 		CRect rcItem;
 		if (!GetItemRect(hTarget, &rcItem, TRUE))
 			return FALSE;
-		// Верхняя половина строки — вставка перед элементом, нижняя — после.
+		// Верхняя половина строки — вставка перед объектом, нижняя — после.
 		const BOOL after = point.y > rcItem.CenterPoint().y;
 		slot = (size_t)elementIndex + (after ? 1 : 0);
 		markerItem = hTarget;
@@ -1004,20 +1034,25 @@ BOOL GuProjectTreeCtrl::ComputeDropSlot(
 		return TRUE;
 	}
 
-	// Бросок на заголовок экрана или на узел «Элементы» — в конец списка:
-	// элемент рисуется поверх остальных. Ветка «Фон» и примитивы — другой слой,
-	// бросать туда элементы нельзя.
-	if (kind == GuProjectTree_Screen || kind == GuProjectTree_ElementsBranch)
+	// Бросок на заголовок экрана или на заголовок своего слоя — в конец списка:
+	// объект рисуется поверх остальных своего слоя.
+	if (kind == GuProjectTree_Screen || kind == branchKind)
 	{
 		const GuScreen* scr = GuGetProject().GetScreen(m_dragScreenIndex);
-		if (scr == NULL || scr->GetElementCount() == 0)
+		if (scr == NULL)
 			return FALSE;
-		slot = scr->GetElementCount();
-		markerItem = GetElementTreeItem(m_dragScreenIndex, slot - 1);
+		const size_t count = m_dragPrimitive
+			? scr->GetPrimitiveCount() : scr->GetElementCount();
+		if (count == 0)
+			return FALSE;
+		slot = count;
+		markerItem = m_dragPrimitive
+			? GetPrimitiveTreeItem(m_dragScreenIndex, slot - 1)
+			: GetElementTreeItem(m_dragScreenIndex, slot - 1);
 		markerAfter = TRUE;
 		if (markerItem == NULL)
 			return FALSE;
-		// Если ветка «Элементы» свёрнута, у ребёнка нет прямоугольника: линию
+		// Если ветка слоя свёрнута, у ребёнка нет прямоугольника: линию
 		// рисуем под самим узлом-заголовком, куда бросили (наглядно — «в ветку»).
 		CRect rcChild;
 		if (!GetItemRect(markerItem, &rcChild, TRUE))
@@ -1025,7 +1060,7 @@ BOOL GuProjectTreeCtrl::ComputeDropSlot(
 		return TRUE;
 	}
 
-	return FALSE;	// корень «Настройки GUI», «Фон», примитивы
+	return FALSE;	// корень «Настройки GUI», чужой слой, заголовки экранов
 }
 
 // Обновить состояние вставки под курсором и перерисовать линию, если позиция изменилась.
@@ -1113,23 +1148,31 @@ void GuProjectTreeCtrl::EndElementDrag(BOOL applyDrop)
 	const size_t fromIndex = m_dragFromIndex;
 	const size_t slot = m_dropSlot;
 	const BOOL apply = applyDrop && m_dropAllowed;
+	const BOOL draggingPrimitive = m_dragPrimitive;
 
 	if (::GetCapture() == GetSafeHwnd())
 		ReleaseCapture();
 
 	m_dropAllowed = FALSE;
 	m_dropSlot = 0;
+	m_dragPrimitive = FALSE;
 
 	if (!apply)
 		return;
 
-	// Переставляем элемент в модели; при отсутствии изменений ничего не перерисовываем.
+	// Переставляем объект в модели; при отсутствии изменений ничего не перерисовываем.
 	GuProject& project = GuGetProject();
-	if (!project.MoveElement(screenIndex, fromIndex, slot))
+	const BOOL moved = draggingPrimitive
+		? project.MovePrimitive(screenIndex, fromIndex, slot)
+		: project.MoveElement(screenIndex, fromIndex, slot);
+	if (!moved)
 		return;
 
 	// Порядок узлов в дереве должен совпадать с моделью, затем обновляем холст/свойства.
-	RebuildElementBranch(screenIndex);
+	if (draggingPrimitive)
+		RebuildPrimitiveBranch(screenIndex);
+	else
+		RebuildElementBranch(screenIndex);
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
 		pFrame->RefreshAfterSelectionChange();
@@ -1256,6 +1299,8 @@ void GuProjectTreeCtrl::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 		// экран/корень или элемент уже на краю списка, отдаём её контролу, иначе
 		// перестаёт работать обычная прокрутка списка (fixes.md P2.14).
 		if (MoveSelectedElementByKeyboard(nChar == VK_UP ? -1 : 1))
+			return;
+		if (MoveSelectedPrimitiveByKeyboard(nChar == VK_UP ? -1 : 1))
 			return;
 	}
 
@@ -1387,6 +1432,68 @@ BOOL GuProjectTreeCtrl::MoveSelectedElementByKeyboard(int delta)
 	return TRUE;
 }
 
+// Сдвинуть выделенный примитив по дереву на delta позиций в порядке отрисовки.
+// delta — направление: -1 — на одну строку выше (раньше в списке = ниже на холсте),
+// +1 — на одну строку ниже (позже в списке = поверх остальных примитивов).
+// Возвращает TRUE, если порядок действительно изменился; FALSE — выделен не примитив,
+// примитивов меньше двух, объект уже на краю списка или слой «Фон» не активен.
+BOOL GuProjectTreeCtrl::MoveSelectedPrimitiveByKeyboard(int delta)
+{
+	if (delta == 0)
+		return FALSE;
+
+	// Переставляются только примитивы; заголовки слоёв и экраны — статичные узлы.
+	const HTREEITEM hSel = GetSelectedItem();
+	if (hSel == NULL)
+		return FALSE;
+
+	GuProjectTreeNodeKind kind;
+	size_t screenIndex = 0;
+	int elementIndex = -1;
+	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hSel), kind, screenIndex, elementIndex))
+		return FALSE;
+	if (kind != GuProjectTree_Primitive || elementIndex < 0)
+		return FALSE;
+
+	GuProject& project = GuGetProject();
+	// В неактивном слое примитивы серые и не выбираются кликом, но если узел
+	// остался выделен после переключения слоя — сдвиг не выполняем (строгий режим §2.5).
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return FALSE;
+
+	const GuScreen* scr = project.GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+
+	const size_t count = scr->GetPrimitiveCount();
+	const size_t fromIndex = (size_t)elementIndex;
+
+	// Слот считаем так же, как у элементов (см. GuScreen::MovePrimitiveToSlot):
+	// вверх — место предыдущего примитива, вниз — сразу за следующим.
+	if (delta < 0)
+	{
+		if (fromIndex == 0)
+			return FALSE;
+	}
+	else
+	{
+		if (fromIndex + 1 >= count)
+			return FALSE;
+	}
+	const size_t slotIndex = (delta < 0) ? fromIndex - 1 : fromIndex + 2;
+
+	if (!project.MovePrimitive(screenIndex, fromIndex, slotIndex))
+		return FALSE;
+
+	// Порядок узлов ветки «Фон» приводим к модели, затем обновляем холст,
+	// панель свойств и строку состояния.
+	RebuildPrimitiveBranch(screenIndex);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+	return TRUE;
+}
+
 // Правая кнопка мыши в дереве: выделяем узел под курсором (чтобы подсветка
 // соответствовала объекту, к которому относится меню) и показываем контекстное
 // меню для экрана или элемента. Корень «Настройки GUI» меню не имеет.
@@ -1412,7 +1519,7 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 
 	// Ветка «Элементы» меню не имеет: добавление элемента живёт в меню «Проект»
 	// и в контекстном меню экрана. Ветка «Фон» — единственная точка входа
-	// создания примитивов (todo_primitives.md §2.10).
+	// создания примитивов (plan.md §7.3).
 	if (kind == GuProjectTree_ElementsBranch)
 		return;
 	// В неактивном слое содержимое ветки рисуется серым, но выбор узла объекта
@@ -1436,7 +1543,7 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 		return;
 
 	const GuProject& project = GuGetProject();
-	// В слое «Фон» элементы не создаются (todo_primitives.md §2.5) — пункт «Вставить
+	// В слое «Фон» элементы не создаются (plan.md §7.3) — пункт «Вставить
 	// новый элемент» погашен, как и команда «Проект → Добавить элемент» (Insert).
 	const UINT addElementFlags = (project.GetActiveLayer() == GuCanvasLayer_Elements)
 		? MF_STRING : (MF_STRING | MF_GRAYED);
@@ -1552,7 +1659,7 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	}
 	case GuTreeCmd_InsertElement:
 	{
-		// В слое «Фон» элементы не создаются (todo_primitives.md §2.5): пункт меню
+		// В слое «Фон» элементы не создаются (plan.md §7.3): пункт меню
 		// там погашен, но команда проверяет режим ещё раз — её может вызвать
 		// акселератор или будущий код в обход меню.
 		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)

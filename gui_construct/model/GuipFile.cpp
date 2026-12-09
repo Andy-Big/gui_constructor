@@ -266,7 +266,7 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 // legacyDropped — сюда добавляются ссылки на внешние файлы, потерянные при чтении
 // файла версии ниже v17 (у таких файлов в модели хранились строки путей, а не индексы).
 // displayWidth/displayHeight — размер дисплея проекта: по нему проверяются и
-// прижимаются примитивы фона v18 (инварианты todo_primitives.md §5.6).
+// прижимаются примитивы фона v18 (инварианты plan.md §7.5.4).
 static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& legacyDropped,
 	UINT displayWidth, UINT displayHeight)
 {

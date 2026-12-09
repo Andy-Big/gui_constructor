@@ -467,7 +467,13 @@ void CGuPropertiesPane::SyncGridGeometryFromElement()
 	const GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	if (sel < 0)
+	{
+		// Выделен не элемент — возможно, примитив фона (слои взаимоисключающие).
+		// Тогда после drag/resize нужно переписать его числовые строки, иначе
+		// панель продолжает показывать геометрию из модели до правки.
+		SyncPrimitiveGeometryRows();
 		return;
+	}
 	const GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
 		return;
@@ -496,6 +502,35 @@ void CGuPropertiesPane::SyncGridGeometryFromElement()
 		p->SetValue((_variant_t)s);
 	}
 	SyncGridTextRectFields(elem);
+}
+
+// Переписать в панели все ЧИСЛОВЫЕ строки выделенного примитива фактическими
+// значениями из модели (после перетаскивания/изменения размера на холсте).
+//
+// Состав строк зависит от вида, поэтому перебираются все известные числовые id,
+// а недостающие строки просто не находятся в grid (FindPropertyById → NULL).
+// Значение каждого поля берёт SyncPrimitiveIntProp: он же знает, что ширина/
+// высота — производные GetBoundsRect, а X круга — центр, а не левый край.
+//
+// Возвращаемого значения нет. Вызывать только когда выделен примитив.
+void CGuPropertiesPane::SyncPrimitiveGeometryRows()
+{
+	if (!m_wndPropGrid.GetSafeHwnd())
+		return;
+
+	// PropPrimX/PropPrimLineX1 и т.п. — альтернативные имена одного поля модели
+	// для разных видов: в grid существует только один из пары.
+	static const GuPropId kIntIds[] = {
+		PropPrimX, PropPrimY, PropPrimW, PropPrimH,
+		PropPrimRadius, PropPrimCornerRadius, PropPrimBorderWidth,
+		PropPrimLineX1, PropPrimLineY1, PropPrimLineX2, PropPrimLineY2,
+	};
+	for (int i = 0; i < (int)(sizeof(kIntIds) / sizeof(kIntIds[0])); ++i)
+	{
+		CMFCPropertyGridProperty* p = FindPropertyById(kIntIds[i]);
+		if (p != NULL)
+			SyncPrimitiveIntProp(p, kIntIds[i]);
+	}
 }
 
 CMFCPropertyGridProperty* CGuPropertiesPane::CreateFontListProperty(
@@ -1660,7 +1695,7 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	return TRUE;
 }
 
-// --- Примитивы фона (.guip v18, todo_primitives.md §5.7) ---
+// --- Примитивы фона (.guip v18, plan.md §7.3) ---
 
 // Построить свойства выделенного примитива фона активного экрана.
 // scr — активный экран (примитивы принадлежат только ему); primitiveIndex —
@@ -1725,7 +1760,10 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 	}
 	m_wndPropGrid.AddProperty(pGeom);
 
-	// --- Стиль: у линии нет заливки (FillLine в библиотеке отсутствует) ---
+	// --- Стиль ---
+	// У линии нет ни заливки, ни «контура»: она состоит из одной линии, поэтому
+	// у неё только предметные строки «Цвет» и «Толщина» (без флага Border — он
+	// у линии всегда включён в модели и переключать его пользователю незачем).
 	CMFCPropertyGridProperty* pStyle = new CMFCPropertyGridProperty(GU_PROP_STR_PRIM_STYLE);
 	const BOOL isLine = (prim->kind == GuPrim_Line);
 	if (!isLine)
@@ -1735,23 +1773,27 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 			VariantFromBool((prim->style & GuPrimStyle_Fill) != 0),
 			_T(""),
 			PropPrimFillOn));
-	}
-	// Снять оба флага нельзя: style == 0 — примитив ничего не рисует, и загрузка
-	// .guip отбросила бы запись (GuPrimitiveValidateAndClamp). Отказ — в Apply.
-	pStyle->AddSubItem(NewListProperty(
-		GU_PROP_STR_PRIM_BORDER_ON,
-		VariantFromBool((prim->style & GuPrimStyle_Border) != 0),
-		_T(""),
-		PropPrimBorderOn));
-	if (!isLine)
-	{
+		// Снять оба флага нельзя: style == 0 — примитив ничего не рисует, и загрузка
+		// .guip отбросила бы запись (GuPrimitiveValidateAndClamp). Отказ — в Apply.
+		pStyle->AddSubItem(NewListProperty(
+			GU_PROP_STR_PRIM_BORDER_ON,
+			VariantFromBool((prim->style & GuPrimStyle_Border) != 0),
+			_T(""),
+			PropPrimBorderOn));
 		pStyle->AddSubItem(AddColorProp(
 			GU_PROP_STR_PRIM_FILL_COLOR, prim->colorFill, PropPrimFillColor));
+		pStyle->AddSubItem(AddColorProp(
+			GU_PROP_STR_PRIM_BORDER_COLOR, prim->colorBorder, PropPrimBorderColor));
+		pStyle->AddSubItem(AddIntProp(
+			GU_PROP_STR_PRIM_BORDER_WIDTH, (int)prim->borderWidth, PropPrimBorderWidth));
 	}
-	pStyle->AddSubItem(AddColorProp(
-		GU_PROP_STR_PRIM_BORDER_COLOR, prim->colorBorder, PropPrimBorderColor));
-	pStyle->AddSubItem(AddIntProp(
-		GU_PROP_STR_PRIM_BORDER_WIDTH, (int)prim->borderWidth, PropPrimBorderWidth));
+	else
+	{
+		pStyle->AddSubItem(AddColorProp(
+			GU_PROP_STR_PRIM_LINE_COLOR, prim->colorBorder, PropPrimBorderColor));
+		pStyle->AddSubItem(AddIntProp(
+			GU_PROP_STR_PRIM_LINE_WIDTH, (int)prim->borderWidth, PropPrimBorderWidth));
+	}
 	// Скругление — свойство формы прямоугольника, а не отдельный вид (§5.7).
 	if (prim->kind == GuPrim_Rect)
 	{

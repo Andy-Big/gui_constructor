@@ -7,6 +7,7 @@
 #pragma once
 
 #include "model/GuTypes.h"
+#include "model/GuPrimitive.h"
 #include "view/GuLogicalPixelDraw.h"
 #include "view/GuLogicalSurface.h"
 
@@ -62,7 +63,7 @@ protected:
 	afx_msg UINT OnGetDlgCode();
 	afx_msg void OnProjectAddElement();
 	// Доступность «Проект → Добавить элемент» (и клавиши Insert): команда работает
-	// только в активном слое «Элементы» (todo_primitives.md §2.5).
+	// только в активном слое «Элементы» (plan.md §7.3).
 	afx_msg void OnUpdateProjectAddElement(CCmdUI* pCmdUI);
 	afx_msg void OnProjectAddScreen();
 	afx_msg void OnProjectDeleteScreen();
@@ -115,20 +116,45 @@ private:
 	void DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);
 	// Вывести нарисованные пиксели m_logicalSurface в буфер кадра (device-координаты)
 	// и очистить растр. Область ограничивается клипом dc и видимой частью дисплея.
-	void FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight);
+	// halfBlend == TRUE — пиксели смешиваются с кадром 50/50 (элементы в слое «Фон»
+	// рисуются полупрозрачными, plan.md §7.3); FALSE — обычная запись
+	// (примитивы фона всегда непрозрачны, как на МК).
+	void FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight,
+		BOOL halfBlend);
 	// Заливка и рамка элемента в логическом растре (превью как на TFT).
 	void DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRect& logicalOuter,
 		int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
 		GuLogicalFillPattern fillPattern = GuLogicalFill_Solid) const;
 	// Пунктирная рамка выделения + четыре ручки (lockedFixed — серый стиль).
 	void DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed);
+	// Выделение примитива фона: пунктирная рамка по его габариту + ручки по виду
+	// (Rect/Circle — четыре угловые, Line — две концевые).
+	void DrawPrimitiveSelection(CDC& dc, const GuPrimitive& prim);
 	// Одна квадратная ручка изменения размера с центром (cx, cy) и цветом заливки.
 	void DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const;
 
+	// Максимум прямоугольников, которые объект реально занимает на кадре:
+	// границы, область текста, нарисованные глифы, растянутый фон-BMP.
+	// Объявлено здесь, потому что используется в объявлениях выше по классу.
+	static const int kMaxVisualRects = 4;
+
 	// Индекс элемента под логической точкой (-1 — нет); перебор сверху вниз.
 	int HitTestElement(int lx, int ly) const;
+	// Индекс примитива фона под логической точкой (-1 — нет). Перебор от последнего
+	// (верхнего по z) к первому. Проверка идёт по ФИГУРЕ, а не по GetBoundsRect():
+	// у круга — расстояние до центра, у линии — расстояние до отрезка, у
+	// прямоугольника — попадание в фигуру. Допуск — kHitTolerancePx в DEVICE-
+	// пикселях (пересчитывается в логические по текущему зуму), иначе линию
+	// толщиной 1–2 px мышью не поймать (plan.md §7.3).
+	int HitTestPrimitive(int lx, int ly) const;
+	// Допуск хита в логических пикселях под текущий зум (>= 1).
+	int HitToleranceLogicalPx() const;
 	// Индекс угловой ручки под точкой клиента (-1 — нет).
 	int HitTestResizeHandle(const CPoint& clientPt, const GuRect& logical) const;
+	// Индекс ручки примитива под точкой клиента (-1 — нет). Ручки по видам:
+	// Rect — четыре угловые (как у элемента), Circle — четыре угловые по описанному
+	// квадрату (тяга меняет радиус), Line — две концевые.
+	int HitTestPrimitiveHandle(const CPoint& clientPt, const GuPrimitive& prim) const;
 
 	// Начать перетаскивание/изменение размера элемента.
 	void BeginDrag(DragMode mode, int elementIndex, int cornerIndex, const CPoint& clientPt);
@@ -137,15 +163,50 @@ private:
 	// Завершить перетаскивание и обновить связанные панели.
 	void EndDrag(const CPoint& clientPt);
 
+	// --- Примитивы фона: взаимодействие на холсте (plan.md §7.3) ---
+
+	// Начать перетаскивание/изменение размера примитива. handleIndex: у Rect и
+	// Circle — индекс угла описанного прямоугольника (kCorner*), у Line — индекс
+	// конца (0 — x1/y1, 1 — x2/y2). При DragMove handleIndex не используется.
+	void BeginPrimitiveDrag(DragMode mode, int primitiveIndex, int handleIndex, const CPoint& clientPt);
+	// Пересчитать геометрию перетаскиваемого примитива по позиции курсора.
+	void UpdatePrimitiveDrag(const CPoint& clientPt);
+	// Перетаскивание примитива сейчас активно (нужно для ветвления UpdateDrag/EndDrag).
+	BOOL IsPrimitiveDragActive() const { return m_dragPrimitiveIndex >= 0; }
+
+	// Логические прямоугольники, которые примитив занимает на кадре (TG_RECT
+	// inclusive) — для частичной инвалидации. У линии полоса РАСШИРЯЕТСЯ на
+	// смещение параллельных Брезенхемов (-width/2 .. width-1-width/2) по меньшей
+	// оси разброса, иначе от толстой линии остаются «хвосты».
+	int CollectPrimitiveVisualRects(const GuScreen* scr, int index, GuRect outRects[kMaxVisualRects]);
+	// Перерисовать полосу «было + стало» после правки геометрии примитива.
+	void InvalidatePrimitiveVisualChange(const GuScreen* scr, int index,
+		const GuRect* beforeRects, int beforeCount);
+
+	// Сдвинуть выделенный примитив стрелками клавиатуры (правила те же, что у
+	// элемента: без Shift — ровно dx/dy, с Shift — на линию сетки в сторону
+	// движения). У линии двигаются оба конца, у круга — центр. FALSE — двигать нечего.
+	BOOL NudgeSelectedPrimitive(int dx, int dy, BOOL snapToGrid);
+
+	// Обработка клика левой кнопкой в активном слое «Фон» (ручки выделенного
+	// примитива → попадание в примитив → снятие выделения). Вынесено из
+	// OnLButtonDown, чтобы ветка слоя не раздувала общий обработчик.
+	void OnLButtonDownBackground(CPoint point, int lx, int ly, BOOL inDevice);
+	// Delete на холсте в слое «Фон»: удалить выделенный примитив (без диалога,
+	// как Delete элемента; подтверждение есть только в дереве).
+	void OnCanvasDeletePrimitive();
+
 	int m_zoomPercent;							// текущий масштаб холста, %
 	static const int kZoomMinPercent = 25;		// минимальный масштаб, %
 	static const int kZoomMaxPercent = 800;		// максимальный масштаб, %
 	// Запас device-пикселей для пунктирной рамки выделения и ручек: они рисуются
 	// вокруг границ элемента, поэтому полоса инвалидации расширяется на эту величину.
 	static const int kHandleSizePx = 6;			// размер ручки изменения размера, px
-	// Максимум прямоугольников, которые элемент реально занимает на кадре:
-	// границы элемента, область текста, нарисованные глифы, растянутый фон-BMP.
-	static const int kMaxVisualRects = 4;
+	// Допуск попадания мышью в примитив фона, DEVICE-пиксели (plan.md
+	// §7.3): линию толщиной 1–2 px иначе не поймать — ручки перекрывают её целиком,
+	// а на малом зуме логический пиксель физически мельче. Переводится в логические
+	// пиксели по текущему зуму (HitToleranceLogicalPx).
+	static const int kHitTolerancePx = 5;
 	static const int kPanEdgeMarginPx = 50;		// минимальный зазор до края при пане, px
 	static const int kPanWheelStepPx = 40;		// сдвиг пана за один шаг колеса, px
 
@@ -162,6 +223,12 @@ private:
 	int m_dragElementIndex;		// индекс перетаскиваемого элемента (-1 — нет)
 	int m_dragResizeCorner;		// индекс угла при изменении размера (-1 — нет)
 	GuRect m_dragStartRect;		// геометрия элемента в начале перетаскивания
+	// Примитив фона, который сейчас тянут (-1 — тянем не примитив, а элемент).
+	// Состояние элемента и примитива живёт рядом: одновременно активно только одно
+	// из двух, а хранить общий «вид выделения» в drag-состоянии незачем.
+	int m_dragPrimitiveIndex;
+	int m_dragPrimitiveHandle;	// ручка примитива (индекс угла/конца, -1 — перемещение)
+	GuPrimitive m_dragStartPrim;	// снимок примитива в начале перетаскивания
 	CPoint m_dragStartClient;	// позиция курсора в начале перетаскивания
 	// TRUE — порог сдвига мыши (kDragThresholdPx) пройден, геометрия уже пересчитывается.
 	// FALSE — кнопка нажата, но это ещё не перетаскивание: элемент не двигается и
@@ -179,7 +246,8 @@ private:
 	// Определить, над какой ручкой находится курсор (для формы курсора).
 	void UpdateHoverResizeHandle(CPoint clientPt);
 
-	int      m_hoverResizeCorner;	// угол под курсором (-1 — нет)
+	int      m_hoverResizeCorner;	// угол/ручка под курсором (-1 — нет); для примитива
+									// это индекс его ручки (0..3 — угол, 0..1 — конец линии)
 	HCURSOR  m_hCursorArrow;		// обычная стрелка
 	HCURSOR  m_hCursorNWSE;			// курсор изменения размера NW-SE
 	HCURSOR  m_hCursorNESW;			// курсор изменения размера NE-SW

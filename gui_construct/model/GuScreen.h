@@ -44,7 +44,21 @@ public:
 
 	// funcs._callpaint / _process (режим + имя при GuScreenFunc_Custom).
 	GuScreenFuncKind GetCallPaintKind() const { return m_callPaintKind; }
+	// Задать режим отрисовки. Пока в фоне есть примитивы, режим принудительно
+	// остаётся Custom: декор печатается только собственной функцией экрана
+	// (plan_export.md, «Инвариант декора»).
 	void SetCallPaintKind(GuScreenFuncKind kind);
+	// Производное имя функции отрисовки декора: "_tgui_<Screen>ScreenPaint".
+	// В .guip не хранится как отдельная сущность — это имя и есть custom paint.
+	CString MakeDecorPaintName() const;
+	// Привести _callpaint к инварианту декора:
+	//   * есть примитивы — Custom + MakeDecorPaintName();
+	//   * примитивов нет, а имя совпадает с декорным — Default и пустое имя.
+	// Возвращает TRUE, если была заменена ПОЛЬЗОВАТЕЛЬСКАЯ функция отрисовки
+	// (имя не пустое и не декорное) — вызывающий может предупредить об этом.
+	BOOL SyncDecorPaintInvariant();
+	// TRUE — в фоне экрана есть примитивы (декор требует своей отрисовки).
+	BOOL HasDecor() const { return !m_primitives.empty(); }
 	const CString& GetCustomCallPaintName() const { return m_customCallPaintName; }
 	void SetCustomCallPaintName(const CString& name) { m_customCallPaintName = name; }
 	GuScreenFuncKind GetCallProcessKind() const { return m_callProcessKind; }
@@ -102,7 +116,7 @@ public:
 	//
 	// Отдельный вектор, а не общий список с дискриминатором: иначе затрагивался бы
 	// весь ChildView (hit-test, выделение, drag), дерево и панель свойств
-	// (todo_primitives.md §2.1). Порядок вектора = порядок перекрытия: поздний
+	// (plan.md §7.3). Порядок вектора = порядок перекрытия: поздний
 	// примитив рисуется поверх раннего. Элементы всегда рисуются поверх примитивов.
 
 	size_t GetPrimitiveCount() const { return m_primitives.size(); }
@@ -124,7 +138,8 @@ public:
 	// (правила те же, что у MoveElementToSlot).
 	size_t MovePrimitiveToSlot(size_t fromIndex, size_t slotIndex);
 	// Удалить все примитивы (загрузка экрана из .guip).
-	void ClearPrimitives() { m_primitives.clear(); }
+	// После очистки _callpaint возвращается к «По умолчанию», если был декорным.
+	void ClearPrimitives();
 
 	// --- Группа «Дизайн» (параллельно m_elements, тот же индекс) ---
 

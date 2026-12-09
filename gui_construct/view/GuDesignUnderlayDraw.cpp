@@ -45,8 +45,12 @@ static BOOL g_gdiplusOk = FALSE;
 // Запись кэша подложки: одно изображение с ключом «индекс + ревизия таблицы ресурсов».
 struct UnderlayCacheEntry
 {
-	UINT16    index;			// индекс записи в таблице UNDERLAY
+	UINT16    index;			// индекс записи в таблице UNDERLAY/IMAGE
 	UINT32    revision;			// ревизия таблицы ресурсов на момент декодирования
+	// Домен индекса: FALSE — таблица UNDERLAY, TRUE — таблица IMAGE. У таблиц разные
+	// индексные пространства, поэтому без домена запись «подложка 0» и «картинка 0»
+	// с одной ревизией считались бы одним ресурсом.
+	BOOL      imageDomain;
 	Bitmap*   bitmap;			// декодированное изображение; NULL — загрузка уже провалилась
 	IStream*  stream;			// поток, из которого прочитан bitmap (держать живым, см. LoadBitmapFromBytes)
 	size_t    approxBytes;		// приблизительный объём растра в памяти (w*h*4), для лимита
@@ -98,6 +102,27 @@ struct PreparedUnderlay
 // Единственная подготовленная подложка (см. комментарий к структуре).
 static PreparedUnderlay g_prepared;
 
+// --- Фоновое изображение экрана (plan.md §7.3) ---
+//
+// Подготовленный (масштабированный под текущий зум) растр фона экрана. Одна запись:
+// одновременно виден один экран, а подготовка — разовая работа при смене картинки/
+// ревизии/зума, не в кадре. Ключ — индекс записи IMAGE + ревизия таблицы ресурсов +
+// размер картинки в device-пикселях (натуральный размер × zoom). Домен IMAGE
+// отделяет этот кэш от подложки при поиске декодированного Bitmap.
+struct PreparedBgImage
+{
+	UINT16	 index;			// индекс записи IMAGE
+	UINT32	 revision;		// ревизия таблицы ресурсов
+	int		 width;			// ширина растра картинки в device px (часть ключа)
+	int		 height;		// высота растра картинки в device px
+	HBITMAP	 bitmap;		// 32bpp top-down DIB-секция (непрозрачная картинка МК)
+	HDC		 hdc;			// memory-DC с выбранным bitmap (источник BitBlt)
+	HGDIOBJ	 oldBitmap;		// прежний битмап memory-DC (вернуть при освобождении)
+};
+
+// Единственное подготовленное фоновое изображение (см. комментарий к структуре).
+static PreparedBgImage g_preparedBg = { kGuImageNone, 0, 0, 0, NULL, NULL, NULL };
+
 // Освободить содержимое записи кэша (сама запись остаётся в векторе).
 // Освобождает bitmap и поток; после вызова запись непригодна для отрисовки.
 static void ReleaseEntry(UnderlayCacheEntry& entry)
@@ -146,9 +171,35 @@ static void ReleasePrepared()
 	g_prepared.approxBytes = 0;
 }
 
+// Освободить подготовленное фоновое изображение экрана. Порядок тот же, что у
+// ReleasePrepared: сначала вернуть memory-DC прежний битмап, иначе DeleteObject
+// не удалит выбранный GDI-объект.
+static void ReleasePreparedBg()
+{
+	if (g_preparedBg.hdc != NULL && g_preparedBg.oldBitmap != NULL)
+		::SelectObject(g_preparedBg.hdc, g_preparedBg.oldBitmap);
+	g_preparedBg.oldBitmap = NULL;
+
+	if (g_preparedBg.bitmap != NULL)
+	{
+		::DeleteObject(g_preparedBg.bitmap);
+		g_preparedBg.bitmap = NULL;
+	}
+	if (g_preparedBg.hdc != NULL)
+	{
+		::DeleteDC(g_preparedBg.hdc);
+		g_preparedBg.hdc = NULL;
+	}
+	g_preparedBg.index = kGuImageNone;
+	g_preparedBg.revision = 0;
+	g_preparedBg.width = 0;
+	g_preparedBg.height = 0;
+}
+
 void GuDesignUnderlayClearCache()
 {
 	ReleasePrepared();
+	ReleasePreparedBg();
 	for (size_t i = 0; i < g_underlayCache.size(); ++i)
 		ReleaseEntry(g_underlayCache[i]);
 	g_underlayCache.clear();
@@ -238,12 +289,14 @@ static void TrimCache()
 	}
 }
 
-// Найти в кэше или декодировать подложку по индексу записи.
-// Ключ — «индекс + ревизия таблицы ресурсов»: повторный импорт подложки меняет
-// ревизию и заставляет перечитать байты, а простое переключение экранов — нет.
+// Найти в кэше или декодировать изображение по индексу записи.
+// Ключ — «домен таблицы + индекс + ревизия таблицы ресурсов»: повторный импорт
+// меняет ревизию и заставляет перечитать байты, а простое переключение экранов — нет.
+// imageDomain — FALSE для UNDERLAY, TRUE для IMAGE: индексные пространства разные.
 // Возвращает NULL, если байты не декодируются (это тоже кэшируется по ключу,
 // чтобы не пытаться декодировать битый ресурс каждый кадр).
-static Bitmap* GetCachedBitmap(UINT16 index, const std::vector<BYTE>& bytes, UINT32 revision)
+static Bitmap* GetCachedBitmap(UINT16 index, const std::vector<BYTE>& bytes,
+	UINT32 revision, BOOL imageDomain)
 {
 	if (index == kGuImageNone || bytes.empty())
 		return NULL;
@@ -252,7 +305,8 @@ static Bitmap* GetCachedBitmap(UINT16 index, const std::vector<BYTE>& bytes, UIN
 	for (size_t i = 0; i < g_underlayCache.size(); ++i)
 	{
 		UnderlayCacheEntry& entry = g_underlayCache[i];
-		if (entry.index != index || entry.revision != revision)
+		if (entry.index != index || entry.revision != revision
+			|| entry.imageDomain != imageDomain)
 			continue;
 		entry.lastUseTick = ::GetTickCount64();
 		return entry.bitmap;	// NULL — эту версию ресурса уже пробовали загрузить
@@ -262,6 +316,7 @@ static Bitmap* GetCachedBitmap(UINT16 index, const std::vector<BYTE>& bytes, UIN
 	UnderlayCacheEntry newEntry;
 	newEntry.index = index;
 	newEntry.revision = revision;
+	newEntry.imageDomain = imageDomain;
 	newEntry.lastUseTick = ::GetTickCount64();
 	newEntry.bitmap = LoadBitmapFromBytes(bytes, newEntry.stream, newEntry.approxBytes);
 	g_underlayCache.push_back(newEntry);
@@ -571,7 +626,7 @@ void GuDrawScreenDesignUnderlay(
 		return;
 
 	// Декодированное изображение из кэша по ключу «индекс + ревизия таблицы».
-	Bitmap* bmp = GetCachedBitmap(underlayIndex, bytes, resourcesRevision);
+	Bitmap* bmp = GetCachedBitmap(underlayIndex, bytes, resourcesRevision, FALSE);
 	if (bmp == NULL)
 		return;
 
@@ -603,4 +658,187 @@ void GuDrawScreenDesignUnderlay(
 		deviceRect.left, deviceRect.top, destW, destH,
 		prepared->hdc, 0, 0, prepared->width, prepared->height,
 		bf);
+}
+
+// --- Фоновое изображение экрана: подготовка и вывод (plan.md §7.3) ---
+
+// Собрать подготовленный растр фона экрана: картинка масштабируется под текущий
+// зум канвы (натуральный размер × zoom/100) в 32-битную DIB-секцию.
+//
+// width/height — размер картинки в device-пикселях (уже умноженный на зум).
+// Возвращает TRUE, если g_preparedBg готов к выводу; FALSE — подготовить нельзя
+// (нет памяти или растр слишком велик), тогда вызывающий рисует прямым DrawImage.
+static BOOL BuildPreparedBg(Bitmap* src, UINT16 index, UINT32 revision,
+	int width, int height)
+{
+	ReleasePreparedBg();
+	if (index == kGuImageNone || src == NULL || width <= 0 || height <= 0)
+		return FALSE;
+
+	// Ключ фиксируем ДО попытки: неудачу тоже кэшируем (bitmap == NULL), иначе
+	// при слишком большом растре на каждом кадре снова выделялись бы сотни МБ.
+	g_preparedBg.index = index;
+	g_preparedBg.revision = revision;
+	g_preparedBg.width = width;
+	g_preparedBg.height = height;
+
+	const size_t bytes = (size_t)width * (size_t)height * 4u;
+	if (width > kMaxPreparedUnderlayDimension
+		|| height > kMaxPreparedUnderlayDimension
+		|| bytes > kMaxPreparedUnderlayBytes)
+	{
+		// Тот же предел, что у подложки: это такой же подготовленный растр.
+		return FALSE;
+	}
+
+	BITMAPINFO bmi;
+	memset(&bmi, 0, sizeof(bmi));
+	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	bmi.bmiHeader.biWidth = width;
+	bmi.bmiHeader.biHeight = -height;	// top-down: строка 0 — верхняя
+	bmi.bmiHeader.biPlanes = 1;
+	bmi.bmiHeader.biBitCount = 32;
+	bmi.bmiHeader.biCompression = BI_RGB;
+
+	void* bits = NULL;
+	HBITMAP hbm = ::CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+	if (hbm == NULL || bits == NULL)
+	{
+		if (hbm != NULL)
+			::DeleteObject(hbm);
+		return FALSE;
+	}
+	memset(bits, 0, bytes);
+
+	// GDI+ рисует прямо в пиксели DIB-секции (обёртка Bitmap по внешней памяти).
+	// Фон экрана на МК непрозрачный (RGB565), поэтому 32bpp RGB без альфы.
+	BOOL ok = FALSE;
+	{
+		Bitmap dst(width, height, width * 4, PixelFormat32bppRGB, (BYTE*)bits);
+		const INT srcW = (INT)src->GetWidth();
+		const INT srcH = (INT)src->GetHeight();
+		if (dst.GetLastStatus() == Ok && srcW > 0 && srcH > 0)
+		{
+			Graphics gfx(&dst);
+			// Тот же алгоритм, что у подложки: подготовка не должна менять вид.
+			gfx.SetInterpolationMode(InterpolationModeLowQuality);
+			gfx.SetPixelOffsetMode(PixelOffsetModeHalf);
+			gfx.DrawImage(src, Rect(0, 0, width, height), 0, 0, srcW, srcH, UnitPixel);
+			ok = (dst.GetLastStatus() == Ok);
+		}
+	}
+	if (!ok)
+	{
+		::DeleteObject(hbm);
+		return FALSE;
+	}
+
+	// Memory-DC как источник BitBlt: битмап выбирается один раз, на кадр остаётся
+	// один BitBlt. Порядок возврата oldBitmap важен при освобождении (см. Release).
+	HDC hdcMem = ::CreateCompatibleDC(NULL);
+	if (hdcMem == NULL)
+	{
+		::DeleteObject(hbm);
+		return FALSE;
+	}
+	HGDIOBJ oldBmp = ::SelectObject(hdcMem, hbm);
+	if (oldBmp == NULL || oldBmp == HGDI_ERROR)
+	{
+		::DeleteDC(hdcMem);
+		::DeleteObject(hbm);
+		return FALSE;
+	}
+
+	g_preparedBg.bitmap = hbm;
+	g_preparedBg.hdc = hdcMem;
+	g_preparedBg.oldBitmap = oldBmp;
+	return TRUE;
+}
+
+// Отдать подготовленный растр фона, при необходимости пересобрав его.
+// Ключ — индекс записи IMAGE + ревизия таблицы ресурсов + размер в device-пикселях
+// (натуральный размер × zoom). Совпадение ключа при bitmap == NULL означает «этот
+// вариант уже пробовали и не смогли» — повторять попытку на каждом кадре незачем.
+static const PreparedBgImage* GetPreparedBg(Bitmap* src, UINT16 index,
+	UINT32 revision, int width, int height)
+{
+	const BOOL keyMatches =
+		g_preparedBg.index == index
+		&& g_preparedBg.revision == revision
+		&& g_preparedBg.width == width
+		&& g_preparedBg.height == height;
+
+	if (keyMatches)
+		return (g_preparedBg.bitmap != NULL) ? &g_preparedBg : NULL;
+
+	if (!BuildPreparedBg(src, index, revision, width, height))
+		return NULL;
+	return &g_preparedBg;
+}
+
+// Нарисовать фоновое изображение экрана (TG_SCREEN::bgimage) на холсте.
+//
+// Печать идёт от (0,0) в НАТУРАЛЬНОМ размере (масштабируется только зумом канвы),
+// остаток обрезается краем дисплея — так же, как _tgui_DrawCimgBackground на МК.
+// Подложка «Дизайн» ведёт себя иначе (растягивается под дисплей и полупрозрачна),
+// поэтому это отдельная функция, а не режим подложки.
+//
+// hdc — контекст кадра; deviceRect — прямоугольник дисплея на холсте;
+// imageIndex — индекс записи IMAGE; bytes — её байты; resourcesRevision — ревизия
+// таблицы ресурсов (часть ключа кэша); zoomPercent — масштаб канвы, %.
+void GuDrawScreenBgImage(
+	HDC hdc,
+	const CRect& deviceRect,
+	UINT16 imageIndex,
+	const std::vector<BYTE>& bytes,
+	UINT32 resourcesRevision,
+	int zoomPercent)
+{
+	if (imageIndex == kGuImageNone || bytes.empty() || hdc == NULL)
+		return;
+	if (!g_gdiplusOk || deviceRect.IsRectEmpty())
+		return;
+
+	Bitmap* bmp = GetCachedBitmap(imageIndex, bytes, resourcesRevision, TRUE);
+	if (bmp == NULL)
+		return;
+
+	const INT srcW = (INT)bmp->GetWidth();
+	const INT srcH = (INT)bmp->GetHeight();
+	if (srcW <= 0 || srcH <= 0)
+		return;
+
+	int zoom = zoomPercent;
+	if (zoom < 1)
+		zoom = 1;
+	if (zoom > 800)
+		zoom = 800;
+	const int destW = max(1, MulDiv(srcW, zoom, 100));
+	const int destH = max(1, MulDiv(srcH, zoom, 100));
+
+	const PreparedBgImage* prepared =
+		GetPreparedBg(bmp, imageIndex, resourcesRevision, destW, destH);
+	if (prepared != NULL)
+	{
+		// Обрезаем картинку краем дисплея: за его пределами на холсте серый фон,
+		// и фон экрана туда попадать не должен.
+		const int copyW = min(prepared->width, deviceRect.Width());
+		const int copyH = min(prepared->height, deviceRect.Height());
+		if (copyW > 0 && copyH > 0)
+		{
+			::BitBlt(hdc, deviceRect.left, deviceRect.top, copyW, copyH,
+				prepared->hdc, 0, 0, SRCCOPY);
+		}
+		return;
+	}
+
+	// Запасной путь (растр не помещается в лимит памяти): GDI+ DrawImage с обрезкой
+	// по прямоугольнику дисплея. Используется на очень больших зумах.
+	Graphics gfx(hdc);
+	gfx.SetInterpolationMode(InterpolationModeLowQuality);
+	gfx.SetPixelOffsetMode(PixelOffsetModeHalf);
+	gfx.SetClip(Rect(deviceRect.left, deviceRect.top,
+		deviceRect.Width(), deviceRect.Height()));
+	gfx.DrawImage(bmp, Rect(deviceRect.left, deviceRect.top, destW, destH),
+		0, 0, srcW, srcH, UnitPixel);
 }

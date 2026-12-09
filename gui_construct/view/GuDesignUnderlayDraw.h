@@ -28,6 +28,24 @@ void GuDrawScreenDesignUnderlay(
 	int transparencyPercent,
 	BOOL disabled);
 
+// Фоновое изображение экрана (TG_SCREEN::bgimage, plan.md §7.3) на холсте.
+//
+// Отличие от подложки «Дизайн»: картинка печатается от (0,0) в НАТУРАЛЬНОМ размере
+// (масштабируется только зумом канвы), остаток обрезается краем дисплея — ровно как
+// _tgui_DrawCimgBackground на МК. Подложка же РАСТЯГИВАЕТСЯ под размер дисплея и
+// полупрозрачна; путать эти слои нельзя.
+//
+// imageIndex — индекс записи в таблице IMAGE (kGuImageNone — нет картинки);
+// bytes — её байты (PNG/BMP/JPG как есть); resourcesRevision — ревизия таблицы
+// ресурсов (часть ключа кэша); zoomPercent — масштаб канвы, %.
+void GuDrawScreenBgImage(
+	HDC hdc,
+	const CRect& deviceRect,
+	UINT16 imageIndex,
+	const std::vector<BYTE>& bytes,
+	UINT32 resourcesRevision,
+	int zoomPercent);
+
 // Полностью сбросить кэши подложки: декодированные изображения (по индексу +
 // ревизии таблицы) и единственный подготовленный ARGB-битмап (fixes.md 2.4).
 // Вызывается при закрытии/смене проекта; в обычной работе не нужен — кэши сами

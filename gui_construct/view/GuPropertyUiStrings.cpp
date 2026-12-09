@@ -207,6 +207,12 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("X2");
 	case GuPropUi_PrimPointY2:
 		return _T("Y2");
+	// Линия — это одна линия: заливки и «контура» у неё нет, поэтому подписи
+	// называют сам предмет, а не его часть.
+	case GuPropUi_PrimLineColor:
+		return _T("Цвет");
+	case GuPropUi_PrimLineWidth:
+		return _T("Толщина");
 	default:
 		return _T("");
 	}

@@ -98,7 +98,7 @@ static const UINT16 kGuImageNone = (UINT16)0xFFFF;
 inline BOOL GuImageIsNone(UINT16 index) { return index == kGuImageNone; }
 
 // Активный слой холста конструктора: определяет, кто ловит клики — элементы
-// интерфейса или графические примитивы фона (todo_primitives.md §2.5).
+// интерфейса или графические примитивы фона (plan.md §7.3).
 // Это состояние ИНСТРУМЕНТА, а не данные проекта: хранится в профиле приложения
 // (Settings\ActiveCanvasLayer), в .guip не пишется.
 enum GuCanvasLayer

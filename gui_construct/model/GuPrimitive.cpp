@@ -67,7 +67,7 @@ LPCTSTR GuPrimitiveKindDisplayName(GuPrimitiveKind kind)
 	}
 }
 
-// Проверить примитив по инвариантам todo_primitives.md §5.6 и привести его
+// Проверить примитив по инвариантам plan.md §7.5.4 и привести его
 // к допустимому виду. Возвращает FALSE, если запись нужно отбросить.
 //
 // displayWidth/displayHeight — размер дисплея проекта, px. Размер не меньше 1:

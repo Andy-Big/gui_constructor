@@ -1,7 +1,7 @@
 ﻿// GuPrimRaster.h : растеризаторы примитивов фона — 1:1 порт ili9341.
 //
 // Зачем порт, а не GDI: превью обязано повторять геометрию МК пиксель в пиксель
-// (todo_primitives.md §5.4). GDI/GDI+ дают «ту же фигуру» с другими краями,
+// (plan.md §7.5.1). GDI/GDI+ дают «ту же фигуру» с другими краями,
 // а для фоновой панели разница в 1–2 px видна глазом и обесценивает WYSIWYG.
 //
 // Порт механический: те же имена, тот же порядок заливки, те же смещения
@@ -65,7 +65,7 @@ void GuPrimDrawFillCircle(GuLogicalSurface& surface, int x0, int y0, int r,
 void GuPrimDrawLine(GuLogicalSurface& surface, int x1, int y1, int x2, int y2,
 	int width, COLORREF color);
 
-// Отрисовать примитив по его виду и style (таблица todo_primitives.md §2.12):
+// Отрисовать примитив по его виду и style (таблица plan.md §10.1):
 //   Rect:   radius = 0 → FillRect/DrawRect/DrawFillRect,
 //           radius > 0 → *RoundRect;
 //   Circle: FillCircle/DrawCircle/DrawFillCircle;

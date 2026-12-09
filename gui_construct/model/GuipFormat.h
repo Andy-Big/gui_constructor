@@ -238,8 +238,7 @@ struct GuipScreenDesignV15
 };
 
 // Запись примитива фона экрана (v18). Раскладка 1:1 повторяет GuPrimitive
-// (model/GuPrimitive.h) — 20 байт; смысл полей зависит от kind (см. §2.12
-// todo_primitives.md): Rect/RoundRect — углы, Circle — центр + radius,
+// (model/GuPrimitive.h) — 20 байт; смысл полей зависит от kind (см. plan.md §7.3): Rect/RoundRect — углы, Circle — центр + radius,
 // Line — два конца. Геометрия хранится INT16, поэтому круг и произвольный
 // наклонный отрезок не требуют «ограничивающего прямоугольника» в файле.
 struct GuipPrimitiveRecordV18

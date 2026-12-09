@@ -85,7 +85,7 @@ private:
 		PropDesignLocked,		// «Зафиксирован» (.guip v6+)
 		PropDesignElementName,	// «Имя» элемента (.guip v7+)
 
-		// Примитивы фона (todo_primitives.md §5.7). Набор строк зависит от вида:
+		// Примитивы фона (plan.md §7.3). Набор строк зависит от вида:
 		// у Rect — углы и radius, у Circle — центр и радиус, у Line — два конца.
 		PropPrimKind = 300,		// вид (только для чтения)
 		PropPrimLocked,			// «Зафиксирован»
@@ -153,7 +153,7 @@ private:
 	// Построить свойства TG_CONFIG (узел «Настройки GUI»).
 	void RebuildProjectConfigGrid(const GuProject& project);
 	// Построить свойства примитива фона: вид (только чтение), фиксация,
-	// геометрия по виду и стиль (todo_primitives.md §5.7).
+	// геометрия по виду и стиль (plan.md §7.3).
 	void RebuildPrimitiveGrid(const GuScreen* scr, size_t primitiveIndex);
 	// Применить изменение свойства активного экрана.
 	BOOL ApplyScreenPropertyChange(CMFCPropertyGridProperty* pProp, GuScreen* scr, GuProject& project);
@@ -164,6 +164,9 @@ private:
 	// (после нормализации/клэмпа). FALSE — поле не числовое (флаг, цвет),
 	// его в панели не переписываем.
 	BOOL SyncPrimitiveIntProp(CMFCPropertyGridProperty* pProp, GuPropId id);
+	// Переписать в панели числовые строки выделенного примитива (после drag/resize
+	// на холсте). Состав строк зависит от вида, поэтому перебираются все id.
+	void SyncPrimitiveGeometryRows();
 	// Применить изменившееся свойство к модели.
 	// Возвращает TRUE, если изменение принято и нужно перерисовать холст/статус.
 	BOOL ApplyPropertyChange(CMFCPropertyGridProperty* pProp);

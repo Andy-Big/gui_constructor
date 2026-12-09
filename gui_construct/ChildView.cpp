@@ -25,6 +25,7 @@
 #include "view/GuPrimRaster.h"
 #include "model/GuElementBgBmp.h"
 #include <vector>
+#include <math.h>	// sqrt — расстояние до отрезка в hit-test примитивов
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -54,12 +55,244 @@ static BOOL GuRectSame(const GuRect& a, const GuRect& b)
 		&& a.right == b.right && a.bottom == b.bottom;
 }
 
+// Точка внутри прямоугольника со скруглением r (границы включительные, как TG_RECT).
+// x1..x2/y1..y2 — внешние границы фигуры, r — радиус углов (0 — прямые углы).
+// Возвращает TRUE, если точка попадает в силуэт. Используется hit-test примитивов:
+// у обычного прямоугольника достаточно GuPointInRect, а со скруглением нужно
+// отсечь угловые «вырезы» — иначе клик по пустому углу выделял бы фигуру.
+static BOOL GuPointInRoundRectInclusive(int x, int y, int x1, int y1, int x2, int y2, int r)
+{
+	if (x1 > x2 || y1 > y2)
+		return FALSE;	// вывернутый/пустой прямоугольник (например, сжатый контур)
+	if (x < x1 || x > x2 || y < y1 || y > y2)
+		return FALSE;
+	if (r <= 0)
+		return TRUE;
+
+	// Точка вне угловых квадратов r×r попадает в «средние полосы» — там силуэт
+	// совпадает с прямоугольником, проверять нечего.
+	const BOOL inLeft = (x < x1 + r);
+	const BOOL inRight = (x > x2 - r);
+	const BOOL inTop = (y < y1 + r);
+	const BOOL inBottom = (y > y2 - r);
+	if (!inLeft && !inRight)
+		return TRUE;	// середина по X: строка целиком внутри
+	if (!inTop && !inBottom)
+		return TRUE;	// середина по Y: столбец целиком внутри
+
+	// Оба признака — точка в угловой зоне: сверяем с дугой угла. Центр дуги
+	// совпадает с центром соответствующего углового квадрата r×r.
+	const int ccx = inLeft ? (x1 + r) : (x2 - r);
+	const int ccy = inTop ? (y1 + r) : (y2 - r);
+	const int dx = x - ccx;
+	const int dy = y - ccy;
+	return (dx * dx + dy * dy) <= r * r;
+}
+
+// Расстояние от точки (px, py) до отрезка (x1,y1)-(x2,y2) в логических пикселях.
+// Нужно для hit-test линии: она может быть под любым углом, а ограничивающий
+// прямоугольник слишком «щедр» (клик вдали от диагональной линии её выделял).
+// Двойные координаты — только для вычисления проекции; результат сравнивается
+// с допуском в пикселях.
+static double GuDistanceToSegment(double px, double py,
+	double x1, double y1, double x2, double y2)
+{
+	const double dx = x2 - x1;
+	const double dy = y2 - y1;
+	const double lenSq = dx * dx + dy * dy;
+	double t = 0.0;
+	if (lenSq > 0.0)
+	{
+		// Проекция точки на прямую, ограниченная концами отрезка (t = 0..1).
+		t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+		if (t < 0.0)
+			t = 0.0;
+		else if (t > 1.0)
+			t = 1.0;
+	}
+	const double cx = x1 + t * dx;
+	const double cy = y1 + t * dy;
+	return sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+}
+
+// Попадает ли логическая точка в примитив при допуске tol (логические px).
+// Проверка по ФИГУРЕ, а не по габариту (plan.md §7.3, этап 2c):
+//   * Rect — прямоугольник (со скруглением radius): заливка — вся площадь,
+//     только контур — кромка толщиной borderWidth;
+//   * Circle — расстояние до центра: заливка — <= r, только контур — полоса r-w..r;
+//   * Line — расстояние до отрезка <= w/2 (толщина откладывается перпендикулярно).
+// Допуск tol — «щедрый хит» для тонких линий: он расширяет фигуру наружу и
+// углубляет кромку контура, чтобы клик рядом с линией её ловил.
+static BOOL GuPrimitiveHitTestPoint(const GuPrimitive& prim, int lx, int ly, int tol)
+{
+	const BOOL hasFill = (prim.style & GuPrimStyle_Fill) != 0;
+	const int width = (int)prim.borderWidth;
+
+	switch (prim.kind)
+	{
+	case GuPrim_Circle:
+	{
+		const int dx = lx - (int)prim.x1;
+		const int dy = ly - (int)prim.y1;
+		const double dist = sqrt((double)dx * (double)dx + (double)dy * (double)dy);
+		const double outer = (double)prim.radius + (double)tol;
+		if (hasFill)
+			return dist <= outer;
+		// Только контур: кольцо [r - width, r], расширенное допуском с обеих сторон.
+		const double inner = (double)prim.radius - (double)width - (double)tol;
+		return dist <= outer && dist >= inner;
+	}
+	case GuPrim_Line:
+	{
+		const double dist = GuDistanceToSegment(lx, ly,
+			prim.x1, prim.y1, prim.x2, prim.y2);
+		// Толщина откладывается перпендикулярно отрезку: половина по каждую сторону.
+		return dist <= (double)width / 2.0 + (double)tol;
+	}
+	case GuPrim_Rect:
+	default:
+	{
+		const GuRect rc = prim.GetBoundsRect();
+		const int r = (int)prim.radius;
+		// Внешний силуэт, расширенный допуском: габарит + tol, радиус + tol
+		// (расширение скруглённой фигуры эквивалентно росту радиуса).
+		if (!GuPointInRoundRectInclusive(lx, ly,
+			(int)rc.left - tol, (int)rc.top - tol,
+			(int)rc.right + tol, (int)rc.bottom + tol, r + tol))
+		{
+			return FALSE;
+		}
+		if (hasFill)
+			return TRUE;
+		// Только контур: попадание — кромка между силуэтом и внутренней фигурой.
+		// Внутренность, углублённая на tol, уже не «кромка» — исключаем.
+		const int inset = width + tol;
+		const int innerR = (r > inset) ? (r - inset) : 0;
+		return !GuPointInRoundRectInclusive(lx, ly,
+			(int)rc.left + inset, (int)rc.top + inset,
+			(int)rc.right - inset, (int)rc.bottom - inset, innerR);
+	}
+	}
+}
+
+// Логические точки ручек примитива. Для Rect и Circle — четыре угла описанного
+// прямоугольника (порядок kCornerNW/NE/SW/SE, как у элемента): тяга угла меняет
+// пару границ, у круга — радиус. Для Line — два конца.
+// out — массив не менее 4 точек; возвращает число заполненных (2 или 4).
+static int GuPrimitiveHandlePoints(const GuPrimitive& prim, CPoint out[4])
+{
+	if (prim.kind == GuPrim_Line)
+	{
+		out[0] = CPoint((int)prim.x1, (int)prim.y1);
+		out[1] = CPoint((int)prim.x2, (int)prim.y2);
+		return 2;
+	}
+	const GuRect rc = prim.GetBoundsRect();
+	out[0] = CPoint((int)rc.left, (int)rc.top);
+	out[1] = CPoint((int)rc.right, (int)rc.top);
+	out[2] = CPoint((int)rc.left, (int)rc.bottom);
+	out[3] = CPoint((int)rc.right, (int)rc.bottom);
+	return 4;
+}
+
+// «Угол» для формы курсора по ручке примитива. Для Rect и Circle ручка уже
+// угловая и возвращается как есть. У линии ручки — концы отрезка (0/1), и форма
+// курсора должна отражать НАПРАВЛЕНИЕ отрезка от другого конца: диагональ «\» —
+// NWSE, «/» — NESW. Иначе конец одной и той же линии всегда показывал бы
+// изменение размера по одной диагонали, в том числе когда линия перпендикулярна ей.
+static int GuPrimitiveCursorCorner(const GuPrimitive& prim, int handle)
+{
+	if (prim.kind != GuPrim_Line || handle < 0)
+		return handle;
+
+	const int px = (handle == 0) ? (int)prim.x1 : (int)prim.x2;
+	const int py = (handle == 0) ? (int)prim.y1 : (int)prim.y2;
+	const int ox = (handle == 0) ? (int)prim.x2 : (int)prim.x1;
+	const int oy = (handle == 0) ? (int)prim.y2 : (int)prim.y1;
+	const int dx = px - ox;
+	const int dy = py - oy;
+	// dx * dy >= 0 — конец правее/ниже либо левее/выше другого: диагональ «\».
+	// Возвращаем 0/1 — это значения CChildView::kCornerNW / kCornerNE (свободная
+	// функция не имеет доступа к приватным членам класса, но числа совпадают).
+	return (dx * dy >= 0) ? 0 : 1;
+}
+
+// Габарит, который примитив РЕАЛЬНО занимает на кадре (TG_RECT inclusive).
+// У прямоугольника и круга контур растёт внутрь (§2.12), поэтому хватает
+// GetBoundsRect. Линия исключение: DrawLine рисует пучок параллельных Брезенхемов
+// со смещением -width/2 … width-1-width/2 по МЕНЬШЕЙ оси разброса, то есть растр
+// выходит за габарит. Используется и отрисовкой выделения, и инвалидацией.
+static void GuPrimitiveDrawnBounds(const GuPrimitive& prim, GuRect& bounds)
+{
+	bounds = prim.GetBoundsRect();
+	if (prim.kind != GuPrim_Line)
+		return;
+	const int width = (int)prim.borderWidth;
+	if (width <= 1 || (prim.style & GuPrimStyle_Border) == 0)
+		return;
+
+	// Та же арифметика, что в GuPrimDrawLine: half — в отрицательную сторону,
+	// last — в положительную (для чётной ширины центральной линии нет).
+	const int half = width / 2;
+	const int last = (width - 1) - half;
+	const int dx = abs((int)prim.x2 - (int)prim.x1);
+	const int dy = abs((int)prim.y2 - (int)prim.y1);
+	if (prim.x1 == prim.x2)
+	{
+		// Вертикальная линия: толщина по X.
+		bounds.left = (INT16)((int)bounds.left - half);
+		bounds.right = (INT16)((int)bounds.right + last);
+	}
+	else if (prim.y1 == prim.y2)
+	{
+		// Горизонтальная линия: толщина по Y.
+		bounds.top = (INT16)((int)bounds.top - half);
+		bounds.bottom = (INT16)((int)bounds.bottom + last);
+	}
+	else if (dx >= dy)
+	{
+		bounds.top = (INT16)((int)bounds.top - half);
+		bounds.bottom = (INT16)((int)bounds.bottom + last);
+	}
+	else
+	{
+		bounds.left = (INT16)((int)bounds.left - half);
+		bounds.right = (INT16)((int)bounds.right + last);
+	}
+}
+
+// Совпадают ли два примитива по всем полям (включая стиль и цвета).
+// Нужно, чтобы drag не инвалидировал полосу и не помечал документ изменённым,
+// когда мышь прошла несколько device-пикселей внутри одного логического.
+static BOOL GuPrimitiveSame(const GuPrimitive& a, const GuPrimitive& b)
+{
+	return a.kind == b.kind && a.style == b.style && a.flags == b.flags
+		&& a.borderWidth == b.borderWidth && a.radius == b.radius
+		&& a.colorFill == b.colorFill && a.colorBorder == b.colorBorder
+		&& a.x1 == b.x1 && a.y1 == b.y1 && a.x2 == b.x2 && a.y2 == b.y2;
+}
+
+// Привязать ОДНО значение к ближайшей линии сетки (шаг step > 1), в том числе
+// отрицательное: у привязки концов линии и радиуса круга координаты бывают < 0
+// во время перетаскивания, а деление отрицательных в C++ округляет к нулю и
+// «ближайшая» линия получалась бы неверной (-5 при шаге 10 → 0 вместо -10).
+static int GuSnapValueToGrid(int value, int step)
+{
+	if (step <= 1)
+		return value;
+	if (value >= 0)
+		return ((value + step / 2) / step) * step;
+	return -(((-value) + step / 2) / step) * step;
+}
+
 // Конструктор: стартовый зум 200 %, ничего не тащим, панорама в нуле.
 CChildView::CChildView()
 	: m_zoomPercent(200)
 	, m_dragMode(DragNone)
 	, m_dragElementIndex(-1)
 	, m_dragResizeCorner(-1)
+	, m_dragPrimitiveIndex(-1)
+	, m_dragPrimitiveHandle(-1)
 	, m_dragActivated(FALSE)
 	, m_canvasCursorValid(FALSE)
 	, m_canvasCursorX(0)
@@ -474,6 +707,46 @@ void CChildView::InvalidateElementVisualChange(const GuScreen* scr, int index,
 	InvalidateLogicalBand(band, bandCount);
 }
 
+// Собрать логический прямоугольник, который примитив реально занимает на кадре.
+//
+// Параметры: scr — экран примитива (NULL — ничего не добавляется); index — индекс
+// примитива; outRects — массив не менее kMaxVisualRects элементов.
+// Возвращает число заполненных прямоугольников (0 или 1).
+//
+// Одна полоса, а не набор, как у элемента: у примитива нет ни текста, ни фона-BMP,
+// всё его изображение укладывается в габарит фигуры. У линии габарит расширяется
+// на смещение толщины (GuPrimitiveDrawnBounds) — иначе после перетаскивания
+// от толстого отрезка остаются «хвосты» на прежнем месте.
+int CChildView::CollectPrimitiveVisualRects(const GuScreen* scr, int index, GuRect outRects[kMaxVisualRects])
+{
+	if (scr == NULL || outRects == NULL || index < 0)
+		return 0;
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)index);
+	if (prim == NULL)
+		return 0;
+
+	GuPrimitiveDrawnBounds(*prim, outRects[0]);
+	return 1;
+}
+
+// Перерисовать полосу «было + стало» после правки геометрии примитива.
+// beforeRects/beforeCount — снимок CollectPrimitiveVisualRects ДО правки; после
+// правки прямоугольник собирается заново. Вызывать сразу ПОСЛЕ записи в модель.
+void CChildView::InvalidatePrimitiveVisualChange(const GuScreen* scr, int index,
+	const GuRect* beforeRects, int beforeCount)
+{
+	GuRect afterRects[kMaxVisualRects];
+	const int afterCount = CollectPrimitiveVisualRects(scr, index, afterRects);
+
+	GuRect band[kMaxVisualRects * 2];
+	int bandCount = 0;
+	for (int i = 0; i < beforeCount; ++i)
+		band[bandCount++] = beforeRects[i];
+	for (int i = 0; i < afterCount; ++i)
+		band[bandCount++] = afterRects[i];
+	InvalidateLogicalBand(band, bandCount);
+}
+
 // Регистрация класса окна холста: двойные клики и собственная перерисовка по размеру.
 BOOL CChildView::PreCreateWindow(CREATESTRUCT& cs)
 {
@@ -541,25 +814,53 @@ BOOL CChildView::GetCanvasCursor(int& logicalX, int& logicalY) const
 	return TRUE;
 }
 
-// Определить угол выделенного элемента под курсором (для формы курсора).
-// При активном изменении размера фиксируем угол, за который взялись.
+// Определить угол/ручку выделенного объекта под курсором (для формы курсора).
+// При активном изменении размера фиксируем ручку, за которую взялись.
 void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 {
 	int hot = -1;
 	if (m_dragMode == DragResizeCorner)
-		hot = m_dragResizeCorner;
+	{
+		// Тянем ручку — курсор не должен «перескакивать» на форму другой ручки,
+		// пока кнопка нажата.
+		if (IsPrimitiveDragActive())
+		{
+			const GuScreen* scr = GuGetProject().GetActiveScreen();
+			const GuPrimitive* prim = (scr != NULL)
+				? scr->GetPrimitive((size_t)m_dragPrimitiveIndex) : NULL;
+			hot = (prim != NULL)
+				? GuPrimitiveCursorCorner(*prim, m_dragPrimitiveHandle)
+				: m_dragPrimitiveHandle;
+		}
+		else
+			hot = m_dragResizeCorner;
+	}
 	else
 	{
 		const GuProject& project = GuGetProject();
-		const int sel = project.GetSelectedElementIndex();
 		const GuScreen* scr = project.GetActiveScreen();
-		// В слое «Фон» элементы не имеют ручек (см. OnLButtonDown): курсор не должен
-		// показывать изменение размера для объекта, который не участвует в hit-test.
-		if (project.GetActiveLayer() == GuCanvasLayer_Elements && sel >= 0 && scr != NULL)
+		if (project.GetActiveLayer() == GuCanvasLayer_Elements)
 		{
-			const GuElement* elem = scr->GetElement((size_t)sel);
-			if (elem != NULL && !scr->GetElementDesignLocked((size_t)sel))
-				hot = HitTestResizeHandle(clientPt, elem->GetPosition());
+			const int sel = project.GetSelectedElementIndex();
+			// В слое «Фон» элементы не имеют ручек (см. OnLButtonDown): курсор не
+			// должен показывать изменение размера для неактивного слоя.
+			if (sel >= 0 && scr != NULL)
+			{
+				const GuElement* elem = scr->GetElement((size_t)sel);
+				if (elem != NULL && !scr->GetElementDesignLocked((size_t)sel))
+					hot = HitTestResizeHandle(clientPt, elem->GetPosition());
+			}
+		}
+		else
+		{
+			// Слой «Фон»: ручки выделенного примитива — по его виду.
+			const int sel = project.GetSelectedPrimitiveIndex();
+			if (sel >= 0 && scr != NULL)
+			{
+				const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+				if (prim != NULL && !prim->IsLocked())
+					hot = GuPrimitiveCursorCorner(*prim, HitTestPrimitiveHandle(clientPt, *prim));
+			}
 		}
 	}
 	m_hoverResizeCorner = hot;
@@ -780,6 +1081,59 @@ int CChildView::HitTestResizeHandle(const CPoint& clientPt, const GuRect& logica
 	return -1;
 }
 
+// Допуск попадания мышью в примитив в ЛОГИЧЕСКИХ пикселях под текущий зум.
+// Порог задан в device-пикселях (kHitTolerancePx), потому что ощущаться он должен
+// одинаково при любом масштабе: при 200 % 5 экранных пикселей — 2.5 логических,
+// при 25 % — 20. Минимум 1 логический пиксель: при большом зуме MulDiv даёт 1.
+int CChildView::HitToleranceLogicalPx() const
+{
+	const int tol = MulDiv(kHitTolerancePx, 100, max(1, m_zoomPercent));
+	return max(1, tol);
+}
+
+// Примитив фона под логической точкой; -1 — нет.
+// Перебор от последнего к первому: поздний примитив нарисован выше, он и должен
+// получать клик (порядок вектора = порядок перекрытия, §2.1). При совпадении
+// допусков двух фигур верхний выигрывает — это и есть приоритет по z.
+int CChildView::HitTestPrimitive(int lx, int ly) const
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return -1;
+	const int tol = HitToleranceLogicalPx();
+	for (int i = (int)scr->GetPrimitiveCount() - 1; i >= 0; --i)
+	{
+		const GuPrimitive* prim = scr->GetPrimitive((size_t)i);
+		if (prim == NULL)
+			continue;
+		if (GuPrimitiveHitTestPoint(*prim, lx, ly, tol))
+			return i;
+	}
+	return -1;
+}
+
+// Ручка примитива под точкой клиента; -1 — ни одна.
+// Логические точки ручек переводятся в экранные тем же помощником, что и у
+// элемента (LogicalToDevicePoint), поэтому квадрат kHandleSizePx совпадает с
+// нарисованным. У линии точек две — концевые.
+int CChildView::HitTestPrimitiveHandle(const CPoint& clientPt, const GuPrimitive& prim) const
+{
+	CPoint pts[4];
+	const int count = GuPrimitiveHandlePoints(prim, pts);
+	const int half = kHandleSizePx / 2;
+	for (int i = 0; i < count; ++i)
+	{
+		int dx = 0;
+		int dy = 0;
+		LogicalToDevicePoint(pts[i].x, pts[i].y, dx, dy);
+		CRect handle(dx - half, dy - half, dx - half + kHandleSizePx, dy - half + kHandleSizePx);
+		if (handle.PtInRect(clientPt))
+			return i;
+	}
+	return -1;
+}
+
 // Нарисовать одну квадратную ручку с центром (cx, cy) и заданным цветом заливки.
 void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 {
@@ -878,7 +1232,7 @@ void CChildView::DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits,
 		GuPrimDrawPrimitive(m_logicalSurface, *prim);
 	}
 
-	FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight);
+	FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight, FALSE);
 }
 
 // Нарисовать элементы активного экрана с учётом designPreviewState каждого.
@@ -900,6 +1254,12 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 	const GuScreen* scr = roProject.GetActiveScreen();
 	if (scr == NULL)
 		return;
+
+	// В активном слое «Фон» элементы полупрозрачны — видны примитивы под ними
+	// (plan.md §7.3). Примитивы этот флаг не используют: на МК они
+	// непрозрачны (см. FlushLogicalSurface).
+	const BOOL halfBlendElements =
+		(roProject.GetActiveLayer() == GuCanvasLayer_Background);
 
 	// Растр — ровно размер дисплея проекта; при смене размера пересоздаётся.
 	if (!m_logicalSurface.EnsureSize(
@@ -1021,7 +1381,8 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 			{
 				// GDI-текст рисуется в кадр в device-координатах (как раньше):
 				// сначала выводим все элементы, нарисованные до него.
-				FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight);
+				FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight,
+					halfBlendElements);
 
 				CRect trc;
 				LogicalToDevice(elem->GetTextPosition(), trc);
@@ -1048,7 +1409,8 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 	}
 
 	// Вывести всё, что осталось нарисованным после последнего GDI-текста.
-	FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight);
+	FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight,
+		halfBlendElements);
 }
 
 // Пунктирная рамка выделения и четыре ручки по углам.
@@ -1071,6 +1433,40 @@ void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed)
 	LogicalToDeviceCornerPoints(logical, corners);
 	for (int i = 0; i < 4; ++i)
 		DrawHandle(dc, corners[i][0], corners[i][1], selColor);
+}
+
+// Выделение примитива фона: пунктирная рамка по габариту фигуры и ручки по виду.
+// Рамка строится по GuPrimitiveDrawnBounds — у толстой линии она охватывает весь
+// растр, иначе ручки/рамка «резали» бы линию посередине.
+// Ручки: Rect и Circle — четыре угловые по описанному прямоугольнику, Line — две
+// концевые: четыре угловых квадрата kHandleSizePx перекрыли бы полоску 1–2 px.
+void CChildView::DrawPrimitiveSelection(CDC& dc, const GuPrimitive& prim)
+{
+	GuRect bounds;
+	GuPrimitiveDrawnBounds(prim, bounds);
+
+	CRect rc;
+	LogicalToDevice(bounds, rc);
+
+	// Зафиксированный примитив — серым, как зафиксированный элемент.
+	const COLORREF selColor = prim.IsLocked() ? RGB(110, 110, 110) : RGB(0, 0, 200);
+	CPen penSel(PS_DOT, 1, selColor);
+	CPen* pOldPen = dc.SelectObject(&penSel);
+	CBrush* pNullBrush = CBrush::FromHandle((HBRUSH)GetStockObject(NULL_BRUSH));
+	CBrush* pOldBrush = dc.SelectObject(pNullBrush);
+	dc.Rectangle(&rc);
+	dc.SelectObject(pOldBrush);
+	dc.SelectObject(pOldPen);
+
+	CPoint pts[4];
+	const int count = GuPrimitiveHandlePoints(prim, pts);
+	for (int i = 0; i < count; ++i)
+	{
+		int dx = 0;
+		int dy = 0;
+		LogicalToDevicePoint(pts[i].x, pts[i].y, dx, dy);
+		DrawHandle(dc, dx, dy, selColor);
+	}
 }
 
 // Полная отрисовка холста: серый фон, дисплей, примитивы фона, подложка «Дизайн»,
@@ -1102,8 +1498,29 @@ void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, i
 		displayFill = GuRgb565ToColorRef(scr->GetBackColor());
 	dc.FillSolidRect(&device, displayFill);
 
+	// Фоновое изображение экрана — часть фона и первый слой после backcolor.
+	// Рисуется как _tgui_DrawCimgBackground на МК (plan.md §7.3):
+	// от (0,0) в НАТУРАЛЬНОМ размере (масштабируется только зум канвы), остаток
+	// обрезается краем дисплея. Подложка «Дизайн» ведёт себя иначе — она
+	// растягивается под размер дисплея, путать эти два слоя нельзя.
+	if (scr != NULL)
+	{
+		const UINT16 bgImageIndex = scr->GetBgImageIndex();
+		const GuImageResource* pBgImage = project.GetResources().GetImage(bgImageIndex);
+		if (pBgImage != NULL)
+		{
+			GuDrawScreenBgImage(
+				dc.GetSafeHdc(),
+				device,
+				bgImageIndex,
+				pBgImage->m_bytes,
+				project.GetResourcesRevision(),
+				m_zoomPercent);
+		}
+	}
+
 	// Примитивы фона — часть фона экрана (как фоновое изображение): рисуются в
-	// логический растр и выводятся в кадр первыми (todo_primitives.md §2.3).
+	// логический растр и выводятся в кадр первыми (plan.md §7.3).
 	DrawPrimitives(dc, device, targetBits, targetWidth, targetHeight);
 
 	// Подложка «Дизайн» — редакторский слой для сверки: это макет экрана целиком,
@@ -1160,13 +1577,22 @@ void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, i
 	// Элементы в логическом растре и вывод растра в кадр (device-координаты).
 	DrawElements(dc, device, targetBits, targetWidth, targetHeight);
 
-	// Выделение рисуем последним, поверх всех элементов.
+	// Выделение рисуем последним, поверх всех элементов. В модели выделен либо
+	// элемент, либо примитив фона (смена слоя снимает выделение), поэтому ветки
+	// взаимоисключающие.
 	const int sel = project.GetSelectedElementIndex();
 	if (sel >= 0 && scr != NULL)
 	{
 		const GuElement* elem = scr->GetElement((size_t)sel);
 		if (elem != NULL)
 			DrawSelection(dc, elem->GetPosition(), scr->GetElementDesignLocked((size_t)sel));
+	}
+	const int primSel = project.GetSelectedPrimitiveIndex();
+	if (primSel >= 0 && scr != NULL)
+	{
+		const GuPrimitive* prim = scr->GetPrimitive((size_t)primSel);
+		if (prim != NULL)
+			DrawPrimitiveSelection(dc, *prim);
 	}
 
 	// Рамка дисплея — тёмная линия в 2 px.
@@ -1207,7 +1633,8 @@ static void GuBuildPixelMap(std::vector<int>& out, int count, int origin, int zo
 // Пишутся только пиксели с alpha != 0. Область ограничивается клипом dc
 // (частичная инвалидация) и видимой частью дисплея, поэтому раскрывается
 // не весь растр, а только нужные строки/столбцы.
-void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight)
+void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight,
+	BOOL halfBlend)
 {
 	const int lcdW = m_logicalSurface.GetWidth();
 	const int lcdH = m_logicalSurface.GetHeight();
@@ -1234,6 +1661,17 @@ void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* target
 	std::vector<int> yMap;
 	GuBuildPixelMap(xMap, lcdW, device.left, zoom);
 	GuBuildPixelMap(yMap, lcdH, device.top, zoom);
+
+	// В активном слое «Фон» элементы рисуются полупрозрачными (≈50 %), чтобы был
+	// виден фон под ними (plan.md §7.3). Смешиваем с пикселем, который
+	// УЖЕ лежит в кадре, а не с backcolor: под элементом могут быть примитивы и
+	// подложка. Растр после вывода очищается, поэтому затемнение применяется ровно
+	// один раз на пиксель, хотя FlushLogicalSurface вызывается из кадра несколько раз.
+	// Примитивы фона через этот же путь НЕ затемняются (halfBlend = FALSE у их
+	// вызова): на МК они непрозрачны, полупрозрачность — признак неактивного слоя.
+	// GDI-фолбэк текста (нет шрифта/индекса) затемнением не покрыт — он рисуется
+	// напрямую в кадр; расхождение мелкое и только в редком случае.
+	const BOOL blendElements = halfBlend;
 
 	// Диапазон логических пикселей, пересекающих видимую часть. Границы таблицы
 	// монотонны, поэтому достаточно отбросить пустые блоки по краям.
@@ -1280,8 +1718,20 @@ void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* target
 			for (int dy = dy0; dy < dy1; ++dy)
 			{
 				DWORD* dst = targetBits + (size_t)dy * (size_t)targetWidth + (size_t)dx0;
-				for (int i = 0; i < w; ++i)
-					dst[i] = rgb;
+				if (!blendElements)
+				{
+					for (int i = 0; i < w; ++i)
+						dst[i] = rgb;
+				}
+				else
+				{
+					// Half-and-half без деления: (dst + src) >> 1 по каналам.
+					for (int i = 0; i < w; ++i)
+					{
+						const DWORD old = dst[i] & 0x00FFFFFFu;
+						dst[i] = ((rgb >> 1) & 0x007F7F7Fu) + ((old >> 1) & 0x007F7F7Fu);
+					}
+				}
 			}
 		}
 	}
@@ -1445,6 +1895,10 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 	m_dragMode = mode;
 	m_dragElementIndex = elementIndex;
 	m_dragResizeCorner = cornerIndex;
+	// Одновременно тянется только один объект: примитивы и элементы живут в разных
+	// слоях, поэтому ветки состояния взаимоисключающие.
+	m_dragPrimitiveIndex = -1;
+	m_dragPrimitiveHandle = -1;
 	m_dragStartClient = clientPt;
 	// Перетаскивание ещё НЕ началось: сначала мышь должна пройти kDragThresholdPx
 	// (см. UpdateDrag). Иначе достаточно одного WM_MOUSEMOVE — и элемент с
@@ -1467,11 +1921,13 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 // ограничение якорем и минимальным размером (без нормализации, см. ветку ниже).
 void CChildView::UpdateDrag(const CPoint& clientPt)
 {
-	if (m_dragMode == DragNone || m_dragElementIndex < 0)
+	if (m_dragMode == DragNone)
+		return;
+	if (!IsPrimitiveDragActive() && m_dragElementIndex < 0)
 		return;
 
 	// Порог активации: пока курсор не ушёл от точки нажатия на kDragThresholdPx,
-	// это всё ещё клик/выделение, а не перетаскивание — геометрию элемента не
+	// это всё ещё клик/выделение, а не перетаскивание — геометрию объекта не
 	// трогаем вовсе (в том числе не привязываем к сетке). Проверяется по каждой
 	// оси отдельно, в физических пикселях клиента: при zoom 25 % два экранных
 	// пикселя — меньше одного логического, поэтому порог в логических пикселях
@@ -1483,6 +1939,14 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 		if (max(abs(devDx), abs(devDy)) < kDragThresholdPx)
 			return;
 		m_dragActivated = TRUE;
+	}
+
+	// Примитивы фона считаются своей функцией: у них нет текста/фона-BMP, зато
+	// геометрия зависит от вида (круг хранит центр и радиус, линия — два конца).
+	if (IsPrimitiveDragActive())
+	{
+		UpdatePrimitiveDrag(clientPt);
+		return;
 	}
 
 	GuProject& project = GuGetProject();
@@ -1648,6 +2112,279 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	}
 }
 
+// Начать перетаскивание/изменение размера примитива фона.
+// mode — DragMove или DragResizeCorner; primitiveIndex — индекс в активном экране;
+// handleIndex — индекс ручки (у Rect/Circle угол, у Line конец), -1 при перемещении;
+// clientPt — точка нажатия в клиентских координатах.
+// Зафиксированный примитив не тянется: захват мыши не ставится, drag не активен.
+void CChildView::BeginPrimitiveDrag(DragMode mode, int primitiveIndex, int handleIndex,
+	const CPoint& clientPt)
+{
+	m_dragMode = mode;
+	m_dragPrimitiveIndex = primitiveIndex;
+	m_dragPrimitiveHandle = handleIndex;
+	// Снимаем состояние элемента: одновременно активно только одно перетаскивание.
+	m_dragElementIndex = -1;
+	m_dragResizeCorner = -1;
+	m_dragStartClient = clientPt;
+	// Порог сдвига тот же, что у элемента: клик-выделение не «прыгает» на сетку.
+	m_dragActivated = FALSE;
+
+	GuScreen* scr = GuGetProject().GetActiveScreen();
+	if (scr == NULL)
+		return;
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)primitiveIndex);
+	if (prim == NULL || prim->IsLocked())
+		return;
+	// Снимок на начало: перемещения считаются от него, поэтому ошибка округления
+	// не накапливается, а уменьшение прямоугольника не «съедает» скругление.
+	m_dragStartPrim = *prim;
+	SetCapture();
+}
+
+// Пересчитать геометрию перетаскиваемого примитива.
+//
+// Перемещение — общий для всех видов путь: привязываем габарит к сетке, клэмпим
+// его к дисплею и переносим полученный сдвиг на геометрию фигуры. Так размер
+// сохраняется у всех видов, а у линии двигаются оба конца одинаково.
+// Изменение размера зависит от вида:
+//   * Rect — как у элемента: якорный угол неподвижен, подвижные границы не
+//     переходят его, минимум 1 px;
+//   * Circle — радиус по расстоянию Чебышёва от центра до курсора;
+//   * Line — двигается выбранный конец, второй остаётся (меняется длина/наклон).
+void CChildView::UpdatePrimitiveDrag(const CPoint& clientPt)
+{
+	GuProject& project = GuGetProject();
+	GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return;
+	GuPrimitive* prim = scr->GetPrimitive((size_t)m_dragPrimitiveIndex);
+	if (prim == NULL)
+		return;
+
+	// Габарит ДО правки — для частичной инвалидации (у линии он уже расширен
+	// на толщину, см. CollectPrimitiveVisualRects).
+	GuRect beforeRects[kMaxVisualRects];
+	const int beforeCount = CollectPrimitiveVisualRects(scr, m_dragPrimitiveIndex, beforeRects);
+
+	// Стартовая точка в логических координатах; она всегда на примитиве, поэтому
+	// ClientToLogical не может отказать (страховка на смену экрана/зума).
+	int startLx = 0;
+	int startLy = 0;
+	if (!ClientToLogical(m_dragStartClient, startLx, startLy))
+		return;
+
+	// Текущую точку считаем без проверки границ дисплея: объект можно «дотянуть»
+	// до края, а дальше его остановит клэмп/валидация.
+	CRect device;
+	GetDeviceRect(device);
+	const int curLx = MulDiv(clientPt.x - device.left, 100, m_zoomPercent);
+	const int curLy = MulDiv(clientPt.y - device.top, 100, m_zoomPercent);
+	const int dx = curLx - startLx;
+	const int dy = curLy - startLy;
+
+	const int maxX = (int)project.GetDisplayWidth() - 1;
+	const int maxY = (int)project.GetDisplayHeight() - 1;
+	const int gridStep = (int)project.GetGridSize();
+	const BOOL snap = project.IsGridSnapEnabled() && gridStep > 1;
+
+	// Все правки — от снимка, а не от текущего состояния: так результат не
+	// зависит от числа WM_MOUSEMOVE и совпадает при «туда-обратно».
+	GuPrimitive next = m_dragStartPrim;
+
+	if (m_dragMode == DragMove)
+	{
+		const GuRect startBounds = m_dragStartPrim.GetBoundsRect();
+		GuRect moved = startBounds;
+		moved.left = (INT16)((int)startBounds.left + dx);
+		moved.top = (INT16)((int)startBounds.top + dy);
+		moved.right = (INT16)((int)startBounds.right + dx);
+		moved.bottom = (INT16)((int)startBounds.bottom + dy);
+
+		// Привязка двигает только левый верхний угол габарита; клэмп сохраняет
+		// размер и не даёт уехать за дисплей (как у элемента).
+		if (snap)
+			GuRectSnapMove(moved, gridStep);
+		GuRectClampToDisplay(moved, project.GetDisplayWidth(), project.GetDisplayHeight());
+
+		// Фактический сдвиг — по уже прижатому прямоугольнику. Иначе у края
+		// дисплея фигура «сплющилась» бы: dx остался бы больше, чем поместилось.
+		const int shiftX = (int)moved.left - (int)startBounds.left;
+		const int shiftY = (int)moved.top - (int)startBounds.top;
+		if (shiftX != 0 || shiftY != 0)
+		{
+			if (next.kind == GuPrim_Circle)
+			{
+				// У круга двигается только центр: x2/y2 в модели не используются.
+				next.x1 = (INT16)((int)next.x1 + shiftX);
+				next.y1 = (INT16)((int)next.y1 + shiftY);
+			}
+			else
+			{
+				// Rect — оба угла; Line — оба конца.
+				next.x1 = (INT16)((int)next.x1 + shiftX);
+				next.y1 = (INT16)((int)next.y1 + shiftY);
+				next.x2 = (INT16)((int)next.x2 + shiftX);
+				next.y2 = (INT16)((int)next.y2 + shiftY);
+			}
+		}
+	}
+	else if (m_dragMode == DragResizeCorner)
+	{
+		if (next.kind == GuPrim_Circle)
+		{
+			// Вершина описанного квадрата отстоит от центра ровно на радиус по
+			// обеим осям, поэтому радиус — максимум из |dx| и |dy| (Чебышёв).
+			const int cx = (int)m_dragStartPrim.x1;
+			const int cy = (int)m_dragStartPrim.y1;
+			int r = max(abs(curLx - cx), abs(curLy - cy));
+			if (snap)
+				r = GuSnapValueToGrid(r, gridStep);
+			if (r < 1)
+				r = 1;
+			// Описанный квадрат обязан лежать на дисплее целиком (§5.6).
+			const int maxRadius = min(min(cx, cy), min(maxX - cx, maxY - cy));
+			if (maxRadius < 1)
+				return;
+			if (r > maxRadius)
+				r = maxRadius;
+			next.radius = (UINT16)r;
+		}
+		else if (next.kind == GuPrim_Line)
+		{
+			// Двигается тот конец, за ручку которого взялись; второй неподвижен.
+			int nx = curLx;
+			int ny = curLy;
+			if (snap)
+			{
+				nx = GuSnapValueToGrid(nx, gridStep);
+				ny = GuSnapValueToGrid(ny, gridStep);
+			}
+			nx = max(0, min(nx, maxX));
+			ny = max(0, min(ny, maxY));
+			if (m_dragPrimitiveHandle == 0)
+			{
+				next.x1 = (INT16)nx;
+				next.y1 = (INT16)ny;
+			}
+			else
+			{
+				next.x2 = (INT16)nx;
+				next.y2 = (INT16)ny;
+			}
+		}
+		else
+		{
+			// Rect: тот же алгоритм, что у элемента (см. UpdateDrag), но стартовая
+			// геометрия — снимок примитива. Якорный угол неподвижен, подвижные
+			// границы только приближаются к якорю — нормализация не нужна.
+			const GuRect startBounds = m_dragStartPrim.GetBoundsRect();
+			int newLeft = (int)startBounds.left;
+			int newTop = (int)startBounds.top;
+			int newRight = (int)startBounds.right;
+			int newBottom = (int)startBounds.bottom;
+			switch (m_dragPrimitiveHandle)
+			{
+			case kCornerNW:
+				newLeft = (int)startBounds.left + dx;
+				newTop = (int)startBounds.top + dy;
+				break;
+			case kCornerNE:
+				newRight = (int)startBounds.right + dx;
+				newTop = (int)startBounds.top + dy;
+				break;
+			case kCornerSW:
+				newLeft = (int)startBounds.left + dx;
+				newBottom = (int)startBounds.bottom + dy;
+				break;
+			case kCornerSE:
+			default:
+				newRight = (int)startBounds.right + dx;
+				newBottom = (int)startBounds.bottom + dy;
+				break;
+			}
+
+			// 1) Привязка к сетке — только подвижные границы.
+			GuRect rc((INT16)newLeft, (INT16)newTop, (INT16)newRight, (INT16)newBottom);
+			if (snap)
+				GuRectSnapResizeCorner(rc, gridStep, m_dragPrimitiveHandle);
+
+			// 2) Края дисплея (сетка могла вывести границу за край). Для resize
+			// нельзя звать GuRectClampToDisplay: он сдвинул бы и якорный угол.
+			rc.left = (INT16)max(0, min((int)rc.left, maxX));
+			rc.right = (INT16)max(0, min((int)rc.right, maxX));
+			rc.top = (INT16)max(0, min((int)rc.top, maxY));
+			rc.bottom = (INT16)max(0, min((int)rc.bottom, maxY));
+
+			// 3) Подвижные границы не переходят якорь; минимум 1 px (как в
+			// property grid и у элемента).
+			const int minSize = 1;
+			switch (m_dragPrimitiveHandle)
+			{
+			case kCornerNW:
+				if ((int)rc.left > (int)rc.right - minSize + 1)
+					rc.left = (INT16)max(0, (int)rc.right - minSize + 1);
+				if ((int)rc.top > (int)rc.bottom - minSize + 1)
+					rc.top = (INT16)max(0, (int)rc.bottom - minSize + 1);
+				break;
+			case kCornerNE:
+				if ((int)rc.right < (int)rc.left + minSize - 1)
+					rc.right = (INT16)min(maxX, (int)rc.left + minSize - 1);
+				if ((int)rc.top > (int)rc.bottom - minSize + 1)
+					rc.top = (INT16)max(0, (int)rc.bottom - minSize + 1);
+				break;
+			case kCornerSW:
+				if ((int)rc.left > (int)rc.right - minSize + 1)
+					rc.left = (INT16)max(0, (int)rc.right - minSize + 1);
+				if ((int)rc.bottom < (int)rc.top + minSize - 1)
+					rc.bottom = (INT16)min(maxY, (int)rc.top + minSize - 1);
+				break;
+			case kCornerSE:
+			default:
+				if ((int)rc.right < (int)rc.left + minSize - 1)
+					rc.right = (INT16)min(maxX, (int)rc.left + minSize - 1);
+				if ((int)rc.bottom < (int)rc.top + minSize - 1)
+					rc.bottom = (INT16)min(maxY, (int)rc.top + minSize - 1);
+				break;
+			}
+
+			next.x1 = rc.left;
+			next.y1 = rc.top;
+			next.x2 = rc.right;
+			next.y2 = rc.bottom;
+
+			// Скругление из снимка, ограниченное половиной меньшей стороны:
+			// временное уменьшение не «съедает» радиус насовсем.
+			const int rw = (int)rc.right - (int)rc.left + 1;
+			const int rh = (int)rc.bottom - (int)rc.top + 1;
+			const int half = min(rw, rh) / 2;
+			next.radius = (UINT16)min((int)m_dragStartPrim.radius, half);
+		}
+	}
+
+	// Общая нормализация: клэмп геометрии в дисплей, radius/borderWidth по
+	// инвариантам §5.6, у линии принудительный style = Border.
+	GuPrimitiveValidateAndClamp(next, project.GetDisplayWidth(), project.GetDisplayHeight());
+
+	// Геометрия не изменилась ни на пиксель (мелкое движение при малом зуме) —
+	// кадр тот же, документ не «изменён».
+	if (GuPrimitiveSame(next, *prim))
+		return;
+
+	*prim = next;
+	const BOOL wasModified = project.IsModified();
+	project.SetModified(TRUE);
+
+	InvalidatePrimitiveVisualChange(scr, m_dragPrimitiveIndex, beforeRects, beforeCount);
+	RefreshDesignStatusBar();
+	if (!wasModified)
+	{
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+			pFrame->UpdateWindowTitle();
+	}
+}
+
 // Завершить перетаскивание: освободить мышь, сбросить режим,
 // перерисовать полосу элемента и синхронизировать панель свойств.
 void CChildView::EndDrag(const CPoint& clientPt)
@@ -1659,11 +2396,18 @@ void CChildView::EndDrag(const CPoint& clientPt)
 	if (GetCapture() == this)
 		ReleaseCapture();
 
-	// Последнее положение элемента: рамка выделения и ручки рисуются вокруг него,
+	// Последнее положение объекта: рамка выделения и ручки рисуются вокруг него,
 	// поэтому перерисовываем полосу с запасом (см. InvalidateLogicalBand) —
-	// полный кадр холста для этого не нужен (fixes.md 2.2).
+	// полный кадр холста для этого не нужен (fixes.md 2.2). Ветки взаимоисключающие:
+	// элемент и примитив живут в разных слоях.
 	const GuScreen* scr = GuGetProject().GetActiveScreen();
-	if (scr != NULL && m_dragElementIndex >= 0)
+	if (scr != NULL && IsPrimitiveDragActive())
+	{
+		GuRect band[kMaxVisualRects];
+		const int bandCount = CollectPrimitiveVisualRects(scr, m_dragPrimitiveIndex, band);
+		InvalidateLogicalBand(band, bandCount);
+	}
+	else if (scr != NULL && m_dragElementIndex >= 0)
 	{
 		GuRect band[kMaxVisualRects];
 		const int bandCount = CollectElementVisualRects(scr, m_dragElementIndex, band);
@@ -1672,6 +2416,9 @@ void CChildView::EndDrag(const CPoint& clientPt)
 
 	m_dragMode = DragNone;
 	m_dragElementIndex = -1;
+	m_dragResizeCorner = -1;
+	m_dragPrimitiveIndex = -1;
+	m_dragPrimitiveHandle = -1;
 	m_dragActivated = FALSE;
 	NotifyElementGeometryChanged();
 }
@@ -1766,10 +2513,105 @@ BOOL CChildView::NudgeSelectedElement(int dx, int dy, BOOL snapToGrid)
 	return TRUE;
 }
 
-// Клик левой кнопкой:
+// Сдвинуть выделенный примитив стрелками (слой «Фон»).
+//
+// Правила совпадают с элементом (см. NudgeSelectedElement): без Shift — ровно на
+// dx/dy логических пикселей, с Shift — на ближайшую линию сетки В СТОРОНУ движения
+// (GuRectSnapMoveDirection) привязкой габарита; шаг сетки ≤ 1 px приравнивается к
+// обычному сдвигу. Перемещение — единый путь для всех видов: привязывается и
+// клэмпится габарит, а полученный сдвиг переносится на геометрию фигуры (у линии
+// двигаются оба конца, у круга — центр).
+// Возвращает TRUE, если клавиша обработана (в том числе когда примитив упёрся в
+// край дисплея и геометрия не изменилась); FALSE — двигать нечего.
+BOOL CChildView::NudgeSelectedPrimitive(int dx, int dy, BOOL snapToGrid)
+{
+	if (dx == 0 && dy == 0)
+		return FALSE;
+
+	GuProject& project = GuGetProject();
+	// В слое «Элементы» примитивы не редактируются (строгий режим §2.5).
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return FALSE;
+
+	GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (scr == NULL || sel < 0)
+		return FALSE;
+	GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+	if (prim == NULL || prim->IsLocked())
+		return FALSE;
+
+	// Габарит ДО правки — для частичной инвалидации (линия с толщиной).
+	GuRect beforeRects[kMaxVisualRects];
+	const int beforeCount = CollectPrimitiveVisualRects(scr, sel, beforeRects);
+
+	const int gridStep = (int)project.GetGridSize();
+	const GuRect startBounds = prim->GetBoundsRect();
+	GuRect moved = startBounds;
+	if (snapToGrid && gridStep > 1)
+	{
+		// Направление по осям: знак смещения, 0 — ось не двигается.
+		const int dirX = (dx > 0) ? 1 : ((dx < 0) ? -1 : 0);
+		const int dirY = (dy > 0) ? 1 : ((dy < 0) ? -1 : 0);
+		GuRectSnapMoveDirection(moved, gridStep, dirX, dirY);
+	}
+	else
+	{
+		moved.left = (INT16)((int)moved.left + dx);
+		moved.top = (INT16)((int)moved.top + dy);
+		moved.right = (INT16)((int)moved.right + dx);
+		moved.bottom = (INT16)((int)moved.bottom + dy);
+	}
+	GuRectClampToDisplay(moved, project.GetDisplayWidth(), project.GetDisplayHeight());
+
+	const int shiftX = (int)moved.left - (int)startBounds.left;
+	const int shiftY = (int)moved.top - (int)startBounds.top;
+	// Упёрлись в край дисплея — клавиша всё равно обработана: иначе стрелка ушла
+	// бы дальше и, например, прокрутила что-то ещё.
+	if (shiftX == 0 && shiftY == 0)
+		return TRUE;
+
+	GuPrimitive next = *prim;
+	if (next.kind == GuPrim_Circle)
+	{
+		next.x1 = (INT16)((int)next.x1 + shiftX);
+		next.y1 = (INT16)((int)next.y1 + shiftY);
+	}
+	else
+	{
+		next.x1 = (INT16)((int)next.x1 + shiftX);
+		next.y1 = (INT16)((int)next.y1 + shiftY);
+		next.x2 = (INT16)((int)next.x2 + shiftX);
+		next.y2 = (INT16)((int)next.y2 + shiftY);
+	}
+	GuPrimitiveValidateAndClamp(next, project.GetDisplayWidth(), project.GetDisplayHeight());
+
+	if (GuPrimitiveSame(next, *prim))
+		return TRUE;
+
+	*prim = next;
+
+	const BOOL wasModified = project.IsModified();
+	project.SetModified(TRUE);
+
+	InvalidatePrimitiveVisualChange(scr, sel, beforeRects, beforeCount);
+	NotifyElementGeometryChanged();
+
+	if (!wasModified)
+	{
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+			pFrame->UpdateWindowTitle();
+	}
+	return TRUE;
+}
+
+// Клик левой кнопкой (слой «Элементы»):
 //   1) ручка выделенного элемента → изменение размера;
 //   2) попадание в элемент → выделение и перемещение;
 //   3) пустое место → снять выделение.
+// В слое «Фон» та же последовательность работает для примитивов —
+// OnLButtonDownBackground (этап 2c).
 void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 {
 	SetFocus();
@@ -1778,14 +2620,18 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	int lx = 0, ly = 0;
 	const BOOL inDevice = ClientToLogical(point, lx, ly);
 
-	// Строгий режим слоя (todo_primitives.md §2.5): в слое «Фон» элементы не
-	// участвуют в hit-test — ни выделение, ни ручки resize. На этапе 1 слой «Фон»
-	// ещё пуст (примитивов нет), поэтому клик по холсту просто снимает выделение.
-	const BOOL elementsLayer =
-		(project.GetActiveLayer() == GuCanvasLayer_Elements);
+	// Строгий режим слоя (plan.md §7.3): в слое «Фон» элементы не
+	// участвуют в hit-test — ни выделение, ни ручки resize, зато участвуют
+	// примитивы. Ветка фона вынесена отдельно, чтобы не раздувать общий код.
+	if (project.GetActiveLayer() == GuCanvasLayer_Background)
+	{
+		OnLButtonDownBackground(point, lx, ly, inDevice);
+		CWnd::OnLButtonDown(nFlags, point);
+		return;
+	}
 
 	int hit = -1;
-	if (inDevice && elementsLayer)
+	if (inDevice)
 		hit = HitTestElement(lx, ly);
 
 	// Сначала проверяем ручки выделенного элемента: они приоритетнее перемещения.
@@ -1798,7 +2644,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	GuRect oldSelRects[kMaxVisualRects];
 	int oldSelCount = 0;
 
-	if (elementsLayer && sel >= 0 && activeScr != NULL)
+	if (sel >= 0 && activeScr != NULL)
 	{
 		const GuElement* selElem = activeScr->GetElement((size_t)sel);
 		if (selElem != NULL)
@@ -1854,6 +2700,82 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	if (pFrame != NULL)
 		pFrame->RefreshPropertiesPane();
 	CWnd::OnLButtonDown(nFlags, point);
+}
+
+// Клик левой кнопкой в слое «Фон» (plan.md §7.3).
+//
+// Порядок тот же, что у элементов:
+//   1) ручка выделенного примитива → изменение размера (у Line — конец);
+//   2) попадание в примитив → выделение и перемещение;
+//   3) пустое место → снять выделение.
+// inDevice/lx/ly — точка в логических координатах дисплея; inDevice = FALSE,
+// если курсор вне дисплея (тогда попадания в примитив быть не может).
+void CChildView::OnLButtonDownBackground(CPoint point, int lx, int ly, BOOL inDevice)
+{
+	GuProject& project = GuGetProject();
+	GuScreen* scr = project.GetActiveScreen();
+
+	// Выделение ДО смены: старую рамку/ручки нужно стереть, если выбор переедет.
+	const int sel = project.GetSelectedPrimitiveIndex();
+	GuRect oldSelRects[kMaxVisualRects];
+	int oldSelCount = 0;
+
+	// 1) Ручки выделенного примитива — приоритетнее перемещения (они на его краю,
+	//    и попадание в ручку иначе означало бы «начать перемещение»).
+	if (scr != NULL && sel >= 0)
+	{
+		oldSelCount = CollectPrimitiveVisualRects(scr, sel, oldSelRects);
+		const GuPrimitive* selPrim = scr->GetPrimitive((size_t)sel);
+		if (selPrim != NULL && !selPrim->IsLocked())
+		{
+			const int handle = HitTestPrimitiveHandle(point, *selPrim);
+			if (handle >= 0)
+			{
+				BeginPrimitiveDrag(DragResizeCorner, sel, handle, point);
+				return;
+			}
+		}
+	}
+
+	// 2) Попадание в примитив (по фигуре, а не по габариту). Выделяем; перемещать
+	//    можно только незафиксированный — зафиксированный не тянется.
+	int hit = -1;
+	if (inDevice && scr != NULL)
+		hit = HitTestPrimitive(lx, ly);
+
+	if (hit >= 0)
+	{
+		project.SelectPrimitive(hit);
+		const GuPrimitive* hitPrim = scr->GetPrimitive((size_t)hit);
+		if (hitPrim != NULL && !hitPrim->IsLocked())
+			BeginPrimitiveDrag(DragMove, hit, -1, point);
+
+		// Выделение не изменилось — перерисовывать нечего (дальше работает drag).
+		if (hit != sel)
+		{
+			GuRect band[kMaxVisualRects * 2];
+			int bandCount = 0;
+			for (int i = 0; i < oldSelCount; ++i)
+				band[bandCount++] = oldSelRects[i];
+			bandCount += CollectPrimitiveVisualRects(scr, hit, &band[bandCount]);
+			InvalidateLogicalBand(band, bandCount);
+		}
+
+		RefreshDesignStatusBar();
+		CMainFrame* pFrameSel = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrameSel != NULL)
+			pFrameSel->RefreshPropertiesPane();
+		return;
+	}
+
+	// 3) Клик мимо примитивов — снимаем выделение, стираем только старую рамку.
+	project.ClearSelection();
+	if (oldSelCount > 0)
+		InvalidateLogicalBand(oldSelRects, oldSelCount);
+	RefreshDesignStatusBar();
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshPropertiesPane();
 }
 
 // Отпускание левой кнопки завершает активное перетаскивание.
@@ -1952,14 +2874,22 @@ void CChildView::OnMouseLeave()
 }
 
 // Клавиши холста:
-//   Delete — удалить выделенный элемент;
-//   стрелки — переместить выделенный элемент (только когда фокус на холсте):
+//   Delete — удалить выделенный объект (элемент или, в слое «Фон», примитив);
+//   стрелки — переместить выделенный объект (только когда фокус на холсте):
 //   без Shift — ровно на 1 логический пиксель (независимо от привязки к сетке),
 //   с Shift — на ближайшую линию сетки в сторону стрелки.
 void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 {
 	if (nKey == VK_DELETE && GetFocus() == this)
 	{
+		// В слое «Фон» Delete удаляет примитив: пункт меню «Удалить элемент»
+		// в этом режиме погашен (элементов нет), но клавиша должна работать так же,
+		// как в дереве.
+		if (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background)
+		{
+			OnCanvasDeletePrimitive();
+			return;
+		}
 		OnProjectDeleteElement();
 		return;
 	}
@@ -1997,6 +2927,10 @@ void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 
 			if (NudgeSelectedElement(dx, dy, shift))
 				return;
+			// Слой «Фон»: сдвигается выделенный примитив. Ветки не конфликтуют:
+			// NudgeSelectedElement в слое «Фон» сразу возвращает FALSE.
+			if (NudgeSelectedPrimitive(dx, dy, shift))
+				return;
 		}
 	}
 
@@ -2006,7 +2940,7 @@ void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 // «Проект → Добавить элемент»: центр нового элемента — под курсором,
 // либо центр дисплея, если курсор вне холста.
 // Работает только в активном слое «Элементы»: в слое «Фон» элементы не редактируются
-// (todo_primitives.md §2.5), поэтому Insert/команда меню ничего не создают.
+// (plan.md §7.3), поэтому Insert/команда меню ничего не создают.
 // Дублирующая проверка нужна и потому, что акселератор VK_INSERT → ID_PROJECT_ADD_ELEMENT
 // приходит мимо пункта меню (пункт при этом ещё и гасится через ON_UPDATE_COMMAND_UI).
 void CChildView::OnProjectAddElement()
@@ -2156,6 +3090,33 @@ void CChildView::OnUpdateProjectDeleteElement(CCmdUI* pCmdUI)
 			canDelete = FALSE;
 	}
 	pCmdUI->Enable(canDelete);
+}
+
+// Delete на холсте в слое «Фон»: удалить выделенный примитив.
+// Без диалога — как Delete элемента на холсте (подтверждение спрашивает только
+// контекстное меню/клавиша дерева). Зафиксированный примитив не удаляется.
+void CChildView::OnCanvasDeletePrimitive()
+{
+	GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL || sel < 0)
+		return;
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+	if (prim == NULL || prim->IsLocked())
+		return;
+
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	if (!project.DeleteSelectedPrimitive())
+		return;
+
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveRemoved(screenIndex, (size_t)sel);
+		pFrame->RefreshAfterSelectionChange();
+	}
 }
 
 // «Предыдущий экран» доступен, если активный экран не первый.

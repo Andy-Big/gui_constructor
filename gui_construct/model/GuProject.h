@@ -149,7 +149,7 @@ public:
 	// Возвращает TRUE, если порядок элементов действительно изменился.
 	BOOL MoveElement(size_t screenIndex, size_t fromIndex, size_t slotIndex);
 
-	// --- Примитивы фона (.guip v18, todo_primitives.md) ---
+	// --- Примитивы фона (.guip v18, plan.md §7.3) ---
 	//
 	// Создание всегда идёт через "центр" в логических пикселях: габарит нового
 	// примитива одинаков для всех видов (kNewPrimitiveSize × kNewPrimitiveSize,
@@ -217,7 +217,7 @@ public:
 
 	GuCanvasLayer GetActiveLayer() const { return m_activeLayer; }
 	// Сделать слой активным. Смена слоя СНИМАЕТ выделение: строгий режим
-	// (todo_primitives.md §2.5) не допускает состояния «выделен примитив,
+	// (plan.md §7.3) не допускает состояния «выделен примитив,
 	// а активны элементы» — иначе непонятно, чьи свойства показывает панель.
 	// Повторная установка того же слоя ничего не меняет.
 	void SetActiveLayer(GuCanvasLayer layer);
