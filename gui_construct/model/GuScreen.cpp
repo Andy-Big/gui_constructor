@@ -49,7 +49,49 @@ void GuScreen::SetCallPaintKind(GuScreenFuncKind kind)
 {
 	if (kind < GuScreenFunc_Default || kind >= GuScreenFunc_Count)
 		kind = GuScreenFunc_Default;
+	// Декор фона печатается только своей функцией экрана: пока в экране есть
+	// примитивы, «По умолчанию» выставить нельзя (plan_export.md).
+	if (kind == GuScreenFunc_Default && !m_primitives.empty())
+		return;
 	m_callPaintKind = kind;
+	// При наличии декора имя custom paint всегда производное от имени экрана.
+	if (m_callPaintKind == GuScreenFunc_Custom && !m_primitives.empty())
+		m_customCallPaintName = MakeDecorPaintName();
+}
+
+// Производное имя функции отрисовки декора.
+// Имя экрана — C-идентификатор (GuIdentifier), поэтому префикс/суффикс
+// безопасны: получается символ вида `_tgui_MyScreenScreenPaint`.
+CString GuScreen::MakeDecorPaintName() const
+{
+	CString name;
+	name.Format(_T("_tgui_%sScreenPaint"), (LPCTSTR)m_name);
+	return name;
+}
+
+// Привести режим отрисовки к инварианту декора (см. GuScreen.h).
+BOOL GuScreen::SyncDecorPaintInvariant()
+{
+	const CString decorName = MakeDecorPaintName();
+	if (!m_primitives.empty())
+	{
+		// Пользовательская функция отрисовки заменяется декорной — сообщаем об этом.
+		const BOOL replacedUserPaint = (m_callPaintKind == GuScreenFunc_Custom
+			&& !m_customCallPaintName.IsEmpty()
+			&& m_customCallPaintName != decorName);
+		m_callPaintKind = GuScreenFunc_Custom;
+		if (m_customCallPaintName != decorName)
+			m_customCallPaintName = decorName;
+		return replacedUserPaint;
+	}
+
+	// Примитивов нет: декорная функция больше не нужна, режим освобождается.
+	if (m_callPaintKind == GuScreenFunc_Custom && m_customCallPaintName == decorName)
+	{
+		m_callPaintKind = GuScreenFunc_Default;
+		m_customCallPaintName.Empty();
+	}
+	return FALSE;
 }
 
 void GuScreen::SetCallProcessKind(GuScreenFuncKind kind)
@@ -60,9 +102,11 @@ void GuScreen::SetCallProcessKind(GuScreenFuncKind kind)
 }
 
 // Задать имя экрана (переименование).
+// Декорное имя _callpaint производно от имени экрана, поэтому синхронизируется.
 void GuScreen::SetName(const CString& name)
 {
 	m_name = name;
+	SyncDecorPaintInvariant();
 }
 
 // Элемент по индексу для изменения; NULL — индекс вне диапазона.
@@ -98,9 +142,11 @@ const GuPrimitive* GuScreen::GetPrimitive(size_t index) const
 }
 
 // Добавить примитив в конец списка (поверх ранее добавленных) и вернуть его индекс.
+// Наличие декора переводит отрисовку экрана в собственную функцию (инвариант декора).
 size_t GuScreen::AddPrimitive(const GuPrimitive& prim)
 {
 	m_primitives.push_back(prim);
+	SyncDecorPaintInvariant();
 	return m_primitives.size() - 1;
 }
 
@@ -113,6 +159,8 @@ size_t GuScreen::InsertPrimitiveAt(size_t insertIndex, const GuPrimitive& prim)
 		insertIndex = m_primitives.size();
 	const ptrdiff_t pos = (ptrdiff_t)insertIndex;
 	m_primitives.insert(m_primitives.begin() + pos, prim);
+	// Первый примитив включает собственную отрисовку экрана (инвариант декора).
+	SyncDecorPaintInvariant();
 	return insertIndex;
 }
 
@@ -123,7 +171,16 @@ BOOL GuScreen::RemovePrimitive(size_t index)
 	if (index >= m_primitives.size())
 		return FALSE;
 	m_primitives.erase(m_primitives.begin() + index);
+	// Удаление последнего примитива возвращает отрисовку к «По умолчанию».
+	SyncDecorPaintInvariant();
 	return TRUE;
+}
+
+// Удалить все примитивы (загрузка/новый документ) и снять инвариант декора.
+void GuScreen::ClearPrimitives()
+{
+	m_primitives.clear();
+	SyncDecorPaintInvariant();
 }
 
 // Переместить примитив на позицию slotIndex (0..count).

@@ -163,6 +163,9 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Имя функции");
 	case GuPropUi_FuncCustomNameDesc:
 		return _T("Идентификатор в tgui_*screenfuncs (export E5)");
+	case GuPropUi_FuncPaintDecor:
+		// Декор фона печатает производная функция экрана; менять режим нельзя.
+		return _T("Своя (декор)");
 	case GuPropUi_OtherGroup:
 		return _T("Другое");
 	case GuPropUi_RepaintOnPress:

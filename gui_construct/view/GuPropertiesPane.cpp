@@ -253,7 +253,8 @@ void CGuPropertiesPane::SyncGridScreenFuncCustomFields(const GuScreen* scr)
 		BOOL enabled;
 	};
 	const Row rows[] = {
-		{ PropScreenCustomCallPaint, scr->GetCallPaintKind() == GuScreenFunc_Custom },
+		{ PropScreenCustomCallPaint, scr->GetCallPaintKind() == GuScreenFunc_Custom
+			&& !scr->HasDecor() },
 		{ PropScreenCustomCallProcess, scr->GetCallProcessKind() == GuScreenFunc_Custom },
 	};
 	for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i)
@@ -722,8 +723,9 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 	m_wndPropGrid.AddProperty(pBg);
 
 	CMFCPropertyGridProperty* pFuncsGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FUNCS_GROUP);
-	pFuncsGroup->AddSubItem(AddScreenFuncCombo(
-		GU_PROP_STR_FUNC_PAINT, scr->GetCallPaintKind(), PropScreenCallPaint));
+	CMFCPropertyGridProperty* pPaintFunc = AddScreenFuncCombo(
+		GU_PROP_STR_FUNC_PAINT, scr->GetCallPaintKind(), PropScreenCallPaint);
+	pFuncsGroup->AddSubItem(pPaintFunc);
 	pFuncsGroup->AddSubItem(AddScreenFuncCombo(
 		GU_PROP_STR_FUNC_PROCESS, scr->GetCallProcessKind(), PropScreenCallProcess));
 	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
@@ -733,6 +735,20 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 		GU_PROP_STR_FUNC_PROCESS, scr->GetCustomCallProcessName(),
 		scr->GetCallProcessKind() == GuScreenFunc_Custom, PropScreenCustomCallProcess));
 	m_wndPropGrid.AddProperty(pFuncsGroup);
+
+	// Декор фона (примитивы): _callpaint назначается автоматически и менять его
+	// нельзя — декорная функция печатает фон, декор и кнопки (plan_export.md).
+	if (scr->HasDecor())
+	{
+		if (pPaintFunc != NULL)
+		{
+			pPaintFunc->SetValue((_variant_t)GU_PROP_STR_FUNC_PAINT_DECOR);
+			SetPropertyTreeEnabled(pPaintFunc, FALSE);
+		}
+		CMFCPropertyGridProperty* pPaintName = FindPropertyById(PropScreenCustomCallPaint);
+		if (pPaintName != NULL)
+			SetPropertyTreeEnabled(pPaintName, FALSE);
+	}
 
 	const GuProject& projectForScreens = GuGetProject();
 	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
@@ -1199,6 +1215,9 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 	}
 	case PropScreenCallPaint:
 	{
+		// Декор фона: режим закреплён за декорной функцией, поменять нельзя.
+		if (scr->HasDecor())
+			return TRUE;
 		GuScreenFuncKind kind;
 		if (GuParseScreenFuncKindName(str, kind))
 		{
@@ -1220,6 +1239,9 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		return TRUE;
 	}
 	case PropScreenCustomCallPaint:
+		// Имя декорной функции производно от имени экрана и не редактируется.
+		if (scr->HasDecor())
+			return TRUE;
 		scr->SetCustomCallPaintName(str);
 		project.SetModified(TRUE);
 		return TRUE;

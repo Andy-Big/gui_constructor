@@ -10,6 +10,7 @@
 #include "model/GuElement.h"
 #include "model/GuResourceImport.h"
 #include "model/GuLcdUiFontParser.h"
+#include "export/GuExport.h"
 #include "Resource.h"
 #include <afxdlgs.h>
 
@@ -30,6 +31,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_FILE_OPEN, &CMainFrame::OnFileOpen)
 	ON_COMMAND(ID_FILE_SAVE, &CMainFrame::OnFileSave)
 	ON_COMMAND(ID_FILE_SAVE_AS, &CMainFrame::OnFileSaveAs)
+	ON_COMMAND(ID_FILE_EXPORT, &CMainFrame::OnFileExport)
 	ON_COMMAND(ID_FILE_DISPLAY_SETTINGS, &CMainFrame::OnFileDisplaySettings)
 	ON_COMMAND_RANGE(ID_FILE_MRU_FILE1, ID_FILE_MRU_FILE16, &CMainFrame::OnOpenRecentFile)
 	ON_WM_INITMENUPOPUP()
@@ -622,6 +624,88 @@ void CMainFrame::OnFileSaveAs()
 	}
 	theApp.AddRecentProjectPath(dlg.GetPathName());
 	RefreshAfterProjectChange();
+}
+
+// «Файл → Экспорт...»: выбрать одну папку и сгенерировать набор для прошивки.
+//
+// Экспорт не трогает .guip: всё берётся из модели в памяти. Внутри выбранной
+// папки создаются tgui/, fonts/, images/; при ошибке preflight'а файлы не пишутся.
+void CMainFrame::OnFileExport()
+{
+	// Стартовая папка — прошлый выбор (профиль приложения, не проект).
+	CString lastDir = AfxGetApp()->GetProfileString(_T("Settings"), _T("ExportDir"), _T(""));
+	CFolderPickerDialog dlg(lastDir, 0, this, 0);
+	dlg.m_ofn.lpstrTitle = _T("Папка экспорта (внутри создаются tgui, fonts, images)");
+	if (dlg.DoModal() != IDOK)
+		return;
+
+	const CString root = dlg.GetPathName();
+	GuExportReport report;
+	const BOOL ok = GuExportProject(GuGetProject(), root, report);
+	if (ok)
+		AfxGetApp()->WriteProfileString(_T("Settings"), _T("ExportDir"), root);
+
+	// Отчёт: сначала итог, затем ошибки, предупреждения и список файлов.
+	CString msg;
+	if (ok)
+	{
+		msg.Format(_T("Экспорт завершён.\n\nПапка: %s\nЭкранов: %d, элементов: %d, примитивов: %d\n")
+			_T("Файлов записано: %d"),
+			(LPCTSTR)root, report.m_screenCount, report.m_elementCount,
+			report.m_primitiveCount, (int)report.m_files.size());
+	}
+	else
+	{
+		msg.Format(_T("Экспорт не выполнен.\n\nПапка: %s"), (LPCTSTR)root);
+	}
+
+	if (!report.m_errors.empty())
+	{
+		msg += _T("\n\nОшибки:");
+		for (size_t i = 0; i < report.m_errors.size(); ++i)
+		{
+			msg += _T("\n- ");
+			msg += report.m_errors[i];
+		}
+	}
+	if (!report.m_warnings.empty())
+	{
+		msg += _T("\n\nПредупреждения:");
+		for (size_t i = 0; i < report.m_warnings.size(); ++i)
+		{
+			msg += _T("\n- ");
+			msg += report.m_warnings[i];
+		}
+	}
+	if (!report.m_files.empty())
+	{
+		msg += _T("\n\nФайлы:");
+		for (size_t i = 0; i < report.m_files.size(); ++i)
+		{
+			msg += _T("\n- ");
+			msg += report.m_files[i].m_relativePath;
+		}
+	}
+	if (!report.m_keptFiles.empty())
+	{
+		msg += _T("\n\nСохранены без изменений (пользовательский код):");
+		for (size_t i = 0; i < report.m_keptFiles.size(); ++i)
+		{
+			msg += _T("\n- ");
+			msg += report.m_keptFiles[i];
+		}
+	}
+	if (!report.m_deletedFiles.empty())
+	{
+		msg += _T("\n\nУдалены старые generated-файлы:");
+		for (size_t i = 0; i < report.m_deletedFiles.size(); ++i)
+		{
+			msg += _T("\n- ");
+			msg += report.m_deletedFiles[i];
+		}
+	}
+
+	AfxMessageBox(msg, ok ? (MB_OK | MB_ICONINFORMATION) : (MB_OK | MB_ICONERROR));
 }
 
 // Показать причину неудачи сохранения (P2.18).

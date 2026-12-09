@@ -110,6 +110,7 @@ BEGIN
         END
         MENUITEM "&Сохранить\tCtrl+S",          ID_FILE_SAVE
         MENUITEM "Сохранить &как...",           ID_FILE_SAVE_AS
+        MENUITEM "&Экспорт...",                   ID_FILE_EXPORT
         MENUITEM SEPARATOR
         MENUITEM "Параметры &дисплея...",       ID_FILE_DISPLAY_SETTINGS
         MENUITEM SEPARATOR

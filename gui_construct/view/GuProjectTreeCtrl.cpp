@@ -1730,6 +1730,25 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 			primKind = GuPrim_Line;
 		// Центр вставки — центр дисплея, вставка в конец (поверх остальных).
 		// Габарит 20×20 и цвета из «Настроек GUI» задаёт GuProject (§3 этап 2b).
+		// Первый примитив заменит пользовательскую функцию отрисовки экрана на
+		// декорную, поэтому спрашиваем заранее (plan_export.md, инвариант декора).
+		const GuScreen* scrBefore = project.GetScreen(screenIndex);
+		if (scrBefore != NULL && !scrBefore->HasDecor()
+			&& scrBefore->GetCallPaintKind() == GuScreenFunc_Custom
+			&& !scrBefore->GetCustomCallPaintName().IsEmpty())
+		{
+			CString msg;
+			msg.Format(
+				_T("В экране «%s» задана своя функция отрисовки «%s».\n\n")
+				_T("Примитивы фона печатает декорная функция «%s»: появление\n")
+				_T("первого примитива заменит пользовательскую функцию.\n\n")
+				_T("Добавить примитив?"),
+				(LPCTSTR)scrBefore->GetName(),
+				(LPCTSTR)scrBefore->GetCustomCallPaintName(),
+				(LPCTSTR)scrBefore->MakeDecorPaintName());
+			if (AfxMessageBox(msg, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+				return;
+		}
 		const size_t newIndex = project.InsertPrimitiveOnScreen(
 			screenIndex, primKind,
 			(int)project.GetDisplayWidth() / 2,

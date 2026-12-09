@@ -1,0 +1,43 @@
+// tgui_generated.h : сгенерировано gui_construct (E5).
+// Ручная правка будет перезаписана при следующем экспорте.
+// Общие объявления generated-набора tgui: экраны, декор и инициализация.
+#ifndef GUI_GENERATED_TGUI_H
+#define GUI_GENERATED_TGUI_H
+
+#include <stdint.h>
+#include "tgui.h"
+
+// Примитив фона экрана в сгенерированном виде (декоративный слой).
+// kind: 0 — прямоугольник, 1 — круг, 2 — линия;
+// style: бит 0 — заливка, бит 1 — контур; цвета — RGB565.
+typedef struct
+{
+	uint8_t	kind;
+	uint8_t	style;
+	uint16_t	borderWidth;	// толщина контура/линии, px
+	uint16_t	radius;		// скругление Rect или радиус Circle, px
+	uint16_t	colorFill;	// RGB565 заливки
+	uint16_t	colorBorder;	// RGB565 контура/линии
+	int16_t	x1;
+	int16_t	y1;
+	int16_t	x2;
+	int16_t	y2;
+} TguiGeneratedPrimitive;
+
+// Экраны проекта (порядок — порядок проекта).
+extern TG_SCREEN	tguiScreenscrMainMove;
+extern TG_BUTTON	tguiScrscrMainMoveButtons[];
+
+// Инициализация экранов (заполнение структур значениями проекта).
+void _tgui_Generated_scrMainMoveInit(void);
+
+// Применить настройки GUI проекта к tguiDefaultConfig (вызвать в TGUI_Init
+// после memset(tgc, 0, ...) и до настройки message box).
+void TGUI_ApplyGeneratedConfig(void);
+// Инициализировать все сгенерированные экраны (после TGUI_ApplyGeneratedConfig).
+void TGUI_InitGenerated(void);
+
+// Нарисовать примитивы декора в порядке массива (нижний — первым).
+void TGUI_GeneratedDrawDecor(const TguiGeneratedPrimitive *items, uint16_t count);
+
+#endif // GUI_GENERATED_TGUI_H

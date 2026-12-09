@@ -210,6 +210,9 @@
     <ClInclude Include="view\GuColorPickerDlg.h" />
     <ClInclude Include="view\GuPropertyUiStrings.h" />
     <ClInclude Include="model\GuRgb565.h" />
+    <ClInclude Include="export\GuExport.h" />
+    <ClInclude Include="export\GuExportInternal.h" />
+    <ClInclude Include="export\GuExportWriter.h" />
     <ClInclude Include="GuGridSizeDlg.h" />
     <ClInclude Include="GuDisplaySettingsDlg.h" />
     <ClInclude Include="ChildView.h" />
@@ -249,6 +252,9 @@
     <ClCompile Include="view\GuColorPickerDlg.cpp" />
     <ClCompile Include="view\GuPropertyUiStrings.cpp" />
     <ClCompile Include="model\GuRgb565.cpp" />
+    <ClCompile Include="export\GuExport.cpp" />
+    <ClCompile Include="export\GuExportFonts.cpp" />
+    <ClCompile Include="export\GuExportScreens.cpp" />
     <ClCompile Include="GuGridSizeDlg.cpp" />
     <ClCompile Include="GuDisplaySettingsDlg.cpp" />
     <ClCompile Include="ChildView.cpp" />

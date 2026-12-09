@@ -85,6 +85,7 @@ protected:
 	afx_msg void OnFileOpen();
 	afx_msg void OnFileSave();
 	afx_msg void OnFileSaveAs();
+	afx_msg void OnFileExport();
 	afx_msg void OnOpenRecentFile(UINT nID);
 	afx_msg void OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu);
 	afx_msg void OnFileDisplaySettings();

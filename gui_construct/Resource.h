@@ -24,6 +24,7 @@
 // Отложенное перестроение property grid больше не нужно: каталога шрифтов нет.
 #define ID_VIEW_PROPERTIES_PANE			0xE920
 #define ID_FILE_DISPLAY_SETTINGS			32771
+#define ID_FILE_EXPORT						32784
 #define ID_PROJECT_ADD_SCREEN				32772
 #define ID_PROJECT_ADD_ELEMENT				32773
 #define ID_PROJECT_DELETE_ELEMENT			32774
@@ -48,6 +49,6 @@
 #define _APS_NEXT_RESOURCE_VALUE	312
 #define _APS_NEXT_CONTROL_VALUE		1003
 #define _APS_NEXT_SYMED_VALUE		312
-#define _APS_NEXT_COMMAND_VALUE		32784
+#define _APS_NEXT_COMMAND_VALUE		32785
 #endif
 #endif

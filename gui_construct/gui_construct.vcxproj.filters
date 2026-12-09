@@ -15,6 +15,9 @@
     <Filter Include="view">
       <UniqueIdentifier>{B2C3D4E5-F6A7-8901-BCDE-F12345678901}</UniqueIdentifier>
     </Filter>
+    <Filter Include="export">
+      <UniqueIdentifier>{C3D4E5F6-A7B8-9012-CDEF-123456789012}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Файлы ресурсов">
       <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
       <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
@@ -138,6 +141,15 @@
     <ClInclude Include="view\GuLogicalSurface.h">
       <Filter>Заголовочные файлы</Filter>
     </ClInclude>
+    <ClInclude Include="export\GuExport.h">
+      <Filter>export</Filter>
+    </ClInclude>
+    <ClInclude Include="export\GuExportInternal.h">
+      <Filter>export</Filter>
+    </ClInclude>
+    <ClInclude Include="export\GuExportWriter.h">
+      <Filter>export</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="gui_construct.cpp">
@@ -244,6 +256,15 @@
     </ClCompile>
     <ClCompile Include="view\GuLogicalSurface.cpp">
       <Filter>Файлы исходного кода</Filter>
+    </ClCompile>
+    <ClCompile Include="export\GuExport.cpp">
+      <Filter>export</Filter>
+    </ClCompile>
+    <ClCompile Include="export\GuExportFonts.cpp">
+      <Filter>export</Filter>
+    </ClCompile>
+    <ClCompile Include="export\GuExportScreens.cpp">
+      <Filter>export</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

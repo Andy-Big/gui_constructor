@@ -1,0 +1,15 @@
+// Сгенерировано gui_construct (E5). Список файлов прошлого экспорта;
+// удаляются только файлы tgui/tgui_generated_* и fonts/*, которых нет в новом наборе.
+fonts/lcd_ui_fonts.h
+fonts/font_fnt11.cpp
+fonts/font_fnt12.cpp
+fonts/font_fnt12bold.cpp
+fonts/font_fnt14.cpp
+fonts/font_fnt14bold.cpp
+fonts/font_fnt18bold.cpp
+fonts/font_fnt24bold.cpp
+fonts/font_fnt48num1_lcd.cpp
+tgui/tgui_generated.h
+tgui/tgui_generated_init.cpp
+tgui/tgui_generated_scrMainMove.h
+tgui/tgui_generated_scrMainMove.cpp

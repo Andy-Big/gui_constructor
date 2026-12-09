@@ -90,6 +90,7 @@ enum GuPropUiId
 	GuPropUi_FuncLongpress,			// «Удержание» (_call_longpress)
 	GuPropUi_FuncCustomName,		// «Имя функции» (при «Своя»)
 	GuPropUi_FuncCustomNameDesc,
+	GuPropUi_FuncPaintDecor,		// «Своя (декор)»: функция отрисовки фона с примитивами
 	GuPropUi_OtherGroup,			// группа «Другое» (button_id, group_id, childscreen)
 	GuPropUi_RepaintOnPress,		// «Перерисовывать при нажатии» (options.repaintonpress)
 	GuPropUi_RepaintOnPressDesc,	// описание флага
@@ -201,6 +202,7 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_FUNC_LONGPRESS        GuPropUiStr(GuPropUi_FuncLongpress)
 #define GU_PROP_STR_FUNC_CUSTOM_NAME      GuPropUiStr(GuPropUi_FuncCustomName)
 #define GU_PROP_STR_FUNC_CUSTOM_NAME_DESC GuPropUiStr(GuPropUi_FuncCustomNameDesc)
+#define GU_PROP_STR_FUNC_PAINT_DECOR      GuPropUiStr(GuPropUi_FuncPaintDecor)
 #define GU_PROP_STR_OTHER_GROUP           GuPropUiStr(GuPropUi_OtherGroup)
 #define GU_PROP_STR_REPAINT_ON_PRESS       GuPropUiStr(GuPropUi_RepaintOnPress)
 #define GU_PROP_STR_REPAINT_ON_PRESS_DESC  GuPropUiStr(GuPropUi_RepaintOnPressDesc)
