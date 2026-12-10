@@ -159,6 +159,10 @@ public:
 	void SetCustomCallPressName(const CString& name) { m_customCallPressName = name; }
 	void SetCustomCallLongpressName(const CString& name) { m_customCallLongpressName = name; }
 
+	// Имя пользовательской функции по умолчанию для слота: <имя>_<Paint|Process|Press|Longpress>Func.
+	// Нужно панели свойств при переключении обработчика на «Своя», когда имя ещё пустое.
+	CString MakeDefaultCustomFuncName(GuElementFuncSlot slot) const;
+
 	// Индексы изображений фона по состояниям (0xFFFF — картинки нет).
 	// В .guip v17 хранятся индексы таблицы IMAGE проекта, внешних путей больше нет.
 	UINT16 GetBgImageEnIndex() const { return m_bgImageEn; }

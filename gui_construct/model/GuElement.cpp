@@ -290,6 +290,27 @@ void GuElement::SetGroupId(INT8 id)
 	m_groupId = id;
 }
 
+// Имя пользовательской функции по умолчанию: <имя элемента>_<Paint|Process|Press|Longpress>Func.
+// slot — какой именно обработчик заполняется (GuElementFuncSlot), а не режим:
+// режим «Своя» у всех четырёх слотов одинаков, различает их только слот.
+// Имя элемента — C-идентификатор (GuIdentifierSanitize), поэтому результат тоже
+// C-идентификатор и годится в generated без переименования.
+CString GuElement::MakeDefaultCustomFuncName(GuElementFuncSlot slot) const
+{
+	LPCTSTR suffix;
+	switch (slot)
+	{
+	case GuElementSlot_Process:	suffix = _T("Process");	break;
+	case GuElementSlot_Press:	suffix = _T("Press");	break;
+	case GuElementSlot_Longpress:	suffix = _T("Longpress");	break;
+	case GuElementSlot_Paint:
+	default:					suffix = _T("Paint");	break;
+	}
+	CString name;
+	name.Format(_T("%s_%sFunc"), (LPCTSTR)m_elementName, suffix);
+	return name;
+}
+
 // Вызывается после того, как новому элементу задали позицию и размер:
 // включает «Весь элемент» (текст растягивается на весь элемент)
 // и применяет базовый стиль tgui. Стиль из «Настроек GUI» (TG_CONFIG)

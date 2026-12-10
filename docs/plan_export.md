@@ -65,7 +65,8 @@ preflight, запись начинается только при отсутст�
   1:1 с полями `TG_SCREEN`/`TG_BUTTON`. `prevscreen`/`childscreen` — указатели по
   имени или `NULL`; `bgimagename`/`bgimagename_*` — `NULL` (memset);
 - `options.active/pressed/disabled/needrepaint` не присваиваются (runtime);
-- при примитивах — `static const TguiGeneratedPrimitive ...Decor[]` и своя
+- при примитивах — `static const TguiGeneratedPrimitive tguiScr<Screen>Decor[]`
+  (имя без `Buttons`: это декор **экрана**, а не кнопок) и своя
   `_tgui_<Screen>ScreenPaint`: фон (`backcolor`) → декор → кнопки → восстановление
   цветов/шрифта.
 
@@ -80,11 +81,16 @@ preflight, запись начинается только при отсутст�
 
 - только **используемые** шрифты (обход `TG_CONFIG` → экраны → элементы);
 - `typedef uint8_t LCDUI_FONT_TYPE`, `LCDUI_FONT`, guard
-  `GUI_GENERATED_LCDUI_FONTS_H`, `#include <stdint.h>`;
+  `GUI_GENERATED_LCDUI_FONTS_H`, `#include <stdint.h>` (+ `<stddef.h>` для `NULL`);
 - `GUIFNT_<UPPER(name)>` — детерминированное значение: позиция в списке,
   отсортированном по имени (не порядок импорта);
 - `<name>.cpp`: `static const uint16_t <name>_width[]`, `static const uint8_t
-  <name>_data[]`, `LCDUI_FONT font_<name>`.
+  <name>_data[]`, `LCDUI_FONT font_<name>`;
+- в конце заголовка — `inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE id)`:
+  `switch` по `GUIFNT_*` возвращает `&font_<name>` для **каждого экспортированного**
+  шрифта, `NULL` — идентификатор вне набора. Нужна прошивке для перехода
+  «число → растр»: `LcdILI9341::SetFont` знает только `LCDUI_FONT_*` из старого
+  `lcd_ui_fonts.h` и про `GUIFNT_*` ничего не знает.
 
 ## Инвариант декора
 
@@ -111,6 +117,13 @@ preflight, запись начинается только при отсутст�
   инициализации как есть; к индексу оно отношения не имеет.
 - **Имена файлов** — `tgui_generated_<screen>.*` (префикс не конфликтует с
   `tgui_*screenfuncs.*` прошивки).
+- **Автоимя пользовательской функции.** При переключении обработчика на «Своя»
+  пустое имя заполняется автоматически: у элемента `<имя элемента>_<Paint|Process|Press|Longpress>Func`,
+  у экрана `<имя экрана>_<Paint|Process>Func` (`GuElement::MakeDefaultCustomFuncName` /
+  `GuScreen::MakeDefaultCustomFuncName`, слот — `GuElementFuncSlot` / `GuScreenFuncSlot`).
+  Уже заданное имя не меняется. Та же починка выполняется при загрузке `.guip`:
+  «Своя» с пустым именем (файлы до автоподстановки) получает имя по умолчанию,
+  иначе preflight не дал бы экспортировать проект.
 - **`TGUI_InitGenerated()`** активный экран не выставляет.
 - **`BGP_IMAGE` до E6** — в generated печатается `BGP_FILL`, в отчёт добавляется
   предупреждение со счётчиком. Ссылки на изображения считаются и перечисляются в

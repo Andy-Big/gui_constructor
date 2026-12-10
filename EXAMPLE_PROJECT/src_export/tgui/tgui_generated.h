@@ -40,4 +40,10 @@ void TGUI_InitGenerated(void);
 // Нарисовать примитивы декора в порядке массива (нижний — первым).
 void TGUI_GeneratedDrawDecor(const TguiGeneratedPrimitive *items, uint16_t count);
 
+// Пользовательские обработчики (реализация — tgui_generated_*funcs.cpp).
+void btnUp_ProcessFunc(void *tguiobj, void *param);
+void btnUp_PressFunc(void *tguiobj, void *param);
+void btnUp_LongpressFunc(void *tguiobj, void *param);
+void btnAPressFunc(void *tguiobj, void *param);
+
 #endif // GUI_GENERATED_TGUI_H

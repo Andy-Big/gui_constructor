@@ -30,6 +30,15 @@ static CString ButtonsSymbol(const GuScreen& scr)
 	return CString(_T("tguiScr")) + scr.GetName() + _T("Buttons");
 }
 
+// Символ таблицы примитивов декора: tguiScr<Name>Decor.
+// Отдельно от ButtonsSymbol: это декор ЭКРАНА, а не кнопок; раньше имя
+// собиралось как <кнопки>Decor и рядом с самим массивом кнопок читалось
+// неверно. Таблица static, поэтому внешних коллизий дать не может.
+static CString DecorSymbol(const GuScreen& scr)
+{
+	return CString(_T("tguiScr")) + scr.GetName() + _T("Decor");
+}
+
 // Макрос числа кнопок: TG_BTN_CNT_SCREEN_<UPPER>.
 static CString CountMacro(const GuScreen& scr)
 {
@@ -604,7 +613,7 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 	line.Format(_T("// Примитивы фона экрана «%s» в порядке отрисовки (нижний — первым)."),
 		(LPCTSTR)scr.GetName());
 	w.Line(line);
-	line.Format(_T("static const TguiGeneratedPrimitive %sDecor[] ="), (LPCTSTR)ButtonsSymbol(scr));
+	line.Format(_T("static const TguiGeneratedPrimitive %s[] ="), (LPCTSTR)DecorSymbol(scr));
 	w.Line(line);
 	w.Line(_T("{"));
 	for (size_t p = 0; p < scr.GetPrimitiveCount(); ++p)
@@ -646,8 +655,9 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 	w.Line(_T("\tdevLcd.FillRect(0, 0, devLcd.GetScreenWidth() - 1, devLcd.GetScreenHeight() - 1);"));
 	w.Blank();
 	w.Line(_T("\t// Декор — часть фона, поэтому до кнопок."));
-	line.Format(_T("\tTGUI_GeneratedDrawDecor(%sDecor, (uint16_t)(sizeof(%sDecor) / sizeof(%sDecor[0])));"),
-		(LPCTSTR)ButtonsSymbol(scr), (LPCTSTR)ButtonsSymbol(scr), (LPCTSTR)ButtonsSymbol(scr));
+	const CString decor = DecorSymbol(scr);
+	line.Format(_T("\tTGUI_GeneratedDrawDecor(%s, (uint16_t)(sizeof(%s) / sizeof(%s[0])));"),
+		(LPCTSTR)decor, (LPCTSTR)decor, (LPCTSTR)decor);
 	w.Line(line);
 	w.Blank();
 	w.Line(_T("\tfor (i = 0; i < thisscr->btns_count; i++)"));

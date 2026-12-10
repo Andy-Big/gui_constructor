@@ -396,6 +396,23 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 					scr.AddPrimitive(prim);
 			}
 		}
+
+		// Починка «Своя» с пустым именем (см. такую же починку у элементов):
+		// экран с декором имя уже получил инвариантом декора, у остальных
+		// подставляем <имя экрана>_<Paint|Process>Func. Имя экрана прочитано
+		// вызывающей стороной до ReadScreenBody.
+		if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.HasDecor()
+			&& scr.GetCustomCallPaintName().IsEmpty())
+		{
+			scr.SetCustomCallPaintName(
+				scr.MakeDefaultCustomFuncName(GuScreenSlot_Paint));
+		}
+		if (scr.GetCallProcessKind() == GuScreenFunc_Custom
+			&& scr.GetCustomCallProcessName().IsEmpty())
+		{
+			scr.SetCustomCallProcessName(
+				scr.MakeDefaultCustomFuncName(GuScreenSlot_Process));
+		}
 	}
 	return TRUE;
 }
@@ -733,6 +750,19 @@ static BOOL ReadElementBody(CFile& file, UINT formatVersion, GuElement& elem,
 			return FALSE;
 		elem.SetRepaintOnPress(behavior.repaintOnPress != 0 ? TRUE : FALSE);
 	}
+
+	// 3c) Починка «Своя» с пустым именем: такой проект нельзя экспортировать
+	// (preflight требует имя функции). Файлы, сохранённые до автоподстановки имён,
+	// могли остаться в этом состоянии — подставляем <имя>_<Paint|Process|Press|Longpress>Func.
+	// Имя элемента к этому моменту уже прочитано (шаг 3, v7+).
+	if (elem.GetCallPaint() == GuElementFunc_Custom && elem.GetCustomCallPaintName().IsEmpty())
+		elem.SetCustomCallPaintName(elem.MakeDefaultCustomFuncName(GuElementSlot_Paint));
+	if (elem.GetCallProcess() == GuElementFunc_Custom && elem.GetCustomCallProcessName().IsEmpty())
+		elem.SetCustomCallProcessName(elem.MakeDefaultCustomFuncName(GuElementSlot_Process));
+	if (elem.GetCallPress() == GuElementFunc_Custom && elem.GetCustomCallPressName().IsEmpty())
+		elem.SetCustomCallPressName(elem.MakeDefaultCustomFuncName(GuElementSlot_Press));
+	if (elem.GetCallLongpress() == GuElementFunc_Custom && elem.GetCustomCallLongpressName().IsEmpty())
+		elem.SetCustomCallLongpressName(elem.MakeDefaultCustomFuncName(GuElementSlot_Longpress));
 
 	return TRUE;
 }

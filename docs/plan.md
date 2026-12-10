@@ -336,7 +336,7 @@
 - **Коллизия имён = тот же шрифт** (в одном линкуемом образе не бывает двух `font_fnt14`). Если содержимое совпало — импорт молча идемпотентен; если различается — пользователь подтверждает замену, диалог показывает, что меняется (`height`, объём `data`) и **сколько ссылок затронуто** (`GuProject::CountFontReferences`).
 - **Удаление шрифта** разрешено: подтверждение со счётчиком ссылок, затем они становятся `0xFF`.
 - **Export (E5):** только шрифты, **реально используемые** в проекте (обход `TG_CONFIG` → экраны → элементы); неиспользуемые импортированные шрифты попадают в **отчёт экспорта**, а не в выходную папку. `export/fonts/` — **сгенерированные** `<name>.cpp` и **сгенерированный** `lcd_ui_fonts.h` (копирование исходников байт-в-байт не выполняется).
-- **Генерируемый `lcd_ui_fonts.h`** самодостаточен: объявляет `LCDUI_FONT`, `LCDUI_FONT_TYPE`, `#define GUIFNT_* (uint8_t)N`, `extern LCDUI_FONT font_*`; включает **`<stdint.h>`** (не `includes.h` прошивки); имеет **свой include guard** (не `__LCDUI_FONTS_H`) — случайный старый каталог шрифтов в include-пути даст ошибку компиляции, а не молчаливое подмешивание чужого заголовка.
+- **Генерируемый `lcd_ui_fonts.h`** самодостаточен: объявляет `LCDUI_FONT`, `LCDUI_FONT_TYPE`, `#define GUIFNT_* (uint8_t)N`, `extern LCDUI_FONT font_*`, а в конце — `inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE id)` (`switch` по `GUIFNT_*` → `&font_*`, `NULL` — вне набора: прошивка не знает значений макросов); включает **`<stdint.h>`** и **`<stddef.h>`** (для `NULL`), а не `includes.h` прошивки; имеет **свой include guard** (не `__LCDUI_FONTS_H`) — случайный старый каталог шрифтов в include-пути даст ошибку компиляции, а не молчаливое подмешивание чужого заголовка.
 - **Значения `GUIFNT_*`** назначает экспорт **детерминированно** (например, по сортировке имён), поэтому порядок импорта не «дёргает» generated-файлы. В generated шрифт всегда пишется макросом, не числом.
 - **Не заданный шрифт (`0xFF`)** до экспорта не доходит: resolve **элемент → экран → `TG_CONFIG::btnfont` → первый шрифт проекта** с предупреждением (на МК `font = 0xFF` — выход за таблицу, а не «по умолчанию»).
 - **Превью на холсте (lcd_ui):** шрифты приходят из таблицы проекта уже разобранными (`GuLcdUiFontBitmap`: `width[]`, `data[]`, `height`), поэтому при открытии `.guip` диск не читается вовсе. Отрисовка на холсте — **`GuLcdUiText`** в логический растр дисплея **`GuLogicalSurface`** (порт `UTF8toANSI`, `_getCharWidth` / `_getCharData`, `DrawChar`/`DrawText`; горизонтальное выравнивание как `_tgui_DrawStringInRect`, **вертикальное** — по inclusive **`TG_RECT`** без сдвига `height/8` из прошивки, чтобы крупные шрифты не уезжали вниз и не обрезались снизу). Если индекс шрифта не задан (`0xFF`) или вне таблицы — fallback на GDI `DrawText`. **Раскладка строки кэшируется** (`GuTextCache` в `view/GuLcdUiText.cpp`): ANSI-коды, ширина и позиции глифов с границами считаются один раз и переиспользуются отрисовкой и `MeasureDrawnRect`; ключ раскладки — ревизия растра шрифта + текст + `tx`/`ty` + размер дисплея (fixes.md 2.5). Горизонтальное выравнивание в раскладку **не передаётся**: `tx` уже посчитан по области текста (`ComputeTextOrigin`), а `_tgui_DrawStringInRect` передаёт в `DrawText` `draw_options` без `LCDUI_TEXT_ALIGN*` — строки начинаются от `x1 = tx`. Export шрифтов (E5) от превью не зависит.
@@ -562,7 +562,7 @@ flowchart TB
 | `tgui_generated_init.cpp` | Инициализация полей по образцу блоков в `TGUI_Init` |
 | `tgui_<screen>funcs.cpp/.h` | Заглушки кастомного `_process` / press |
 | `export/fonts/<name>.cpp` | **Сгенерированные** исходники используемых шрифтов (`<name>_width[]`, `<name>_data[]`, `LCDUI_FONT font_<name>`; §7.3) |
-| `export/fonts/lcd_ui_fonts.h` | **Сгенерированный** заголовок: `LCDUI_FONT`, `LCDUI_FONT_TYPE`, `#define GUIFNT_*`, `extern LCDUI_FONT font_*` — целиком из таблицы проекта |
+| `export/fonts/lcd_ui_fonts.h` | **Сгенерированный** заголовок: `LCDUI_FONT`, `LCDUI_FONT_TYPE`, `#define GUIFNT_*`, `extern LCDUI_FONT font_*`, `inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE)` — целиком из таблицы проекта |
 | `export/assets/*.cimg` | Сжатые картинки — **отложено** (способ вывода картинки в generated открыт, §4.7); до E6 экспорт картинок не выполняется и **обязан предупредить** «в проекте N изображений, на МК они не выгружаются», а `bgimagename_*` пишется `NULL` |
 | Опционально `*.c/*.h` | Hex-массивы (как `bmp2cimg -c`) |
 
@@ -703,6 +703,21 @@ typedef uint8_t LCDUI_FONT_TYPE;
 
 extern LCDUI_FONT font_fnt14;
 extern LCDUI_FONT font_fnt18;
+
+// Растр по идентификатору generated: прошивка не знает значений GUIFNT_*.
+// NULL — идентификатор вне экспортированного набора.
+inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE id)
+{
+    switch (id)
+    {
+        case GUIFNT_FONT_FNT14:
+            return &font_fnt14;
+        case GUIFNT_FONT_FNT18:
+            return &font_fnt18;
+        default:
+            return NULL;
+    }
+}
 
 #endif
 ```

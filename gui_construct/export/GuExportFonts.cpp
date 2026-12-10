@@ -102,6 +102,7 @@ BOOL GuExportContext::WriteFonts()
 	header.Line(_T("#define GUI_GENERATED_LCDUI_FONTS_H"));
 	header.Blank();
 	header.Line(_T("#include <stdint.h>"));
+	header.Line(_T("#include <stddef.h>	// NULL для _GetFontByID"));
 	header.Blank();
 	header.Line(_T("typedef uint8_t LCDUI_FONT_TYPE;"));
 	header.Blank();
@@ -135,6 +136,32 @@ BOOL GuExportContext::WriteFonts()
 		line.Format(_T("extern LCDUI_FONT\tfont_%s;"), (LPCTSTR)m_fonts[i].m_name);
 		header.Line(line);
 	}
+	header.Blank();
+
+	// Растровая таблица по идентификатору LCDUI_FONT_TYPE. Прошивке нужен переход
+	// «число → LCDUI_FONT*»: setfont/switch в ili9341.cpp принимает только
+	// захардкоженные LCDUI_FONT_* и не знает про GUIFNT_*. NULL — идентификатор
+	// вне экспортированного набора (например, старый LCDUI_FONT_* из прошивки).
+	header.Line(_T("// Растр шрифта по его идентификатору из generated (GUIFNT_*)."));
+	header.Line(_T("// NULL — идентификатор не входит в экспортированный набор шрифтов."));
+	header.Line(_T("inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE id)"));
+	header.Line(_T("{"));
+	header.Line(_T("\tswitch (id)"));
+	header.Line(_T("\t{"));
+	for (size_t i = 0; i < m_fonts.size(); ++i)
+	{
+		if (!m_fonts[i].m_used)
+			continue;
+		CString line;
+		line.Format(_T("\t\tcase %s:"), (LPCTSTR)m_fonts[i].m_macro);
+		header.Line(line);
+		line.Format(_T("\t\t\treturn &font_%s;"), (LPCTSTR)m_fonts[i].m_name);
+		header.Line(line);
+	}
+	header.Line(_T("\t\tdefault:"));
+	header.Line(_T("\t\t\treturn NULL;"));
+	header.Line(_T("\t}"));
+	header.Line(_T("}"));
 	header.Blank();
 	header.Line(_T("#endif // GUI_GENERATED_LCDUI_FONTS_H"));
 

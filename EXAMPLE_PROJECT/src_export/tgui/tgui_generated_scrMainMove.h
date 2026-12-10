@@ -9,17 +9,20 @@
 // Число кнопок экрана (TG_SCREEN::btns_count, UINT8).
 #define TG_BTN_CNT_SCREEN_SCRMAINMOVE 10
 
-// Идентификаторы кнопок экрана (TG_BUTTON::button_id).
-#define TG_BTN_SCRMAINMOVE_INDCOORD 0	// indCoord
-#define TG_BTN_SCRMAINMOVE_INDCOORD_1 0	// indCoord_1
-#define TG_BTN_SCRMAINMOVE_BTNSPEED 0	// btnSpeed
-#define TG_BTN_SCRMAINMOVE_BTNSTEP 0	// btnStep
-#define TG_BTN_SCRMAINMOVE_BTNUP 0	// btnUp
-#define TG_BTN_SCRMAINMOVE_BTNDOWN 0	// btnDown
-#define TG_BTN_SCRMAINMOVE_BTNABS 0	// btnAbs
-#define TG_BTN_SCRMAINMOVE_BTNA 0	// btnA
-#define TG_BTN_SCRMAINMOVE_BTNB 0	// btnB
-#define TG_BTN_SCRMAINMOVE_BTNC 0	// btnC
+// Индексы кнопок в массиве tguiScr<Screen>Buttons[] (порядок отрисовки).
+enum
+{
+	TG_BTN_SCRMAINMOVE_INDCOORD = 0,	// indCoord (button_id = 0)
+	TG_BTN_SCRMAINMOVE_INDCOORD_1 = 1,	// indCoord_1 (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNSPEED = 2,	// btnSpeed (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNSTEP = 3,	// btnStep (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNUP = 4,	// btnUp (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNDOWN = 5,	// btnDown (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNABS = 6,	// btnAbs (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNA = 7,	// btnA (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNB = 8,	// btnB (button_id = 0)
+	TG_BTN_SCRMAINMOVE_BTNC = 9,	// btnC (button_id = 0)
+};
 
 extern TG_BUTTON	tguiScrscrMainMoveButtons[];
 extern TG_SCREEN	tguiScreenscrMainMove;

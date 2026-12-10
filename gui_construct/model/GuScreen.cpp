@@ -109,6 +109,18 @@ void GuScreen::SetName(const CString& name)
 	SyncDecorPaintInvariant();
 }
 
+// Имя пользовательской функции по умолчанию: <имя экрана>_<Paint|Process>Func.
+// slot — какой обработчик экрана заполняется (у экрана их два, см. GuScreenFuncSlot).
+// Имя экрана — C-идентификатор (GuIdentifier), поэтому результат тоже C-идентификатор
+// и годится в generated без переименования.
+CString GuScreen::MakeDefaultCustomFuncName(GuScreenFuncSlot slot) const
+{
+	const LPCTSTR suffix = (slot == GuScreenSlot_Process) ? _T("Process") : _T("Paint");
+	CString name;
+	name.Format(_T("%s_%sFunc"), (LPCTSTR)m_name, suffix);
+	return name;
+}
+
 // Элемент по индексу для изменения; NULL — индекс вне диапазона.
 GuElement* GuScreen::GetElement(size_t index)
 {

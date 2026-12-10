@@ -217,7 +217,9 @@ void CGuPropertiesPane::SyncGridTextRectFields(const GuElement* elem)
 	RefreshGridLayout();
 }
 
-// «Своя» в «Функции»: поля имён активны только для соответствующего обработчика.
+// «Своя» в «Функции»: поля имён активны только для соответствующего обработчика,
+// а значения перечитываются из модели — при переключении на «Своя» имя могло быть
+// подставлено автоматически (EnsureCustomFuncName*), и сетка обязана это показать.
 void CGuPropertiesPane::SyncGridFuncCustomFields(const GuElement* elem)
 {
 	if (elem == NULL)
@@ -226,18 +228,27 @@ void CGuPropertiesPane::SyncGridFuncCustomFields(const GuElement* elem)
 	{
 		GuPropId id;
 		BOOL enabled;
+		const CString* name;	// текущее имя из модели (показывается в поле)
 	};
 	const Row rows[] = {
-		{ PropCustomCallPaint, elem->GetCallPaint() == GuElementFunc_Custom },
-		{ PropCustomCallProcess, elem->GetCallProcess() == GuElementFunc_Custom },
-		{ PropCustomCallPress, elem->GetCallPress() == GuElementFunc_Custom },
-		{ PropCustomCallLongpress, elem->GetCallLongpress() == GuElementFunc_Custom },
+		{ PropCustomCallPaint, elem->GetCallPaint() == GuElementFunc_Custom,
+			&elem->GetCustomCallPaintName() },
+		{ PropCustomCallProcess, elem->GetCallProcess() == GuElementFunc_Custom,
+			&elem->GetCustomCallProcessName() },
+		{ PropCustomCallPress, elem->GetCallPress() == GuElementFunc_Custom,
+			&elem->GetCustomCallPressName() },
+		{ PropCustomCallLongpress, elem->GetCallLongpress() == GuElementFunc_Custom,
+			&elem->GetCustomCallLongpressName() },
 	};
 	for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i)
 	{
 		CMFCPropertyGridProperty* p = FindPropertyById(rows[i].id);
-		if (p != NULL)
-			SetPropertyTreeEnabled(p, rows[i].enabled);
+		if (p == NULL)
+			continue;
+		SetPropertyTreeEnabled(p, rows[i].enabled);
+		// Тип варианта при создании — VT_BSTR (CString), поэтому и здесь строка:
+		// SetValue с другим типом ассертит в afxpropertygridctrl.cpp.
+		p->SetValue((_variant_t)*rows[i].name);
 	}
 	RefreshGridLayout();
 }
@@ -251,17 +262,21 @@ void CGuPropertiesPane::SyncGridScreenFuncCustomFields(const GuScreen* scr)
 	{
 		GuPropId id;
 		BOOL enabled;
+		const CString* name;	// текущее имя из модели
 	};
 	const Row rows[] = {
 		{ PropScreenCustomCallPaint, scr->GetCallPaintKind() == GuScreenFunc_Custom
-			&& !scr->HasDecor() },
-		{ PropScreenCustomCallProcess, scr->GetCallProcessKind() == GuScreenFunc_Custom },
+			&& !scr->HasDecor(), &scr->GetCustomCallPaintName() },
+		{ PropScreenCustomCallProcess, scr->GetCallProcessKind() == GuScreenFunc_Custom,
+			&scr->GetCustomCallProcessName() },
 	};
 	for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i)
 	{
 		CMFCPropertyGridProperty* p = FindPropertyById(rows[i].id);
-		if (p != NULL)
-			SetPropertyTreeEnabled(p, rows[i].enabled);
+		if (p == NULL)
+			continue;
+		SetPropertyTreeEnabled(p, rows[i].enabled);
+		p->SetValue((_variant_t)*rows[i].name);
 	}
 	RefreshGridLayout();
 }
@@ -1222,6 +1237,14 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		if (GuParseScreenFuncKindName(str, kind))
 		{
 			scr->SetCallPaintKind(kind);
+			// «Своя» без имени — автоподстановка <имя экрана>_PaintFunc.
+			// У декора имя производное (_tgui_<Screen>ScreenPaint) и уже задано.
+			if (kind == GuScreenFunc_Custom && !scr->HasDecor()
+				&& scr->GetCustomCallPaintName().IsEmpty())
+			{
+				scr->SetCustomCallPaintName(
+					scr->MakeDefaultCustomFuncName(GuScreenSlot_Paint));
+			}
 			project.SetModified(TRUE);
 			SyncGridScreenFuncCustomFields(scr);
 		}
@@ -1233,6 +1256,11 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		if (GuParseScreenFuncKindName(str, kind))
 		{
 			scr->SetCallProcessKind(kind);
+			if (kind == GuScreenFunc_Custom && scr->GetCustomCallProcessName().IsEmpty())
+			{
+				scr->SetCustomCallProcessName(
+					scr->MakeDefaultCustomFuncName(GuScreenSlot_Process));
+			}
 			project.SetModified(TRUE);
 			SyncGridScreenFuncCustomFields(scr);
 		}
@@ -1587,6 +1615,10 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		if (GuParseElementFuncKindName(str, FALSE, kind))
 		{
 			elem->SetCallPaint(kind);
+			// «Своя» без имени: подставляем <имя>_PaintFunc. Уже заданное имя
+			// не меняем — пользователь мог назвать функцию по-своему.
+			if (kind == GuElementFunc_Custom && elem->GetCustomCallPaintName().IsEmpty())
+				elem->SetCustomCallPaintName(elem->MakeDefaultCustomFuncName(GuElementSlot_Paint));
 			project.SetModified(TRUE);
 			SyncGridFuncCustomFields(elem);
 		}
@@ -1598,6 +1630,8 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		if (GuParseElementFuncKindName(str, FALSE, kind))
 		{
 			elem->SetCallProcess(kind);
+			if (kind == GuElementFunc_Custom && elem->GetCustomCallProcessName().IsEmpty())
+				elem->SetCustomCallProcessName(elem->MakeDefaultCustomFuncName(GuElementSlot_Process));
 			project.SetModified(TRUE);
 			SyncGridFuncCustomFields(elem);
 		}
@@ -1609,6 +1643,8 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		if (GuParseElementFuncKindName(str, TRUE, kind))
 		{
 			elem->SetCallPress(kind);
+			if (kind == GuElementFunc_Custom && elem->GetCustomCallPressName().IsEmpty())
+				elem->SetCustomCallPressName(elem->MakeDefaultCustomFuncName(GuElementSlot_Press));
 			project.SetModified(TRUE);
 			SyncGridFuncCustomFields(elem);
 		}
@@ -1620,6 +1656,8 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		if (GuParseElementFuncKindName(str, TRUE, kind))
 		{
 			elem->SetCallLongpress(kind);
+			if (kind == GuElementFunc_Custom && elem->GetCustomCallLongpressName().IsEmpty())
+				elem->SetCustomCallLongpressName(elem->MakeDefaultCustomFuncName(GuElementSlot_Longpress));
 			project.SetModified(TRUE);
 			SyncGridFuncCustomFields(elem);
 		}

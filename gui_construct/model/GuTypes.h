@@ -169,6 +169,24 @@ LPCTSTR GuElementFuncKindDisplayName(GuElementFuncKind kind, BOOL includeNavigat
 // Разобрать выбор из списка; includeNavigation=FALSE отвергает «След./Пред. экран».
 BOOL GuParseElementFuncKindName(LPCTSTR name, BOOL includeNavigation, GuElementFuncKind& outKind);
 
+// Слот обработчика TG_BUTTON::funcs.* (какой именно указатель заполняется).
+// Нужен для автоимени пользовательской функции: режим «Своя» у всех четырёх
+// слотов одинаков, различает их только слот (см. GuElement::MakeDefaultCustomFuncName).
+enum GuElementFuncSlot
+{
+	GuElementSlot_Paint = 0,		// funcs._call_paint
+	GuElementSlot_Process,			// funcs._call_process
+	GuElementSlot_Press,			// funcs._call_press
+	GuElementSlot_Longpress			// funcs._call_longpress
+};
+
+// Слот обработчика экрана (funcs._callpaint / funcs._process).
+enum GuScreenFuncSlot
+{
+	GuScreenSlot_Paint = 0,
+	GuScreenSlot_Process
+};
+
 // Привязка funcs._callpaint / funcs._process экрана (только Default / Custom).
 enum GuScreenFuncKind
 {

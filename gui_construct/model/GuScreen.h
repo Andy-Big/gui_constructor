@@ -66,6 +66,10 @@ public:
 	const CString& GetCustomCallProcessName() const { return m_customCallProcessName; }
 	void SetCustomCallProcessName(const CString& name) { m_customCallProcessName = name; }
 
+	// Имя пользовательской функции по умолчанию для слота: <имя экрана>_<Paint|Process>Func.
+	// Нужно панели свойств при переключении обработчика на «Своя», когда имя ещё пустое.
+	CString MakeDefaultCustomFuncName(GuScreenFuncSlot slot) const;
+
 	// prevscreen: имя экрана проекта (пусто → NULL).
 	const CString& GetPrevScreenName() const { return m_prevScreenName; }
 	void SetPrevScreenName(const CString& screenName) { m_prevScreenName = screenName; }

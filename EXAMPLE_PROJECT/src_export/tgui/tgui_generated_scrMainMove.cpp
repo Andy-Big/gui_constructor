@@ -68,7 +68,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 	tgs->prevscreen = NULL;
 	tgs->btns_count = (uint8_t)TG_BTN_CNT_SCREEN_SCRMAINMOVE;
 	tgs->buttons = tguiScrscrMainMoveButtons;
-	tgs->font = GUIFNT_FONT_FNT11;
+	tgs->font = GUIFNT_FONT_FNT12;
 	tgs->textcolor = LCD_RGB(0x002429);
 	tgs->backcolor = LCD_RGB(0x000000);
 	// tgs->bgimagename = NULL: изображения не выгружаются до E6 (memset).
@@ -77,7 +77,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// indCoord
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[0];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_INDCOORD];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -122,7 +122,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// indCoord_1
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[1];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_INDCOORD_1];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -167,7 +167,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnSpeed
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[2];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNSPEED];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -212,7 +212,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnStep
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[3];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNSTEP];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -257,7 +257,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnUp
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[4];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNUP];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -295,14 +295,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
-		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+		tgb->funcs._call_press = btnUp_PressFunc;
+		tgb->funcs._call_longpress = btnUp_LongpressFunc;
+		tgb->funcs._call_process = btnUp_ProcessFunc;
 	}
 
 	// btnDown
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[5];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNDOWN];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -347,7 +347,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnAbs
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[6];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNABS];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -392,7 +392,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnA
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[7];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNA];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -430,14 +430,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnAPressFunc;
 		tgb->funcs._call_longpress = NULL;
 		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
 	}
 
 	// btnB
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[8];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNB];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -482,7 +482,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnC
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[9];
+		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNC];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;

@@ -15,7 +15,7 @@ void TGUI_ApplyGeneratedConfig(void)
 {
 	tguiDefaultConfig.scrtextcolor = LCD_RGB(0x002429);
 	tguiDefaultConfig.scrbackcolor = LCD_RGB(0x000000);
-	tguiDefaultConfig.scrfont = GUIFNT_FONT_FNT11;
+	tguiDefaultConfig.scrfont = GUIFNT_FONT_FNT12;
 
 	tguiDefaultConfig.btntextcolor_en = LCD_RGB(0xEFF77B);
 	tguiDefaultConfig.btntextcolor_press = LCD_RGB(0xFFFFC5);
