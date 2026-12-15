@@ -54,6 +54,7 @@ protected:
 	afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
 	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+	afx_msg void OnRButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnMButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnMButtonUp(UINT nFlags, CPoint point);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
@@ -192,6 +193,27 @@ private:
 	// примитива → попадание в примитив → снятие выделения). Вынесено из
 	// OnLButtonDown, чтобы ветка слоя не раздувала общий обработчик.
 	void OnLButtonDownBackground(CPoint point, int lx, int ly, BOOL inDevice);
+
+	// --- Контекстное меню холста (правая кнопка мыши) ---
+
+	// Показать меню экрана (правый клик мимо элементов в слое «Элементы»).
+	// clientPt — точка нажатия в координатах клиента, logicalX/logicalY — её
+	// логические координаты; inDevice = FALSE, если точка вне дисплея
+	// (тогда новый элемент ставится в центр дисплея).
+	void ShowCanvasScreenContextMenu(const CPoint& clientPt, int logicalX, int logicalY, BOOL inDevice);
+	// Показать меню элемента (правый клик по элементу в слое «Элементы»).
+	// elementIndex — элемент под курсором (он же становится выделенным),
+	// clientPt — точка нажатия в координатах клиента (позиция меню).
+	// Пункты: «Состояние отображения» (Enabled/Pressed/Disabled/Active),
+	// «Зафиксирован», «Порядок» (Вперёд/Назад/На передний план/На задний план),
+	// «Удалить» — с тем же подтверждением, что в контекстном меню дерева.
+	void ShowCanvasElementContextMenu(int elementIndex, const CPoint& clientPt);
+	// Вставить новый элемент 20×20 с центром в логической точке (logicalX, logicalY).
+	// Общий путь для команды «Проект → Добавить элемент» и контекстного меню холста:
+	// элемент создаётся с дефолтными размерами/свойствами и становится выделенным.
+	// FALSE — активный слой не «Элементы» или экрана нет.
+	BOOL AddNewElementAt(int logicalX, int logicalY);
+
 	// Delete на холсте в слое «Фон»: удалить выделенный примитив (без диалога,
 	// как Delete элемента; подтверждение есть только в дереве).
 	void OnCanvasDeletePrimitive();

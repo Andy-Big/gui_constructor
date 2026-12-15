@@ -117,6 +117,8 @@ enum GuPropUiId
 	GuPropUi_PrimPointY2,			// «Y2» линии
 	GuPropUi_PrimLineColor,			// «Цвет» линии (у линии нет «контура»)
 	GuPropUi_PrimLineWidth,			// «Толщина» линии
+	GuPropUi_PrimTextColor,			// «Цвет текста» текстового примитива
+	GuPropUi_PrimBackColor,			// «Цвет фона» региона текста
 };
 
 // Вернуть текст подписи; для неизвестного id — пустая строка.
@@ -230,3 +232,6 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 // У линии нет заливки и «контура»: одна линия, поэтому подписи без слова «контур».
 #define GU_PROP_STR_PRIM_LINE_COLOR     GuPropUiStr(GuPropUi_PrimLineColor)
 #define GU_PROP_STR_PRIM_LINE_WIDTH     GuPropUiStr(GuPropUi_PrimLineWidth)
+// У текста две предметные подписи: цвет самой надписи и цвет залитого региона.
+#define GU_PROP_STR_PRIM_TEXT_COLOR     GuPropUiStr(GuPropUi_PrimTextColor)
+#define GU_PROP_STR_PRIM_BACK_COLOR     GuPropUiStr(GuPropUi_PrimBackColor)

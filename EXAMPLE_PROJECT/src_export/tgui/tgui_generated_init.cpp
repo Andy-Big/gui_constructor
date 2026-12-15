@@ -2,7 +2,7 @@
 // Ручная правка будет перезаписана при следующем экспорте.
 
 #include "tgui_generated.h"
-#include "tgui_generated_scrMainMove.h"
+#include "tgui_generated_MainMove.h"
 #include "tgui_defaultfuncs.h"
 #include <string.h>
 
@@ -45,7 +45,7 @@ void TGUI_ApplyGeneratedConfig(void)
 // Вызывать после TGUI_ApplyGeneratedConfig(); активный экран назначает прошивка.
 void TGUI_InitGenerated(void)
 {
-	_tgui_Generated_scrMainMoveInit();
+	_tgui_Generated_MainMoveInit();
 }
 
 // Нарисовать примитивы декора. Цвета выставляются перед каждым примитивом:

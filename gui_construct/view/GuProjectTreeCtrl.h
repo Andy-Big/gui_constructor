@@ -56,6 +56,12 @@ public:
 	// инструмента, а не документа).
 	BOOL ActivateScreenAndLayer(size_t screenIndex, GuCanvasLayer layer);
 
+	// Порядок элементов экрана изменился НЕ через дерево (контекстное меню холста,
+	// пункты подменю «Порядок»): перестроить ветку «Элементы» по модели и подсветить
+	// выделенный объект. Модель порядок и индекс выделения уже пересчитала
+	// (GuProject::MoveElement), дереву остаётся только показать результат.
+	void OnElementOrderChanged(size_t screenIndex);
+
 protected:
 	afx_msg void OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult);
 	// Начало перетаскивания узла (разрешено только для элементов экрана).
@@ -181,3 +187,10 @@ class GuProject;	// объявление типа для параметра GuCo
 // Возвращает TRUE, если пользователь подтвердил удаление; FALSE — отказался,
 // экрана нет или он единственный в проекте.
 BOOL GuConfirmDeleteScreen(const GuProject& project, size_t screenIndex);
+
+// Подтверждение удаления элемента — тоже одно на две точки входа: контекстное
+// меню дерева и контекстное меню элемента на холсте (кнопка «Удалить»).
+// project — документ (только чтение); screenIndex/elementIndex — удаляемый элемент.
+// Возвращает TRUE, если пользователь подтвердил удаление; FALSE — отказался,
+// элемента нет или он зафиксирован («замок» группы «Дизайн»).
+BOOL GuConfirmDeleteElement(const GuProject& project, size_t screenIndex, size_t elementIndex);

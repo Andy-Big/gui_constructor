@@ -28,6 +28,10 @@ GuPrimitive::GuPrimitive()
 	, y1(0)
 	, x2(0)
 	, y2(0)
+	, text()
+	, font(kGuFontUnset)
+	, alignH(GuAlignH_Left)
+	, alignV(GuAlignV_Top)
 {
 }
 
@@ -62,6 +66,8 @@ LPCTSTR GuPrimitiveKindDisplayName(GuPrimitiveKind kind)
 		return _T("Круг");
 	case GuPrim_Line:
 		return _T("Линия");
+	case GuPrim_Text:
+		return _T("Текст");
 	default:
 		return _T("(примитив)");
 	}
@@ -88,10 +94,39 @@ BOOL GuPrimitiveValidateAndClamp(GuPrimitive& prim, UINT displayWidth, UINT disp
 	// поэтому style принудительно равен Border (§2.12).
 	if (prim.kind == GuPrim_Line)
 		prim.style = GuPrimStyle_Border;
+	// У текста нет ни контура, ни «фигуры»: весь его вид — залитый регион и
+	// надпись. style = Fill делает запись валидной для общего правила «style != 0»
+	// и не даёт старым/битым файлам отбросить текст как «ничего не рисует».
+	if (prim.kind == GuPrim_Text)
+		prim.style = GuPrimStyle_Fill;
 	// Неизвестные биты style отбрасываем, пустой style — примитив ничего не рисует.
 	prim.style &= (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
 	if (prim.style == 0)
 		return FALSE;
+
+	// --- Текст: регион (x1, y1)-(x2, y2) и выравнивание надписи ---
+	if (prim.kind == GuPrim_Text)
+	{
+		// Геометрия — как у прямоугольника: нормализация углов и сдвиг внутрь
+		// дисплея. Регион нужен и для выравнивания, и для заливки фона.
+		GuRect rc(prim.x1, prim.y1, prim.x2, prim.y2);
+		GuRectClampToDisplay(rc, (UINT)w, (UINT)h);
+		prim.x1 = rc.left;
+		prim.y1 = rc.top;
+		prim.x2 = rc.right;
+		prim.y2 = rc.bottom;
+
+		// Ни скругления, ни толщины контура у текста нет; поля стиля остаются
+		// в структуре ради общей раскладки (запись v20 их не использует).
+		prim.radius = 0;
+		prim.borderWidth = 0;
+
+		// Выравнивание — те же три значения, что TEXT_ALIGN_H/V прошивки.
+		// Неизвестное значение (битый файл) сводим к левому/верхнему краю.
+		prim.alignH = (GuTextAlignH)ClampInt((int)prim.alignH, 0, 2);
+		prim.alignV = (GuTextAlignV)ClampInt((int)prim.alignV, 0, 2);
+		return TRUE;
+	}
 
 	// --- Прямоугольник: углы (radius > 0 — скруглённые) ---
 	if (prim.kind == GuPrim_Rect)

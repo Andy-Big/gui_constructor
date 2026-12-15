@@ -22,6 +22,10 @@ static BOOL ReadUtf8String(CFile& file, CString& outText);
 // файл, записанный одной версией компилятора, не прочитается другой без ошибки.
 static_assert(sizeof(GuipPrimitiveRecordV18) == kGuipPrimitiveRecordSize,
 	"GuipPrimitiveRecordV18 must be 20 bytes");
+// v20 добавляет 4 поля текста; строка идёт отдельно, поэтому размер структуры
+// фиксирован и тоже проверяется на этапе компиляции.
+static_assert(sizeof(GuipPrimitiveRecordV20) == kGuipPrimitiveRecordSizeV20,
+	"GuipPrimitiveRecordV20 must be 24 bytes");
 
 // Длина строки в байтах UTF-8 без завершающего нуля.
 // Возвращает -1, если строку нельзя представить в UTF-8 (битая UTF-16 в CString).
@@ -244,7 +248,9 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 		const GuPrimitive* prim = scr.GetPrimitive(p);
 		if (prim == NULL)
 			return FALSE;
-		GuipPrimitiveRecordV18 rec;
+		// v20: базовая запись + поля текста; строка пишется сразу за структурой
+		// и для фигур пустая, поэтому следующая запись всегда на известном месте.
+		GuipPrimitiveRecordV20 rec;
 		memset(&rec, 0, sizeof(rec));
 		rec.kind = prim->kind;
 		rec.style = prim->style;
@@ -257,7 +263,14 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 		rec.y1 = prim->y1;
 		rec.x2 = prim->x2;
 		rec.y2 = prim->y2;
+		rec.font = (UINT8)prim->font;
+		rec.alignH = (UINT8)prim->alignH;
+		rec.alignV = (UINT8)prim->alignV;
 		buf.Put(rec);
+		// Предел длины (UINT16) проверяет GuipValidateProjectStrings до записи;
+		// здесь FALSE означает, что строку нельзя представить в UTF-8.
+		if (!buf.PutUtf8(prim->text))
+			return FALSE;
 	}
 	return TRUE;
 }
@@ -373,22 +386,54 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 				return FALSE;
 			for (UINT32 p = 0; p < primCount; ++p)
 			{
-				GuipPrimitiveRecordV18 rec;
-				if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
-					return FALSE;
 				GuPrimitive prim;
-				prim.kind = rec.kind;
-				prim.style = rec.style;
-				prim.flags = rec.flags;
-				prim.reserved = rec.reserved;
-				prim.borderWidth = rec.borderWidth;
-				prim.radius = rec.radius;
-				prim.colorFill = rec.colorFill;
-				prim.colorBorder = rec.colorBorder;
-				prim.x1 = rec.x1;
-				prim.y1 = rec.y1;
-				prim.x2 = rec.x2;
-				prim.y2 = rec.y2;
+				if (formatVersion >= 20)
+				{
+					// v20: запись с полями текста, затем UTF-8 строка.
+					GuipPrimitiveRecordV20 rec;
+					if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
+						return FALSE;
+					CString text;
+					if (!ReadUtf8String(file, text))
+						return FALSE;
+					prim.kind = rec.kind;
+					prim.style = rec.style;
+					prim.flags = rec.flags;
+					prim.reserved = rec.reserved;
+					prim.borderWidth = rec.borderWidth;
+					prim.radius = rec.radius;
+					prim.colorFill = rec.colorFill;
+					prim.colorBorder = rec.colorBorder;
+					prim.x1 = rec.x1;
+					prim.y1 = rec.y1;
+					prim.x2 = rec.x2;
+					prim.y2 = rec.y2;
+					prim.font = (GuFont)rec.font;
+					prim.alignH = (GuTextAlignH)rec.alignH;
+					prim.alignV = (GuTextAlignV)rec.alignV;
+					prim.text = text;
+				}
+				else
+				{
+					// v18/v19: только базовые 20 байт; у записей нет текста,
+					// поэтому конструктор GuPrimitive даёт font 0xFF, Left/Top
+					// и пустую строку (миграции значений нет).
+					GuipPrimitiveRecordV18 rec;
+					if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
+						return FALSE;
+					prim.kind = rec.kind;
+					prim.style = rec.style;
+					prim.flags = rec.flags;
+					prim.reserved = rec.reserved;
+					prim.borderWidth = rec.borderWidth;
+					prim.radius = rec.radius;
+					prim.colorFill = rec.colorFill;
+					prim.colorBorder = rec.colorBorder;
+					prim.x1 = rec.x1;
+					prim.y1 = rec.y1;
+					prim.x2 = rec.x2;
+					prim.y2 = rec.y2;
+				}
 				// Валидация и кламп при загрузке обязательны (§2.8): битая запись
 				// отбрасывается, не портя остальные. Неизвестный kind, пустой style
 				// или круг, не помещающийся на дисплее, — FALSE.
@@ -925,9 +970,21 @@ BOOL GuipValidateProjectStrings(const GuProject& project, CString* errorText)
 					_T("Значение"), elemPath, err))
 				return FailGuipValidation(err, errorText);
 		}
+
+		// 3) Тексты примитивов фона (v20). Пишется только строка вида Text,
+		//    но проверяется через ту же функцию, что и текст элемента.
+		for (size_t pi = 0; pi < scr->GetPrimitiveCount(); ++pi)
+		{
+			const GuPrimitive* prim = scr->GetPrimitive(pi);
+			if (prim == NULL || !prim->IsText())
+				continue;
+			if (!CheckGuipStringLength(prim->text,
+					_T("текст примитива"), objectPath, err))
+				return FailGuipValidation(err, errorText);
+		}
 	}
 
-	// 3) Имена ресурсов (§7.4): пользователь их не меняет, но имя всё равно пишется
+	// 4) Имена ресурсов (§7.4): пользователь их не меняет, но имя всё равно пишется
 	//    строкой UTF-8, и предел UINT16 должен быть проверен до записи.
 	const GuProjectResources& resources = project.GetResources();
 	for (size_t i = 0; i < resources.GetFontCount(); ++i)

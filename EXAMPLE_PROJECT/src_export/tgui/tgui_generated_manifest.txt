@@ -10,5 +10,5 @@ fonts/font_fnt24bold.cpp
 fonts/font_fnt48num1_lcd.cpp
 tgui/tgui_generated.h
 tgui/tgui_generated_init.cpp
-tgui/tgui_generated_scrMainMove.h
-tgui/tgui_generated_scrMainMove.cpp
+tgui/tgui_generated_MainMove.h
+tgui/tgui_generated_MainMove.cpp

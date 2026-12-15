@@ -35,7 +35,8 @@ preflight, запись начинается только при отсутст�
 ### `tgui/tgui_generated.h`
 
 - `TguiGeneratedPrimitive` — тип декора (kind/style/borderWidth/radius/
-  colorFill/colorBorder + четыре INT16 геометрии);
+  colorFill/colorBorder + четыре INT16 геометрии); для вида «Текст» — `const char *text`
+  (UTF-8, у фигур `NULL`), `font` (`GUIFNT_*`), `alignH`/`alignV` (`HTA_*`/`VTA_*`);
 - `extern TG_SCREEN tguiScreen<Screen>`, `extern TG_BUTTON tguiScr<Screen>Buttons[]`
   для всех экранов;
 - прототипы `_tgui_Generated_<Screen>Init()`, `TGUI_ApplyGeneratedConfig()`,
@@ -51,7 +52,9 @@ preflight, запись начинается только при отсутст�
 - `TGUI_InitGenerated()` — вызывает per-screen init в порядке проекта. Активный
   экран назначает прошивка (функция его не выставляет).
 - `TGUI_GeneratedDrawDecor()` — печать примитивов: `SetColor`/`SetBackColor` и
-  вызовы `ili9341` (`Fill*`/`Draw*`/`DrawFill*`/`DrawLine`), как в `plan.md` §10.1.
+  вызовы `ili9341` (`Fill*`/`Draw*`/`DrawFill*`/`DrawLine`), как в `plan.md` §10.1;
+  текст (`kind = 3`) — `FillRect` цветом фона региона → `SetFont(GUIFNT_*)` →
+  `_tgui_DrawStringInRect(text, &rect, &opt, LCDUI_TEXT_REGULAR)`.
 
 ### `tgui/tgui_generated_<screen>.h/.cpp`
 
@@ -73,9 +76,25 @@ preflight, запись начинается только при отсутст�
 ### `tgui/tgui_generated_<screen>funcs.h/.cpp`
 
 Создаются **один раз** и никогда не перезаписываются: заглушки пользовательских
-обработчиков (пустые тела). Если функция впервые встречена на нескольких экранах,
+обработчиков. Если функция впервые встречена на нескольких экранах,
 заглушка создаётся один раз (владелец — первый экран), а прототип есть в общем
 заголовке. Уже существующие файлы экспорт только перечисляет в отчёте.
+
+Оба funcs-файла включают `tgui_defaultfuncs.h` (объявления типовых
+обработчиков). Тело заглушки после строки `// TODO: обработчик сгенерирован как
+заглушка.` вызывает **типовой обработчик своего вида** — заглушка сразу
+повторяет поведение прошивки, а свой код можно дописать до или после вызова:
+
+- элемент, `_call_paint` → `_tgui_DefaultButtonPaint`, `_call_process` →
+  `_tgui_DefaultButtonProcess`;
+- экран, `_callpaint` → `_tgui_DefaultScreenPaint`, `_process` →
+  `_tgui_DefaultScreenProcess`;
+- `_call_press`/`_call_longpress` обработчика по умолчанию **не имеют** (переход
+  `BTNA_*` или `NULL`) — их заглушка остаётся пустой, с поясняющим комментарием.
+
+Вид функции определяется по её имени на экране-владельце заглушки
+(`StubKindForName`): сигнатура у всех функций одна, поэтому при совпадении имени
+в нескольких слотах берётся первое совпадение в порядке «экран → элементы».
 
 ### `fonts/lcd_ui_fonts.h` и `fonts/<name>.cpp`
 

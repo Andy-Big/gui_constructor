@@ -93,6 +93,30 @@ BOOL GuConfirmDeleteScreen(const GuProject& project, size_t screenIndex)
 	return AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
+// Подтверждение удаления элемента — общий диалог контекстного меню дерева и
+// контекстного меню элемента на холсте (иначе тексты «Удалить элемент «…»?»
+// разошлись бы). Зафиксированный элемент (флаг группы «Дизайн») не удаляется:
+// как и пункт меню, диалог в этом случае не показывается.
+BOOL GuConfirmDeleteElement(const GuProject& project, size_t screenIndex, size_t elementIndex)
+{
+	const GuScreen* scr = project.GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+	const GuElement* elem = scr->GetElement(elementIndex);
+	if (elem == NULL || scr->GetElementDesignLocked(elementIndex))
+		return FALSE;
+
+	// Пустое имя в подписи заменяем тем же текстом, что и в дереве.
+	CString name = elem->GetElementName();
+	if (name.IsEmpty())
+		name = _T("(элемент)");
+	CString msg;
+	msg.Format(_T("Удалить элемент «%s»?"), (LPCTSTR)name);
+
+	// DEFBUTTON2: по Enter по умолчанию безопасный ответ «Нет».
+	return AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+
 GuProjectTreeCtrl::GuProjectTreeCtrl()
 	: m_syncingSelection(FALSE)
 	, m_hConfigRoot(NULL)
@@ -140,7 +164,8 @@ enum GuProjectTreeContextCmd
 	GuTreeCmd_AddPrimitiveCircle = 8,
 	GuTreeCmd_AddPrimitiveLine = 9,
 	GuTreeCmd_DuplicatePrimitive = 10,
-	GuTreeCmd_DeletePrimitive = 11
+	GuTreeCmd_DeletePrimitive = 11,
+	GuTreeCmd_AddPrimitiveText = 12
 };
 
 static HTREEITEM InsertTreeChild(
@@ -716,6 +741,14 @@ BOOL GuProjectTreeCtrl::ActivateScreenAndLayer(size_t screenIndex, GuCanvasLayer
 			pFrame->SaveActiveCanvasLayer();
 	}
 	return TRUE;
+}
+
+// Порядок элементов изменился не из дерева (меню «Порядок» на холсте):
+// модель уже переставила элементы и пересчитала индекс выделения, поэтому
+// достаточно перестроить ветку «Элементы» — она читает порядок из модели.
+void GuProjectTreeCtrl::OnElementOrderChanged(size_t screenIndex)
+{
+	RebuildElementBranch(screenIndex);
 }
 
 void GuProjectTreeCtrl::OnUserSelection(DWORD_PTR itemData)
@@ -1581,6 +1614,7 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveRect, _T("Прямоугольник"));
 		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveCircle, _T("Круг"));
 		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveLine, _T("Линия"));
+		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveText, _T("Текст"));
 		// Detach передаёт владение подменю родительскому menu; иначе деструктор
 		// CMenu уничтожил бы вложенное меню раньше, чем оно перестанет быть нужно.
 		menu.AppendMenu(MF_POPUP, (UINT_PTR)submenu.Detach(), _T("Добавить примитив"));
@@ -1697,17 +1731,9 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	{
 		if (kind != GuProjectTree_Element || elementIndex < 0)
 			return;
-		const GuScreen* scr = project.GetScreen(screenIndex);
-		const GuElement* elem = (scr != NULL) ? scr->GetElement((size_t)elementIndex) : NULL;
-		if (elem == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
-			return;
-		// Пустое имя элемента в подписи заменяем тем же текстом, что и в дереве.
-		CString name = elem->GetElementName();
-		if (name.IsEmpty())
-			name = _T("(элемент)");
-		CString msg;
-		msg.Format(_T("Удалить элемент «%s»?"), (LPCTSTR)name);
-		if (AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+		// Текст вопроса и проверка «элемент зафиксирован» — в общем помощнике:
+		// тот же диалог показывает контекстное меню элемента на холсте.
+		if (!GuConfirmDeleteElement(project, screenIndex, (size_t)elementIndex))
 			return;
 		if (!project.DeleteElement(screenIndex, (size_t)elementIndex))
 			return;
@@ -1718,6 +1744,7 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	case GuTreeCmd_AddPrimitiveRect:
 	case GuTreeCmd_AddPrimitiveCircle:
 	case GuTreeCmd_AddPrimitiveLine:
+	case GuTreeCmd_AddPrimitiveText:
 	{
 		// Создание разрешено только в активном слое «Фон»: меню по ветке уже
 		// переключает слой, но команда проверяет режим ещё раз (как InsertElement).
@@ -1728,6 +1755,8 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 			primKind = GuPrim_Circle;
 		else if (cmd == GuTreeCmd_AddPrimitiveLine)
 			primKind = GuPrim_Line;
+		else if (cmd == GuTreeCmd_AddPrimitiveText)
+			primKind = GuPrim_Text;
 		// Центр вставки — центр дисплея, вставка в конец (поверх остальных).
 		// Габарит 20×20 и цвета из «Настроек GUI» задаёт GuProject (§3 этап 2b).
 		// Первый примитив заменит пользовательскую функцию отрисовки экрана на

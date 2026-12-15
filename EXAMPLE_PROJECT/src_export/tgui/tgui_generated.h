@@ -25,11 +25,11 @@ typedef struct
 } TguiGeneratedPrimitive;
 
 // Экраны проекта (порядок — порядок проекта).
-extern TG_SCREEN	tguiScreenscrMainMove;
-extern TG_BUTTON	tguiScrscrMainMoveButtons[];
+extern TG_SCREEN	tguiScreenMainMove;
+extern TG_BUTTON	tguiScrMainMoveButtons[];
 
 // Инициализация экранов (заполнение структур значениями проекта).
-void _tgui_Generated_scrMainMoveInit(void);
+void _tgui_Generated_MainMoveInit(void);
 
 // Применить настройки GUI проекта к tguiDefaultConfig (вызвать в TGUI_Init
 // после memset(tgc, 0, ...) и до настройки message box).
@@ -41,9 +41,17 @@ void TGUI_InitGenerated(void);
 void TGUI_GeneratedDrawDecor(const TguiGeneratedPrimitive *items, uint16_t count);
 
 // Пользовательские обработчики (реализация — tgui_generated_*funcs.cpp).
-void btnUp_ProcessFunc(void *tguiobj, void *param);
+void indCoord_ProcessFunc(void *tguiobj, void *param);
+void btnSpeed_ProcessFunc(void *tguiobj, void *param);
+void btnSpeed_PressFunc(void *tguiobj, void *param);
+void btnStep_ProcessFunc(void *tguiobj, void *param);
+void btnStep_PressFunc(void *tguiobj, void *param);
 void btnUp_PressFunc(void *tguiobj, void *param);
-void btnUp_LongpressFunc(void *tguiobj, void *param);
+void btnDown_PressFunc(void *tguiobj, void *param);
+void btnAbs_ProcessFunc(void *tguiobj, void *param);
+void btnAbs_PressFunc(void *tguiobj, void *param);
 void btnAPressFunc(void *tguiobj, void *param);
+void btnB_PressFunc(void *tguiobj, void *param);
+void btnC_PressFunc(void *tguiobj, void *param);
 
 #endif // GUI_GENERATED_TGUI_H

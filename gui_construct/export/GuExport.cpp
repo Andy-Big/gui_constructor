@@ -351,6 +351,13 @@ GuFont GuExportContext::ResolveElementFont(const GuScreen& scr, const GuElement&
 	return 0;
 }
 
+GuFont GuExportContext::ResolvePrimitiveFont(const GuScreen& scr, const GuPrimitive& prim) const
+{
+	// Логика совпадает с GuProject::ResolvePrimitiveDrawFont, но здесь нужен
+	// только индекс: экспорт не рисует, ему важен макрос GUIFNT_*.
+	return m_project.ResolvePrimitiveDrawFont(&prim, &scr);
+}
+
 GuFont GuExportContext::ResolveConfigFont(GuFont font) const
 {
 	return IsValidFontIndex(font) ? font : 0;
@@ -420,6 +427,17 @@ void GuExportContext::CollectUsedFonts()
 				&& !IsValidFontIndex(cfg.m_btnFont))
 				++fallback;
 			MarkFontUsed(ResolveElementFont(*scr, *elem));
+		}
+
+		// Текстовые примитивы декора тоже печатают надпись своим шрифтом:
+		// их шрифт обязан попасть в generated, иначе fonts/<name>.cpp не
+		// сгенерируется и макрос GUIFNT_* в декорной таблице останется пустым.
+		for (size_t p = 0; p < scr->GetPrimitiveCount(); ++p)
+		{
+			const GuPrimitive* prim = scr->GetPrimitive(p);
+			if (prim == NULL || prim->kind != GuPrim_Text)
+				continue;
+			MarkFontUsed(ResolvePrimitiveFont(*scr, *prim));
 		}
 	}
 	if (fallback > 0)

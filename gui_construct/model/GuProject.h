@@ -157,8 +157,11 @@ public:
 	// Цвета — из «Настроек GUI» (btnbackcolor_en / btnbordercolor_en), привязка
 	// к сетке и клэмп к дисплею — те же помощники, что у элементов.
 
-	// Габарит нового примитива по обеим осям, логические px.
+	// Габарит нового примитива по обеим осям, логические px (фигуры).
 	static const int kNewPrimitiveSize = 20;
+	// Ширина региона нового текстового примитива, логические px: в квадрат
+	// 20×20 не влезает даже короткая надпись, а по высоте хватает строки шрифта.
+	static const int kNewTextPrimitiveWidth = 80;
 
 	// Собрать примитив вида kind с центром (centerX, centerY): квадрат 20×20,
 	// привязка к сетке (если включена) и клэмп к дисплею, затем видовая
@@ -294,6 +297,10 @@ public:
 	// Индекс шрифта для отрисовки кнопки: элемент → экран → TG_CONFIG::btnfont →
 	// первый шрифт таблицы. 0xFF — шрифтов в проекте нет (рисуется GDI-текстом).
 	GuFont ResolveElementDrawFont(const GuElement* elem, const GuScreen* scr) const;
+	// Индекс шрифта для текстового примитива: примитив → шрифт экрана →
+	// TG_CONFIG::scrfont → первый шрифт таблицы. 0xFF — шрифтов в проекте нет
+	// (текст примитива не рисуется, регион остаётся залитым цветом фона).
+	GuFont ResolvePrimitiveDrawFont(const GuPrimitive* prim, const GuScreen* scr) const;
 	// Растр шрифта по индексу таблицы проекта; NULL — индекса нет.
 	const GuLcdUiFontBitmap* GetFontBitmapForDraw(GuFont fontId) const;
 

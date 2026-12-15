@@ -8,6 +8,7 @@
 //   затем холст и статусбар перерисовываются через CMainFrame.
 
 #include "stdafx.h"
+#include <vector>
 #include "GuPropertiesPane.h"
 #include "GuPropertyGridListProperty.h"
 #include "GuPropertyGridColorProperty.h"
@@ -47,14 +48,14 @@ static BOOL CheckPropertyUtf8Length(const CString& value, LPCTSTR fieldName,
 	if (byteLen < 0)
 	{
 		message.Format(
-			_T("Строка «%s» элемента «%s» экрана «%s» не является корректным текстом.\n")
+			_T("Строка «%s» объекта «%s» экрана «%s» не является корректным текстом.\n")
 			_T("Введите значение заново."),
 			fieldName, (LPCTSTR)elementName, (LPCTSTR)screenName);
 	}
 	else
 	{
 		message.Format(
-			_T("Строка «%s» элемента «%s» экрана «%s» слишком длинная:\n")
+			_T("Строка «%s» объекта «%s» экрана «%s» слишком длинная:\n")
 			_T("%d байт UTF-8 при пределе %d.\n\n")
 			_T(".guip не сможет её сохранить — сократите текст."),
 			fieldName, (LPCTSTR)elementName, (LPCTSTR)screenName,
@@ -448,6 +449,9 @@ int CGuPropertiesPane::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	const DWORD dwStyle = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP;
 	if (!m_wndPropGrid.Create(dwStyle, rectDummy, this, IDW_GU_PROPERTIES_GRID))
 		return -1;
+
+	// Гриду нужен владелец для перехода по Tab между своими строками.
+	m_wndPropGrid.SetTabHost(this);
 
 	// Внешний вид как в VS (название слева, значение справа).
 	m_wndPropGrid.EnableHeaderCtrl(TRUE);
@@ -1820,6 +1824,50 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 	}
 	m_wndPropGrid.AddProperty(pGeom);
 
+	// --- Текст: надпись, шрифт, выравнивание, цвета ---
+	// У текста нет ни фигуры, ни стиля заливки/контура: это регион с надписью.
+	// Поэтому вместо группы «Стиль» показывается группа «Текст», а цвета
+	// называются по предмету (текст/фон). colorBorder/colorFill переиспользуются
+	// как цвет надписи и цвет фона — см. GuPrimitive.h.
+	if (prim->kind == GuPrim_Text)
+	{
+		CMFCPropertyGridProperty* pText = new CMFCPropertyGridProperty(GU_PROP_STR_TEXT_POSITION);
+		CMFCPropertyGridProperty* pTextValue = new CMFCPropertyGridProperty(
+			GU_PROP_STR_TEXT,
+			(_variant_t)prim->text,
+			GU_PROP_STR_TEXT_DESC);
+		pTextValue->SetData((DWORD_PTR)PropPrimText);
+		pText->AddSubItem(pTextValue);
+
+		pText->AddSubItem(CreateFontListProperty(
+			GU_PROP_STR_FONT, prim->font, PropPrimFont, GuGetProject()));
+
+		// Те же строки Left/Center/Right и Top/Center/Bottom, что у элемента:
+		// значения совпадают с HTA_*/VTA_* прошивки, поэтому parsed-код общий.
+		static const LPCTSTR kAlignH[] = { _T("Left"), _T("Center"), _T("Right") };
+		static const LPCTSTR kAlignV[] = { _T("Top"), _T("Center"), _T("Bottom") };
+		CMFCPropertyGridProperty* pAh = NewListProperty(
+			GU_PROP_STR_ALIGN_H, (_variant_t)kAlignH[prim->alignH], _T(""), PropPrimAlignH);
+		for (int i = 0; i < 3; ++i)
+			AddComboOption(pAh, kAlignH[i]);
+		SetListOnlyProperty(pAh);
+		pText->AddSubItem(pAh);
+
+		CMFCPropertyGridProperty* pAv = NewListProperty(
+			GU_PROP_STR_ALIGN_V, (_variant_t)kAlignV[prim->alignV], _T(""), PropPrimAlignV);
+		for (int i = 0; i < 3; ++i)
+			AddComboOption(pAv, kAlignV[i]);
+		SetListOnlyProperty(pAv);
+		pText->AddSubItem(pAv);
+
+		pText->AddSubItem(AddColorProp(
+			GU_PROP_STR_PRIM_TEXT_COLOR, prim->colorBorder, PropPrimBorderColor));
+		pText->AddSubItem(AddColorProp(
+			GU_PROP_STR_PRIM_BACK_COLOR, prim->colorFill, PropPrimFillColor));
+		m_wndPropGrid.AddProperty(pText);
+		return;
+	}
+
 	// --- Стиль ---
 	// У линии нет ни заливки, ни «контура»: она состоит из одной линии, поэтому
 	// у неё только предметные строки «Цвет» и «Толщина» (без флага Border — он
@@ -1938,7 +1986,10 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	if (pProp == NULL)
 		return FALSE;
 	const GuPropId id = (GuPropId)pProp->GetData();
-	if (id < PropPrimKind || id > PropPrimLineY2)
+	// Диапазон расширяется вместе с набором строк примитива: PropPrimText и
+	// выравнивания идут сразу после геометрии линии. Новые id должны попадать
+	// сюда, иначе их правки молча отбрасывались бы.
+	if (id < PropPrimKind || id > PropPrimAlignV)
 		return FALSE;
 
 	GuScreen* scr = project.GetActiveScreen();
@@ -1959,6 +2010,8 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 		return FALSE;
 
 	const COleVariant var = pProp->GetValue();
+	// Текстовая форма значения: нужна строкам шрифта, выравнивания и надписи.
+	const CString str = VariantToString(var);
 
 	// Прочитать BOOL из свойства: чекбокс отдаёт VT_BOOL, но список/строка
 	// может прийти числом — трактуем «не ноль» как TRUE.
@@ -1977,6 +2030,52 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 			prim->flags |= kGuPrimitiveFlagLocked;
 		else
 			prim->flags &= (UINT8)~kGuPrimitiveFlagLocked;
+		break;
+
+	case PropPrimText:
+	{
+		// Тот же предел длины UINT16, что у текста элемента (P2.18): проверяем
+		// при вводе, иначе документ невозможно будет сохранить. В сообщении
+		// называем объект примитивом, а не элементом — это фон, а не кнопка.
+		CString objName;
+		objName.Format(_T("примитив «%s»"),
+			GuPrimitiveKindDisplayName((GuPrimitiveKind)prim->kind));
+		if (!CheckPropertyUtf8Length(str, GU_PROP_STR_TEXT, scr->GetName(), objName))
+		{
+			pProp->SetValue((_variant_t)prim->text);
+			return FALSE;
+		}
+		prim->text = str;
+		break;
+	}
+
+	case PropPrimFont:
+	{
+		// Имена шрифтов задаёт импорт: ручной ввод не принимается.
+		if (!project.IsFontSelectionEnabled())
+			return TRUE;
+		GuFont font;
+		if (project.ParseFontDisplayName(str, font))
+			prim->font = font;
+		break;
+	}
+
+	case PropPrimAlignH:
+		if (str == _T("Center"))
+			prim->alignH = GuAlignH_Center;
+		else if (str == _T("Right"))
+			prim->alignH = GuAlignH_Right;
+		else
+			prim->alignH = GuAlignH_Left;
+		break;
+
+	case PropPrimAlignV:
+		if (str == _T("Center"))
+			prim->alignV = GuAlignV_Center;
+		else if (str == _T("Bottom"))
+			prim->alignV = GuAlignV_Bottom;
+		else
+			prim->alignV = GuAlignV_Top;
 		break;
 
 	case PropPrimFillOn:
@@ -2033,9 +2132,10 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	case PropPrimX:
 	{
 		const int value = VariantToInt(var, (int)prim->x1);
-		if (prim->kind == GuPrim_Rect)
+		if (prim->kind == GuPrim_Rect || prim->kind == GuPrim_Text)
 		{
-			// Прямоугольник: X — это ПЕРЕМЕЩЕНИЕ левого края, а не правка угла.
+			// Прямоугольник и регион текста: X — это ПЕРЕМЕЩЕНИЕ левого края,
+			// а не правка угла.
 			// Если записать только x1, правая граница останется на месте, и при
 			// уходе x1 правее x2 валидация (нормализация left <= right) просто
 			// поменяет углы местами — пользователь увидит, что примитив не
@@ -2055,7 +2155,7 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	case PropPrimY:
 	{
 		const int value = VariantToInt(var, (int)prim->y1);
-		if (prim->kind == GuPrim_Rect)
+		if (prim->kind == GuPrim_Rect || prim->kind == GuPrim_Text)
 		{
 			// Симметрично X: Y двигает примитив, сохраняя высоту.
 			const int h = prim->GetBoundsRect().Height() + 1;
@@ -2125,6 +2225,162 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 
 	project.SetModified(TRUE);
 	return TRUE;
+}
+
+// Собрать строки панели в порядке отображения (том же, в котором они нарисованы):
+// раскрытые группы разворачиваются, свёрнутые, скрытые и отключённые строки
+// пропускаются — в них нельзя ни ввести значение, ни открыть поле ввода.
+// pGroup — группа, чьи дочерние строки обходятся (NULL — верхний уровень);
+// rows — накопитель листовых (не групповых) строк.
+static void CollectTabProperties(CMFCPropertyGridCtrl& grid,
+	CMFCPropertyGridProperty* pGroup, std::vector<CMFCPropertyGridProperty*>& rows)
+{
+	const int count = (pGroup == NULL) ? grid.GetPropertyCount() : pGroup->GetSubItemsCount();
+	for (int i = 0; i < count; ++i)
+	{
+		CMFCPropertyGridProperty* pProp = (pGroup == NULL)
+			? grid.GetProperty(i) : pGroup->GetSubItem(i);
+		if (pProp == NULL || !pProp->IsVisible())
+			continue;
+		if (pProp->IsGroup())
+		{
+			// Дети свёрнутой группы не видны — Tab проходит мимо них.
+			if (pProp->IsExpanded())
+				CollectTabProperties(grid, pProp, rows);
+			continue;
+		}
+		// Отключённая строка ввода не имеет: Tab на ней «застревал» бы.
+		if (pProp->IsEnabled())
+			rows.push_back(pProp);
+	}
+}
+
+// Найти строку панели по «паспорту» (id свойства + подпись): после фиксации
+// правки панель может перестроиться (переименование экрана/элемента), и
+// указатель, снятый до перестроения, стал бы недействительным.
+// Возвращает NULL, если такой строки в текущем дереве нет.
+static CMFCPropertyGridProperty* FindTabProperty(CMFCPropertyGridCtrl& grid,
+	DWORD_PTR data, const CString& name)
+{
+	std::vector<CMFCPropertyGridProperty*> rows;
+	CollectTabProperties(grid, NULL, rows);
+
+	for (size_t i = 0; i < rows.size(); ++i)
+	{
+		if (rows[i]->GetData() == data && rows[i]->GetName() == name)
+			return rows[i];
+	}
+	return NULL;
+}
+
+// Tab из поля свойства: перейти к следующему полю (Shift+Tab — к предыдущему),
+// после крайнего — по кругу. Значение текущего поля фиксируется тем же путём,
+// что и по Enter: EndEditItem(TRUE) → OnUpdateValue → AFX_WM_PROPERTY_CHANGED.
+// bBack — TRUE для Shift+Tab; возвращает TRUE, если клавиша обработана.
+BOOL CGuPropertiesPane::MoveFocusToAdjacentProperty(BOOL bBack)
+{
+	if (!m_wndPropGrid.GetSafeHwnd())
+		return FALSE;
+
+	CMFCPropertyGridProperty* pCur = m_wndPropGrid.GetCurSel();
+	if (pCur == NULL)
+		return FALSE;
+
+	// Tab — команда панели, только когда фокус в её полях. Если фокус ушёл в
+	// дерево или на холст, клавиша остаётся их навигацией.
+	const BOOL editing = pCur->IsInPlaceEditing();
+	if (!editing && GetFocus() != &m_wndPropGrid)
+		return FALSE;
+
+	// Порядок строк и «следующую» определяем ДО фиксации значения: EndEditItem
+	// может перестроить панель, после чего pCur указывает на удалённый объект.
+	std::vector<CMFCPropertyGridProperty*> rows;
+	CollectTabProperties(m_wndPropGrid, NULL, rows);
+
+	int cur = -1;
+	for (size_t i = 0; i < rows.size(); ++i)
+	{
+		if (rows[i] == pCur)
+		{
+			cur = (int)i;
+			break;
+		}
+	}
+	// Одна строка — переходить некуда, Tab оставляем системе.
+	if (cur < 0 || rows.size() < 2)
+		return FALSE;
+
+	const int rowCount = (int)rows.size();
+	const int nextIndex = bBack
+		? (cur + rowCount - 1) % rowCount
+		: (cur + 1) % rowCount;
+	// «Паспорт» следующей строки — по нему найдём её в перестроенной панели.
+	const DWORD_PTR nextData = rows[(size_t)nextIndex]->GetData();
+	const CString nextName = rows[(size_t)nextIndex]->GetName();
+
+	// Невалидный ввод не отпускает фокус из поля (как при Enter в MFC).
+	if (editing && !m_wndPropGrid.EndEditItem(TRUE))
+		return TRUE;
+
+	CMFCPropertyGridProperty* pNext = FindTabProperty(m_wndPropGrid, nextData, nextName);
+	if (pNext == NULL)
+	{
+		// Набор строк стал другим — берём ту же позицию, а если она вышла за
+		// предел, верхнюю строку (переход всё равно замыкается по кругу).
+		std::vector<CMFCPropertyGridProperty*> rebuilt;
+		CollectTabProperties(m_wndPropGrid, NULL, rebuilt);
+		if (rebuilt.empty())
+			return TRUE;
+		pNext = rebuilt[(size_t)nextIndex < rebuilt.size() ? (size_t)nextIndex : 0];
+	}
+
+	m_wndPropGrid.SetCurSel(pNext);
+	m_wndPropGrid.EnsureVisible(pNext);
+	m_wndPropGrid.EditItem(pNext);
+
+	// EditItem забирает мышь в свой capture (так делает клик по значению), а здесь
+	// правка начата с клавиатуры и кнопка мыши не нажата: без освобождения первый
+	// же клик в любом месте приложения ушёл бы в грид и был бы потерян.
+	if (::GetCapture() == m_wndPropGrid.GetSafeHwnd())
+		::ReleaseCapture();
+
+	if (pNext->IsInPlaceEditing())
+	{
+		// Как OnActivateByTab у MFC: текст поля выделяется, чтобы сразу набрать
+		// новое значение поверх старого.
+		CEdit* pEdit = DYNAMIC_DOWNCAST(CEdit, m_wndPropGrid.GetDlgItem(AFX_PROPLIST_ID_INPLACE));
+		if (pEdit != NULL && ::IsWindow(pEdit->GetSafeHwnd()))
+			pEdit->SetSel(0, -1);
+	}
+	else
+	{
+		// Поле ввода у строки не создалось — фокус остаётся в списке свойств.
+		m_wndPropGrid.SetFocus();
+	}
+	return TRUE;
+}
+
+// Конструктор грида: панель-владелец появится позже (в OnCreate панели).
+CGuPropertyGridCtrl::CGuPropertyGridCtrl()
+	: m_pTabHost(NULL)
+{
+}
+
+// Перехват Tab/Shift+Tab из полей панели. Вызывается раньше базового
+// CMFCPropertyGridCtrl::PreTranslateMessage (тот на Tab зовёт OnActivateByTab и
+// начал бы править текущую строку вместо перехода к следующей), поэтому Tab при
+// живом окне фокуса у грида или его поля ввода обрабатываем сами.
+// Возвращает TRUE, если клавиша отработана; иначе — штатная обработка.
+BOOL CGuPropertyGridCtrl::PreTranslateMessage(MSG* pMsg)
+{
+	// Ctrl+Tab остаётся приложению (переключение документов).
+	if (m_pTabHost != NULL && pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_TAB
+		&& (GetKeyState(VK_CONTROL) & 0x8000) == 0)
+	{
+		if (m_pTabHost->MoveFocusToAdjacentProperty((GetKeyState(VK_SHIFT) & 0x8000) != 0))
+			return TRUE;
+	}
+	return CMFCPropertyGridCtrl::PreTranslateMessage(pMsg);
 }
 
 // Уведомление property grid: применить изменение и обновить холст, статусбар и заголовок.

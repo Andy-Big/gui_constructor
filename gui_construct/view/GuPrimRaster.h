@@ -69,6 +69,8 @@ void GuPrimDrawLine(GuLogicalSurface& surface, int x1, int y1, int x2, int y2,
 //   Rect:   radius = 0 → FillRect/DrawRect/DrawFillRect,
 //           radius > 0 → *RoundRect;
 //   Circle: FillCircle/DrawCircle/DrawFillCircle;
-//   Line:   DrawLine (заливки у линии нет).
+//   Line:   DrawLine (заливки у линии нет);
+//   Text:   ничего — надпись печатается не растеризатором, а портом
+//           _tgui_DrawStringInRect (нужен шрифт таблицы проекта).
 // Поверхность уже приведена к размеру дисплея; модель читается только на чтение.
 void GuPrimDrawPrimitive(GuLogicalSurface& surface, const GuPrimitive& prim);

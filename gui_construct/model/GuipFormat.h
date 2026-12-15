@@ -92,6 +92,12 @@ struct GuipElementAttrsV3
 //      GuipElementBehaviorV19 (options.repaintonpress). Файлы v18 и ниже
 //      читаются как repaintonpress = 1 (дефолт редактора), поэтому вид старых
 //      проектов в предпросмотре не меняется.
+// v20: вид примитива GuPrim_Text (3). Запись примитива стала
+//      GuipPrimitiveRecordV20 (базовые 20 байт + font/alignH/alignV), за ней —
+//      UTF-8 строка текста (UINT16 длина + байты; пустая — 2 нулевых байта).
+//      Строка пишется для КАЖДОГО примитива (у фигур пустая), поэтому раскладка
+//      записи не зависит от вида. Файлы v18/v19 читаются по-старому: у их
+//      примитивов текст пуст, шрифт 0xFF, выравнивание Left/Top.
 //
 // --- v17: встроенные ресурсы, внешних путей нет (§7.1–7.4) ---
 // Изменения в блоках экрана и элемента:
@@ -237,10 +243,11 @@ struct GuipScreenDesignV15
 	UINT8 reserved[2];
 };
 
-// Запись примитива фона экрана (v18). Раскладка 1:1 повторяет GuPrimitive
-// (model/GuPrimitive.h) — 20 байт; смысл полей зависит от kind (см. plan.md §7.3): Rect/RoundRect — углы, Circle — центр + radius,
-// Line — два конца. Геометрия хранится INT16, поэтому круг и произвольный
-// наклонный отрезок не требуют «ограничивающего прямоугольника» в файле.
+// Запись примитива фона экрана (v18). Раскладка 1:1 повторяет базовые поля
+// GuPrimitive (model/GuPrimitive.h) — 20 байт; смысл полей зависит от kind
+// (см. plan.md §7.3): Rect/RoundRect — углы, Circle — центр + radius,
+// Line — два конца, Text — регион. Геометрия хранится INT16, поэтому круг и
+// произвольный наклонный отрезок не требуют «ограничивающего прямоугольника».
 struct GuipPrimitiveRecordV18
 {
 	UINT8  kind;			// GuPrimitiveKind
@@ -248,13 +255,37 @@ struct GuipPrimitiveRecordV18
 	UINT8  flags;			// бит 0 — зафиксирован
 	UINT8  reserved;		// 0
 	UINT16 borderWidth;		// толщина контура/линии, px
-	UINT16 radius;			// радиус RoundRect и Circle, px (Rect/Line — 0)
-	UINT16 colorFill;		// RGB565 заливки (bgcolor)
-	UINT16 colorBorder;		// RGB565 контура/линии (frcolor)
+	UINT16 radius;			// радиус RoundRect и Circle, px (Rect/Line/Text — 0)
+	UINT16 colorFill;		// RGB565 заливки (Text — цвет фона)
+	UINT16 colorBorder;		// RGB565 контура/линии (Text — цвет текста)
 	INT16  x1;				// геометрия, смысл по kind
 	INT16  y1;
 	INT16  x2;
 	INT16  y2;
+};
+
+// Запись примитива v20: те же 20 базовых байт + поля текста. Сразу за структурой
+// идёт UTF-8 строка текста (UINT16 длина + байты) — для ВСЕХ видов, у фигур
+// пустая. Так читатель v20 всегда знает, где начинается следующая запись,
+// и не зависит от kind. Поля text/align для фигур не используются.
+struct GuipPrimitiveRecordV20
+{
+	UINT8  kind;			// GuPrimitiveKind (3 — Text)
+	UINT8  style;			// GuPrimStyle (у Text всегда Fill)
+	UINT8  flags;			// бит 0 — зафиксирован
+	UINT8  reserved;		// 0
+	UINT16 borderWidth;		// толщина контура/линии, px (у Text 0)
+	UINT16 radius;			// радиус RoundRect и Circle, px (у Text 0)
+	UINT16 colorFill;		// RGB565 заливки (Text — цвет фона)
+	UINT16 colorBorder;		// RGB565 контура/линии (Text — цвет текста)
+	INT16  x1;				// геометрия/регион, смысл по kind
+	INT16  y1;
+	INT16  x2;
+	INT16  y2;
+	UINT8  font;			// GuFont: индекс таблицы шрифтов (Text)
+	UINT8  alignH;			// GuTextAlignH (Text)
+	UINT8  alignV;			// GuTextAlignV (Text)
+	UINT8  reserved2;		// резерв, 0
 };
 
 #pragma pack(pop)
@@ -283,12 +314,15 @@ struct GuipImageRecordV17
 };
 #pragma pack(pop)
 
-static const UINT kGuipFormatVersion = 19;
+static const UINT kGuipFormatVersion = 20;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
-// Размер записи примитива фона (v18) — проверяется при чтении, чтобы раскладка
-// GuipPrimitiveRecordV18 не разъехалась с GuPrimitive молча.
+// Размер базовой записи примитива фона (v18) — проверяется при чтении, чтобы
+// раскладка GuipPrimitiveRecordV18 не разъехалась с моделью молча.
 static const UINT kGuipPrimitiveRecordSize = 20;
+// Размер записи примитива v20 (20 базовых + 4 поля текста); UTF-8 строка
+// пишется отдельно сразу за структурой.
+static const UINT kGuipPrimitiveRecordSizeV20 = 24;
 
 // Проверить сигнатуру и поддерживаемую версию формата.
 // Возвращает TRUE, если файл можно пытаться читать.

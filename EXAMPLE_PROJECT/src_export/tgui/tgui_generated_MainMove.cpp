@@ -1,6 +1,6 @@
 // Сгенерировано gui_construct (E5). Ручная правка будет перезаписана.
-// Экран «scrMainMove»: массивы кнопок и инициализация TG_SCREEN/TG_BUTTON.
-#include "tgui_generated_scrMainMove.h"
+// Экран «MainMove»: массивы кнопок и инициализация TG_SCREEN/TG_BUTTON.
+#include "tgui_generated_MainMove.h"
 #include "tgui_generated.h"
 #include "tgui_defaultfuncs.h"
 #include <string.h>
@@ -10,21 +10,21 @@ extern LcdILI9341 devLcd;
 
 // Кнопки экрана: порядок = порядок отрисовки (верхний — последним).
 // При 0 кнопок размер массива 1: C++ не допускает массив нулевого размера.
-TG_BUTTON tguiScrscrMainMoveButtons[TG_BTN_CNT_SCREEN_SCRMAINMOVE > 0 ? TG_BTN_CNT_SCREEN_SCRMAINMOVE : 1];
-TG_SCREEN tguiScreenscrMainMove;
+TG_BUTTON tguiScrMainMoveButtons[TG_BTN_CNT_SCREEN_MAINMOVE > 0 ? TG_BTN_CNT_SCREEN_MAINMOVE : 1];
+TG_SCREEN tguiScreenMainMove;
 
-// Примитивы фона экрана «scrMainMove» в порядке отрисовки (нижний — первым).
-static const TguiGeneratedPrimitive tguiScrscrMainMoveButtonsDecor[] =
+// Примитивы фона экрана «MainMove» в порядке отрисовки (нижний — первым).
+static const TguiGeneratedPrimitive tguiScrMainMoveDecor[] =
 {
 	{ 0, 1, 1, 14, 0xE77D, 0x4453, 0, 0, 319, 239 },
 	{ 2, 2, 1, 0, 0x328B, 0x9535, 238, 0, 238, 180 },
 	{ 2, 2, 1, 0, 0x328B, 0x9535, 0, 180, 319, 180 },
 };
 
-// Отрисовка экрана «scrMainMove»: фон, декор, затем кнопки.
+// Отрисовка экрана «MainMove»: фон, декор, затем кнопки.
 // Повторяет _tgui_DefaultScreenPaint, но между фоном и кнопками печатает
 // примитивы фона; bgimagename до E6 не выгружается (NULL).
-void _tgui_scrMainMoveScreenPaint(void *tguiobj, void *param)
+void _tgui_MainMoveScreenPaint(void *tguiobj, void *param)
 {
 	TG_SCREEN *thisscr = (TG_SCREEN*)tguiobj;
 	uint16_t oldcolor;
@@ -43,7 +43,7 @@ void _tgui_scrMainMoveScreenPaint(void *tguiobj, void *param)
 	devLcd.FillRect(0, 0, devLcd.GetScreenWidth() - 1, devLcd.GetScreenHeight() - 1);
 
 	// Декор — часть фона, поэтому до кнопок.
-	TGUI_GeneratedDrawDecor(tguiScrscrMainMoveButtonsDecor, (uint16_t)(sizeof(tguiScrscrMainMoveButtonsDecor) / sizeof(tguiScrscrMainMoveButtonsDecor[0])));
+	TGUI_GeneratedDrawDecor(tguiScrMainMoveDecor, (uint16_t)(sizeof(tguiScrMainMoveDecor) / sizeof(tguiScrMainMoveDecor[0])));
 
 	for (i = 0; i < thisscr->btns_count; i++)
 	{
@@ -57,27 +57,27 @@ void _tgui_scrMainMoveScreenPaint(void *tguiobj, void *param)
 	devLcd.SetFont(oldfont);
 }
 
-// Заполнить экран «scrMainMove» значениями проекта.
+// Заполнить экран «MainMove» значениями проекта.
 // Вызывается из TGUI_InitGenerated(); повторный вызов безопасен.
-void _tgui_Generated_scrMainMoveInit(void)
+void _tgui_Generated_MainMoveInit(void)
 {
-	TG_SCREEN *tgs = &tguiScreenscrMainMove;
+	TG_SCREEN *tgs = &tguiScreenMainMove;
 
 	memset(tgs, 0, sizeof(TG_SCREEN));
 
 	tgs->prevscreen = NULL;
-	tgs->btns_count = (uint8_t)TG_BTN_CNT_SCREEN_SCRMAINMOVE;
-	tgs->buttons = tguiScrscrMainMoveButtons;
+	tgs->btns_count = (uint8_t)TG_BTN_CNT_SCREEN_MAINMOVE;
+	tgs->buttons = tguiScrMainMoveButtons;
 	tgs->font = GUIFNT_FONT_FNT12;
 	tgs->textcolor = LCD_RGB(0x002429);
 	tgs->backcolor = LCD_RGB(0x000000);
 	// tgs->bgimagename = NULL: изображения не выгружаются до E6 (memset).
-	tgs->funcs._callpaint = _tgui_scrMainMoveScreenPaint;
+	tgs->funcs._callpaint = _tgui_MainMoveScreenPaint;
 	tgs->funcs._process = _tgui_DefaultScreenProcess;
 
 	// indCoord
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_INDCOORD];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_INDCOORD];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -110,19 +110,19 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->border_width = 1;
 		// options: active/pressed/disabled/needrepaint — состояние выполнения,
 		// в generated не присваиваются (остаются 0 после memset).
-		tgb->options.repaintonpress = 1;
+		tgb->options.repaintonpress = 0;
 		tgb->options.bgpaint = BGP_NONE;
 		tgb->textoptions.textalign_h = HTA_RIGHT;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
 		tgb->funcs._call_press = NULL;
 		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+		tgb->funcs._call_process = indCoord_ProcessFunc;
 	}
 
 	// indCoord_1
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_INDCOORD_1];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_INDCOORD_1];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -162,12 +162,12 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
 		tgb->funcs._call_press = NULL;
 		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+		tgb->funcs._call_process = NULL;
 	}
 
 	// btnSpeed
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNSPEED];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNSPEED];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -205,14 +205,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnSpeed_PressFunc;
 		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+		tgb->funcs._call_process = btnSpeed_ProcessFunc;
 	}
 
 	// btnStep
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNSTEP];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNSTEP];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -250,14 +250,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnStep_PressFunc;
 		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+		tgb->funcs._call_process = btnStep_ProcessFunc;
 	}
 
 	// btnUp
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNUP];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNUP];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -296,13 +296,13 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
 		tgb->funcs._call_press = btnUp_PressFunc;
-		tgb->funcs._call_longpress = btnUp_LongpressFunc;
-		tgb->funcs._call_process = btnUp_ProcessFunc;
+		tgb->funcs._call_longpress = NULL;
+		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
 	}
 
 	// btnDown
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNDOWN];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNDOWN];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -340,14 +340,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnDown_PressFunc;
 		tgb->funcs._call_longpress = NULL;
 		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
 	}
 
 	// btnAbs
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNABS];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNABS];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -385,14 +385,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnAbs_PressFunc;
 		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
+		tgb->funcs._call_process = btnAbs_ProcessFunc;
 	}
 
 	// btnA
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNA];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNA];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -437,7 +437,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 
 	// btnB
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNB];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNB];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -475,14 +475,14 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnB_PressFunc;
 		tgb->funcs._call_longpress = NULL;
 		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
 	}
 
 	// btnC
 	{
-		TG_BUTTON *tgb = &tguiScrscrMainMoveButtons[TG_BTN_SCRMAINMOVE_BTNC];
+		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNC];
 		memset(tgb, 0, sizeof(TG_BUTTON));
 		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
 		tgb->button_id = 0;
@@ -520,7 +520,7 @@ void _tgui_Generated_scrMainMoveInit(void)
 		tgb->textoptions.textalign_h = HTA_CENTER;
 		tgb->textoptions.textalign_v = VTA_CENTER;
 		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
+		tgb->funcs._call_press = btnC_PressFunc;
 		tgb->funcs._call_longpress = NULL;
 		tgb->funcs._call_process = _tgui_DefaultButtonProcess;
 	}

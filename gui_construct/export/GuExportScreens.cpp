@@ -222,6 +222,52 @@ static void CollectScreenCustomNames(const GuScreen& scr, std::vector<CString>& 
 	}
 }
 
+// Вид пользовательской функции: определяет, какой обработчик по умолчанию
+// вызывается из созданной ОДИН РАЗ заглушки. У press/longpress обработчика по
+// умолчанию в tgui нет (там переход BTNA_* или NULL), поэтому их тело пустое.
+enum GuExportStubKind
+{
+	GuStub_None = 0,		// press/longpress: вызова по умолчанию нет
+	GuStub_ButtonPaint,		// элемент: _tgui_DefaultButtonPaint
+	GuStub_ButtonProcess,	// элемент: _tgui_DefaultButtonProcess
+	GuStub_ScreenPaint,		// экран: _tgui_DefaultScreenPaint
+	GuStub_ScreenProcess	// экран: _tgui_DefaultScreenProcess
+};
+
+// Определить вид пользовательской функции по её имени.
+// Параметры: scr — экран-владелец заглушки (заглушка создаётся на экране первого
+// вхождения имени); name — имя функции из проекта.
+// Возвращает вид заглушки (GuStub_None — обработчик без умолчания).
+// Одно имя может стоять в нескольких слотах разных объектов: сигнатура у всех
+// одна, поэтому берётся ПЕРВОЕ совпадение в порядке «экран → элементы», и тело
+// общей заглушки вызывает соответствующий типовой обработчик.
+static GuExportStubKind StubKindForName(const GuScreen& scr, const CString& name)
+{
+	if (name.IsEmpty())
+		return GuStub_None;
+
+	if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.HasDecor()
+		&& scr.GetCustomCallPaintName() == name)
+		return GuStub_ScreenPaint;
+	if (scr.GetCallProcessKind() == GuScreenFunc_Custom
+		&& scr.GetCustomCallProcessName() == name)
+		return GuStub_ScreenProcess;
+
+	for (size_t e = 0; e < scr.GetElementCount(); ++e)
+	{
+		const GuElement* elem = scr.GetElement(e);
+		if (elem == NULL)
+			continue;
+		if (elem->GetCallPaint() == GuElementFunc_Custom
+			&& elem->GetCustomCallPaintName() == name)
+			return GuStub_ButtonPaint;
+		if (elem->GetCallProcess() == GuElementFunc_Custom
+			&& elem->GetCustomCallProcessName() == name)
+			return GuStub_ButtonProcess;
+	}
+	return GuStub_None;
+}
+
 // ============================================================================
 // Общий заголовок tgui_generated.h
 // ============================================================================
@@ -242,8 +288,10 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 	// Тип примитива декора. Порядок и смысл полей — как у GuPrimitive (модель),
 	// поэтому массив декора заполняется значениями из .guip без преобразований.
 	w.Line(_T("// Примитив фона экрана в сгенерированном виде (декоративный слой)."));
-	w.Line(_T("// kind: 0 — прямоугольник, 1 — круг, 2 — линия;"));
+	w.Line(_T("// kind: 0 — прямоугольник, 1 — круг, 2 — линия, 3 — текст;"));
 	w.Line(_T("// style: бит 0 — заливка, бит 1 — контур; цвета — RGB565."));
+	w.Line(_T("// Текст: text — UTF-8 надпись (NULL у фигур), font — GUIFNT_*, alignH/alignV"));
+	w.Line(_T("// соответствуют HTA_*/VTA_* и передаются в _tgui_DrawStringInRect."));
 	w.Line(_T("typedef struct"));
 	w.Line(_T("{"));
 	w.Line(_T("\tuint8_t\tkind;"));
@@ -256,6 +304,10 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 	w.Line(_T("\tint16_t\ty1;"));
 	w.Line(_T("\tint16_t\tx2;"));
 	w.Line(_T("\tint16_t\ty2;"));
+	w.Line(_T("\tconst char *text;\t// надпись текста (kind 3), UTF-8; у фигур NULL"));
+	w.Line(_T("\tuint8_t\tfont;\t\t// индекс шрифта (GUIFNT_*), 0xFF — не задан"));
+	w.Line(_T("\tuint8_t\talignH;\t\t// HTA_LEFT/HTA_CENTER/HTA_RIGHT"));
+	w.Line(_T("\tuint8_t\talignV;\t\t// VTA_TOP/VTA_CENTER/VTA_BOTTOM"));
 	w.Line(_T("} TguiGeneratedPrimitive;"));
 	w.Blank();
 
@@ -507,6 +559,26 @@ static BOOL WriteInitCpp(GuExportContext& ctx)
 	w.Line(_T("\t\t\tdevLcd.DrawLine((uint16_t)p->x1, (uint16_t)p->y1, (uint16_t)p->x2, (uint16_t)p->y2, p->borderWidth);"));
 	w.Line(_T("\t\t\tbreak;"));
 	w.Blank();
+	w.Line(_T("\t\tcase 3:\t// текст: регион заливается colorFill, надпись — colorBorder"));
+	w.Line(_T("\t\t{"));
+	w.Line(_T("\t\t\tTG_RECT trect;"));
+	w.Line(_T("\t\t\tTG_TEXTOPTIONS topt;"));
+	w.Line(_T("\t\t\ttrect.left = p->x1;"));
+	w.Line(_T("\t\t\ttrect.top = p->y1;"));
+	w.Line(_T("\t\t\ttrect.right = p->x2;"));
+	w.Line(_T("\t\t\ttrect.bottom = p->y2;"));
+	w.Line(_T("\t\t\tmemset(&topt, 0, sizeof(topt));"));
+	w.Line(_T("\t\t\ttopt.textalign_h = (p->alignH == 1) ? HTA_CENTER : ((p->alignH == 2) ? HTA_RIGHT : HTA_LEFT);"));
+	w.Line(_T("\t\t\ttopt.textalign_v = (p->alignV == 1) ? VTA_CENTER : ((p->alignV == 2) ? VTA_BOTTOM : VTA_TOP);"));
+	w.Line(_T("\t\t\t// Фон региона — непрозрачный прямоугольник примитива (как на МК)."));
+	w.Line(_T("\t\t\tdevLcd.SetBackColor(p->colorFill);"));
+	w.Line(_T("\t\t\tdevLcd.FillRect(p->x1, p->y1, p->x2, p->y2);"));
+	w.Line(_T("\t\t\tdevLcd.SetColor(p->colorBorder);"));
+	w.Line(_T("\t\t\tdevLcd.SetFont((LCDUI_FONT_TYPE)p->font);"));
+	w.Line(_T("\t\t\t_tgui_DrawStringInRect((char*)p->text, &trect, &topt, LCDUI_TEXT_REGULAR);"));
+	w.Line(_T("\t\t\tbreak;"));
+	w.Line(_T("\t\t}"));
+	w.Blank();
 	w.Line(_T("\t\tdefault:"));
 	w.Line(_T("\t\t\tbreak;"));
 	w.Line(_T("\t\t}"));
@@ -621,11 +693,18 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 		const GuPrimitive* prim = scr.GetPrimitive(p);
 		if (prim == NULL)
 			continue;
-		line.Format(_T("\t{ %d, %d, %d, %d, 0x%04X, 0x%04X, %d, %d, %d, %d },"),
+		line.Format(_T("\t{ %d, %d, %d, %d, 0x%04X, 0x%04X, %d, %d, %d, %d, %s, %s, %d, %d },"),
 			(int)prim->kind, (int)prim->style,
 			(int)prim->borderWidth, (int)prim->radius,
 			(unsigned int)prim->colorFill, (unsigned int)prim->colorBorder,
-			(int)prim->x1, (int)prim->y1, (int)prim->x2, (int)prim->y2);
+			(int)prim->x1, (int)prim->y1, (int)prim->x2, (int)prim->y2,
+			// У фигур текста нет: NULL и «не задан», чтобы строка таблицы читалась
+			// единообразно, а цвета/геометрия остались на своих местах.
+			(prim->kind == GuPrim_Text) ? (LPCTSTR)GuExportTextLiteral(prim->text) : _T("NULL"),
+			(prim->kind == GuPrim_Text)
+				? (LPCTSTR)ctx.FontMacro(ctx.ResolvePrimitiveFont(scr, *prim)) : _T("0xFF"),
+			(prim->kind == GuPrim_Text) ? (int)prim->alignH : 0,
+			(prim->kind == GuPrim_Text) ? (int)prim->alignV : 0);
 		w.Line(line);
 	}
 	w.Line(_T("};"));
@@ -940,6 +1019,9 @@ static void WriteScreenStubs(GuExportContext& ctx, const GuScreen& scr,
 	header.Line(line);
 	header.Blank();
 	header.Line(_T("#include \"tgui.h\""));
+	// Обработчики по умолчанию (_tgui_DefaultButtonPaint и т.п.) объявлены здесь:
+	// тело сгенерированной заглушки начинается с их вызова.
+	header.Line(_T("#include \"tgui_defaultfuncs.h\""));
 	header.Blank();
 	line.Format(_T("// Обработчики экрана «%s» и его элементов."), (LPCTSTR)scr.GetName());
 	header.Line(line);
@@ -957,6 +1039,9 @@ static void WriteScreenStubs(GuExportContext& ctx, const GuScreen& scr,
 	cpp.Line(_T("// экспорт его не перезаписывает — реализуйте обработчики здесь."));
 	line.Format(_T("#include \"tgui_generated_%sfuncs.h\""), (LPCTSTR)scr.GetName());
 	cpp.Line(line);
+	// Обработчики по умолчанию: их вызывает тело каждой заглушки, поэтому
+	// include нужен и в .cpp (не полагаемся на транзитивное включение).
+	cpp.Line(_T("#include \"tgui_defaultfuncs.h\""));
 	cpp.Blank();
 	for (size_t i = 0; i < names.size(); ++i)
 	{
@@ -966,6 +1051,31 @@ static void WriteScreenStubs(GuExportContext& ctx, const GuScreen& scr,
 		cpp.Line(_T("\t(void)tguiobj;"));
 		cpp.Line(_T("\t(void)param;"));
 		cpp.Line(_T("\t// TODO: обработчик сгенерирован как заглушка."));
+
+		// Вызов типового обработчика tgui: заглушка сразу повторяет поведение
+		// прошивки (как если бы пользовательская функция не задавалась), а
+		// собственный код можно дописать до или после вызова.
+		switch (StubKindForName(scr, names[i]))
+		{
+		case GuStub_ButtonPaint:
+			cpp.Line(_T("\t_tgui_DefaultButtonPaint(tguiobj, param);"));
+			break;
+		case GuStub_ButtonProcess:
+			cpp.Line(_T("\t_tgui_DefaultButtonProcess(tguiobj, param);"));
+			break;
+		case GuStub_ScreenPaint:
+			cpp.Line(_T("\t_tgui_DefaultScreenPaint(tguiobj, param);"));
+			break;
+		case GuStub_ScreenProcess:
+			cpp.Line(_T("\t_tgui_DefaultScreenProcess(tguiobj, param);"));
+			break;
+		case GuStub_None:
+		default:
+			// У press/longpress обработчика по умолчанию нет: оставляем пусто,
+			// чтобы заглушка не подменяла переход, заданный в поле функции.
+			cpp.Line(_T("\t// Обработчика по умолчанию для press/longpress нет."));
+			break;
+		}
 		cpp.Line(_T("}"));
 		cpp.Blank();
 	}

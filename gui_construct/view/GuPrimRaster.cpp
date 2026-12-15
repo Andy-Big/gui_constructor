@@ -781,6 +781,12 @@ void GuPrimDrawPrimitive(GuLogicalSurface& surface, const GuPrimitive& prim)
 		GuPrimDrawLine(surface, (int)prim.x1, (int)prim.y1,
 			(int)prim.x2, (int)prim.y2, width, borderColor);
 		break;
+	case GuPrim_Text:
+		// Текст растеризаторами не печатается: ему нужен растр шрифта из
+		// таблицы ресурсов проекта, которой у этой функции нет. Заливку региона
+		// и надпись рисует CChildView::DrawPrimitives через GuLcdUiText
+		// (порт _tgui_DrawStringInRect), export — самой библиотечной функцией.
+		break;
 	default:
 		// Неизвестный вид в модель не попадает (валидация при загрузке),
 		// но отрисовка не должна зависеть от этого инварианта.

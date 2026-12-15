@@ -6,6 +6,7 @@
 #define GUI_GENERATED_LCDUI_FONTS_H
 
 #include <stdint.h>
+#include <stddef.h>	// NULL для _GetFontByID
 
 typedef uint8_t LCDUI_FONT_TYPE;
 
@@ -33,5 +34,30 @@ extern LCDUI_FONT	font_font_fnt14bold;
 extern LCDUI_FONT	font_font_fnt18bold;
 extern LCDUI_FONT	font_font_fnt24bold;
 extern LCDUI_FONT	font_font_fnt48num1_lcd;
+
+// Растр шрифта по его идентификатору из generated (GUIFNT_*).
+// NULL — идентификатор не входит в экспортированный набор шрифтов.
+inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE id)
+{
+	switch (id)
+	{
+		case GUIFNT_FONT_FNT12:
+			return &font_font_fnt12;
+		case GUIFNT_FONT_FNT12BOLD:
+			return &font_font_fnt12bold;
+		case GUIFNT_FONT_FNT14:
+			return &font_font_fnt14;
+		case GUIFNT_FONT_FNT14BOLD:
+			return &font_font_fnt14bold;
+		case GUIFNT_FONT_FNT18BOLD:
+			return &font_font_fnt18bold;
+		case GUIFNT_FONT_FNT24BOLD:
+			return &font_font_fnt24bold;
+		case GUIFNT_FONT_FNT48NUM1_LCD:
+			return &font_font_fnt48num1_lcd;
+		default:
+			return NULL;
+	}
+}
 
 #endif // GUI_GENERATED_LCDUI_FONTS_H

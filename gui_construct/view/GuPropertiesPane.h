@@ -11,10 +11,37 @@ class GuTguiConfig;
 class CGuPropertyGridListProperty;
 class GuScreen;
 class GuProject;
+class CGuPropertiesPane;
+
+// Список свойств панели. Отличается от CMFCPropertyGridCtrl только обработкой Tab.
+// Штатный грид ловит клавишу в PreTranslateMessage → OnActivateByTab, то есть
+// ДО панели: он начинал бы править текущую же строку, а у строки с кнопкой
+// переключал фокус на кнопку. Здесь Tab отдаётся панели — переход к следующей
+// строке панели (см. CGuPropertiesPane::MoveFocusToAdjacentProperty).
+class CGuPropertyGridCtrl : public CMFCPropertyGridCtrl
+{
+public:
+	// m_pTabHost = NULL до SetTabHost(): панель-владелец появится после Create.
+	CGuPropertyGridCtrl();
+
+	// Панель-владелец, которой передаётся Tab из полей свойств
+	// (NULL — клавиша обрабатывается штатно).
+	void SetTabHost(CGuPropertiesPane* pTabHost) { m_pTabHost = pTabHost; }
+
+	// Перехват Tab/Shift+Tab раньше базового обработчика.
+	// Возвращает TRUE, если клавиша уже отработана (переход к соседнему полю).
+	virtual BOOL PreTranslateMessage(MSG* pMsg);
+
+private:
+	CGuPropertiesPane* m_pTabHost;	// панель свойств, выполняющая переход по Tab
+};
 
 // Панель CMFCPropertyGridCtrl: свойства выбранного элемента или активного экрана (E4).
 class CGuPropertiesPane : public CWnd
 {
+	// Переход по Tab выполняет панель, а вызывает его грид (см. CGuPropertyGridCtrl).
+	friend class CGuPropertyGridCtrl;
+
 public:
 	CGuPropertiesPane();
 
@@ -104,6 +131,10 @@ private:
 		PropPrimLineY1,			// Line: Y первого конца
 		PropPrimLineX2,			// Line: X второго конца
 		PropPrimLineY2,			// Line: Y второго конца
+		PropPrimText,			// Text: строка надписи (UTF-8 в .guip)
+		PropPrimFont,			// Text: шрифт (GuFont)
+		PropPrimAlignH,			// Text: горизонтальное выравнивание
+		PropPrimAlignV,			// Text: вертикальное выравнивание
 		PropScreenName = 100,	// имя активного экрана
 		PropScreenBackColor,	// цвет фона экрана (RGB565)
 		PropScreenTextColor,	// цвет текста экрана (RGB565)
@@ -196,7 +227,7 @@ private:
 	CMFCPropertyGridProperty* AddScreenFuncCombo(
 		LPCTSTR label, GuScreenFuncKind current, GuPropId id);
 
-	CMFCPropertyGridCtrl m_wndPropGrid;	// сам список свойств (дочернее окно панели)
+	CGuPropertyGridCtrl m_wndPropGrid;	// сам список свойств (дочернее окно панели)
 	BOOL m_refreshing;					// TRUE — идёт перестроение, изменения игнорируются
 	// Свернутые группы property grid (ключ — имя группы, для вложенных «родитель|…|имя»).
 	CMap<CString, LPCTSTR, BOOL, BOOL> m_collapsedGroups;
@@ -216,6 +247,9 @@ private:
 		const GuProject& project, BOOL underlay);
 	// Включить/выключить строки после смены «Зафиксирован», «Весь элемент», «Своя» в «Функции».
 	void SyncGridAfterDesignLockChange(BOOL locked);
+	// Перевести фокус на соседнее поле панели (bBack — на предыдущее, Shift+Tab);
+	// после крайней строки переход замыкается по кругу.
+	BOOL MoveFocusToAdjacentProperty(BOOL bBack);
 	void SyncGridTextRectFields(const class GuElement* elem);
 	void SyncGridFuncCustomFields(const class GuElement* elem);
 	void SyncGridScreenFuncCustomFields(const GuScreen* scr);

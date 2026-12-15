@@ -51,19 +51,25 @@ static BOOL WriteOneFont(GuExportContext& ctx, const GuExportFontInfo& info,
 	const std::vector<UINT8>& data = bitmap.GetData();
 	line.Format(_T("static const uint8_t %s_data[] = {"), (LPCTSTR)info.m_name);
 	writer.Line(line);
+	line.Empty();
 	for (size_t i = 0; i < data.size(); ++i)
 	{
-		line.Format(_T("0x%02X"), (unsigned int)data[i]);
+		// Накопление строки ТОЛЬКО через "+=" (как у таблицы ширин): Format()
+		// заменяет содержимое целиком, и раньше строка на 16 байт перезаписывалась
+		// каждым байтом — в файл попадал один байт из 16 (i == 15, 31, ...), растр
+		// выходил в 16 раз короче, и на МК шрифт рисовался мусором из чужой памяти.
+		if ((i % 16) == 0)
+			line = _T("\t");
+		CString value;
+		value.Format(_T("0x%02X"), (unsigned int)data[i]);
+		line += value;
 		if (i + 1 < data.size())
-			line += _T(",");
+			line += _T(", ");
+		// 16 байт в строке; последняя строка закрывается без висящей запятой.
 		if ((i % 16) == 15 || i + 1 == data.size())
 		{
-			writer.Line(_T("\t") + line);
+			writer.Line(line);
 			line.Empty();
-		}
-		else
-		{
-			line += _T(" ");
 		}
 	}
 	writer.Line(_T("};"));

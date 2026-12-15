@@ -216,6 +216,12 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Цвет");
 	case GuPropUi_PrimLineWidth:
 		return _T("Толщина");
+	// Текст — не фигура: подписи называют предмет (надпись и её фон), а не
+	// «заливку/контур», которых у текстового примитива нет.
+	case GuPropUi_PrimTextColor:
+		return _T("Цвет текста");
+	case GuPropUi_PrimBackColor:
+		return _T("Цвет фона");
 	default:
 		return _T("");
 	}

@@ -13,6 +13,7 @@
 #include "MainFrm.h"
 #include "view/DesignHostWnd.h"
 #include "view/GuProjectTreeCtrl.h"	// GuConfirmDeleteScreen — общий диалог удаления экрана
+#include "view/GuPropertyUiStrings.h"	// подписи «Дизайн» — общие с панелью свойств
 #include "Resource.h"
 #include "model/GuProject.h"
 #include "view/GuDesignUnderlayDraw.h"
@@ -334,6 +335,7 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_WM_MOUSEWHEEL()
 	ON_WM_LBUTTONDOWN()
 	ON_WM_LBUTTONUP()
+	ON_WM_RBUTTONDOWN()
 	ON_WM_MBUTTONDOWN()
 	ON_WM_MBUTTONUP()
 	ON_WM_MOUSEMOVE()
@@ -707,16 +709,20 @@ void CChildView::InvalidateElementVisualChange(const GuScreen* scr, int index,
 	InvalidateLogicalBand(band, bandCount);
 }
 
-// Собрать логический прямоугольник, который примитив реально занимает на кадре.
+// Собрать логические прямоугольники, которые примитив реально занимает на кадре.
 //
 // Параметры: scr — экран примитива (NULL — ничего не добавляется); index — индекс
 // примитива; outRects — массив не менее kMaxVisualRects элементов.
-// Возвращает число заполненных прямоугольников (0 или 1).
+// Возвращает число заполненных прямоугольников (0..kMaxVisualRects).
 //
-// Одна полоса, а не набор, как у элемента: у примитива нет ни текста, ни фона-BMP,
-// всё его изображение укладывается в габарит фигуры. У линии габарит расширяется
-// на смещение толщины (GuPrimitiveDrawnBounds) — иначе после перетаскивания
-// от толстого отрезка остаются «хвосты» на прежнем месте.
+// Обычно одна полоса: у фигуры всё изображение укладывается в габарит. У линии
+// габарит расширяется на смещение толщины (GuPrimitiveDrawnBounds) — иначе после
+// перетаскивания от толстого отрезка остаются «хвосты» на прежнем месте.
+//
+// Текст — исключение: DrawStringInRect центрирует надпись по ПОЛНОЙ измеренной
+// ширине (не урезая до региона) и переносит по экрану, поэтому глифы могут выйти
+// за габарит вправо/вниз. Для него добавляется вторая полоса — MeasureDrawnRect
+// из того же кэша раскладки, что и отрисовка (fixes.md 2.5).
 int CChildView::CollectPrimitiveVisualRects(const GuScreen* scr, int index, GuRect outRects[kMaxVisualRects])
 {
 	if (scr == NULL || outRects == NULL || index < 0)
@@ -726,6 +732,24 @@ int CChildView::CollectPrimitiveVisualRects(const GuScreen* scr, int index, GuRe
 		return 0;
 
 	GuPrimitiveDrawnBounds(*prim, outRects[0]);
+
+	if (prim->kind == GuPrim_Text && !prim->text.IsEmpty())
+	{
+		const GuProject& roProject = GuGetProject();
+		const GuFont drawFont = roProject.ResolvePrimitiveDrawFont(prim, scr);
+		const GuLcdUiFontBitmap* pFont = roProject.GetFontBitmapForDraw(drawFont);
+		if (pFont != NULL && roProject.IsFontSelectionEnabled())
+		{
+			GuRect glyphs;
+			if (GuLcdUiText::MeasureDrawnRect(*pFont, prim->text, prim->GetBoundsRect(),
+					prim->alignH, prim->alignV, GuLcdUiText_Regular,
+					(int)roProject.GetDisplayWidth(), (int)roProject.GetDisplayHeight(), glyphs))
+			{
+				outRects[1] = glyphs;
+				return 2;
+			}
+		}
+	}
 	return 1;
 }
 
@@ -1229,6 +1253,67 @@ void CChildView::DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits,
 		const GuPrimitive* prim = scr->GetPrimitive(i);
 		if (prim == NULL)
 			continue;
+
+		// Текст — не фигура: заливается регион цветом фона, затем надпись
+		// печатается портом _tgui_DrawStringInRect (выравнивание и переносы —
+		// как на МК). Шрифт берётся из таблицы проекта с тем же каскадом
+		// «элемент → экран → TG_CONFIG → первый шрифт», что у элемента.
+		if (prim->kind == GuPrim_Text)
+		{
+			const GuRect rc = prim->GetBoundsRect();
+			const COLORREF backCr = GuRgb565ToColorRef(prim->colorFill);
+			const COLORREF textCr = GuRgb565ToColorRef(prim->colorBorder);
+
+			// Фон региона заливается всегда — даже с пустой надписью: на МК
+			// это непрозрачный прямоугольник примитива.
+			GuPrimFillRect(m_logicalSurface, (int)rc.left, (int)rc.top,
+				(int)rc.right, (int)rc.bottom, backCr);
+
+			if (!prim->text.IsEmpty())
+			{
+				// Дефолтный проект (const-аксессор) не годится: нужен растр шрифта.
+				GuProject& project = GuGetProject();
+				const GuFont drawFont = project.ResolvePrimitiveDrawFont(prim, scr);
+				const GuLcdUiFontBitmap* pFont = project.GetFontBitmapForDraw(drawFont);
+				if (pFont != NULL && project.IsFontSelectionEnabled())
+				{
+					// Opt без ALIGN*: выравнивание уже учтено DrawStringInRect
+					// (tx/ty считает ComputeTextOrigin), как в прошивке.
+					GuLcdUiText::DrawStringInRect(
+						m_logicalSurface, *pFont, prim->text, rc,
+						prim->alignH, prim->alignV,
+						GuLcdUiText_Regular, textCr, backCr);
+				}
+				else
+				{
+					// Шрифта нет — как у элемента: GDI в device-координатах,
+					// предварительно выведя уже нарисованные примитивы.
+					FlushLogicalSurface(dc, device, targetBits, targetWidth, targetHeight, FALSE);
+					CRect trc;
+					LogicalToDevice(rc, trc);
+					const int oldBk = dc.SetBkMode(TRANSPARENT);
+					COLORREF oldTx = dc.SetTextColor(textCr);
+					UINT dt = DT_NOPREFIX | DT_WORDBREAK;
+					switch (prim->alignH)
+					{
+					case GuAlignH_Center: dt |= DT_CENTER; break;
+					case GuAlignH_Right:  dt |= DT_RIGHT; break;
+					default:              dt |= DT_LEFT; break;
+					}
+					switch (prim->alignV)
+					{
+					case GuAlignV_Center: dt |= DT_VCENTER | DT_SINGLELINE; break;
+					case GuAlignV_Bottom: dt |= DT_BOTTOM | DT_SINGLELINE; break;
+					default:              dt |= DT_TOP; break;
+					}
+					dc.DrawText(prim->text, &trc, dt);
+					dc.SetTextColor(oldTx);
+					dc.SetBkMode(oldBk);
+				}
+			}
+			continue;
+		}
+
 		GuPrimDrawPrimitive(m_logicalSurface, *prim);
 	}
 
@@ -2786,6 +2871,370 @@ void CChildView::OnLButtonUp(UINT nFlags, CPoint point)
 	CWnd::OnLButtonUp(nFlags, point);
 }
 
+// Правая кнопка мыши на холсте: меню зависит от активного слоя и объекта
+// под курсором (plan.md §7.3):
+//   * слой «Элементы», клик мимо элементов — меню экрана;
+//   * слой «Элементы», клик по элементу — меню элемента;
+//   * слой «Фон» — меню фона/примитива (ещё не реализовано).
+void CChildView::OnRButtonDown(UINT nFlags, CPoint point)
+{
+	SetFocus();
+
+	// Во время перетаскивания/панорамирования меню не показываем: модальный
+	// цикл TrackPopupMenu конфликтует с SetCapture и пересчётом геометрии.
+	if (m_dragMode != DragNone || m_middlePanActive)
+		return;
+
+	GuProject& project = GuGetProject();
+
+	// Точка в логических координатах дисплея; inDevice = FALSE — вне дисплея
+	// (тогда элемент создаётся в центре, а не в «серой» области вокруг).
+	int lx = 0;
+	int ly = 0;
+	const BOOL inDevice = ClientToLogical(point, lx, ly);
+
+	// Слой «Фон»: здесь живут примитивы, меню экрана/элемента к ним не относится
+	// (меню фона — следующий шаг).
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return;
+
+	// Клик по элементу — меню элемента (он же станет выделенным).
+	if (inDevice)
+	{
+		const int hit = HitTestElement(lx, ly);
+		if (hit >= 0)
+		{
+			ShowCanvasElementContextMenu(hit, point);
+			return;
+		}
+	}
+
+	ShowCanvasScreenContextMenu(point, lx, ly, inDevice);
+}
+
+// Показать контекстное меню экрана.
+// clientPt — точка нажатия в координатах клиента (позиция меню), logicalX/logicalY —
+// её логические координаты; inDevice = FALSE, если точка вне дисплея — тогда новый
+// элемент ставится в центр дисплея.
+// Галочки сетки ставятся по текущему состоянию проекта, а сами команды
+// выполняют обработчики главного меню: так контекстное меню и «Вид → Сетка»
+// не расходятся ни в поведении, ни в пометке документа изменённым.
+void CChildView::ShowCanvasScreenContextMenu(const CPoint& clientPt, int logicalX, int logicalY, BOOL inDevice)
+{
+	const GuProject& project = GuGetProject();
+
+	CMenu menu;
+	if (!menu.CreatePopupMenu())
+		return;
+
+	menu.AppendMenu(MF_STRING, ID_PROJECT_ADD_ELEMENT, _T("Вставить новый элемент"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	// Подменю «Сетка»: пункты дублируют «Вид → Сетка» главного меню.
+	CMenu gridMenu;
+	if (!gridMenu.CreatePopupMenu())
+		return;
+	gridMenu.AppendMenu(MF_STRING | (project.IsGridVisible() ? MF_CHECKED : 0),
+		ID_VIEW_GRID_SHOW, _T("Показать"));
+	gridMenu.AppendMenu(MF_STRING | (project.IsGridSnapEnabled() ? MF_CHECKED : 0),
+		ID_VIEW_GRID_SNAP, _T("Привязка"));
+	// «Размер...» — не флаг, а диалог (как в главном меню), поэтому без галочки:
+	// галочка означала бы состояние, которого у шага сетки нет. Текущий шаг
+	// показываем в подписи, чтобы не открывать диалог ради проверки.
+	CString sizeLabel;
+	sizeLabel.Format(_T("Размер... (%u px)"), project.GetGridSize());
+	gridMenu.AppendMenu(MF_STRING, ID_VIEW_GRID_SIZE, sizeLabel);
+	// Detach передаёт владение подменю родительскому menu; иначе деструктор
+	// CMenu уничтожил бы вложенное меню раньше, чем оно перестанет быть нужно.
+	menu.AppendMenu(MF_POPUP, (UINT_PTR)gridMenu.Detach(), _T("Сетка"));
+
+	CPoint screenPt = clientPt;
+	ClientToScreen(&screenPt);
+	// Меню должно получить фокус, иначе оно не закроется по клику вне его.
+	SetForegroundWindow();
+
+	// TPM_RETURNCMD: TrackPopupMenu сам возвращает выбранную команду и не
+	// отправляет WM_COMMAND — выполняем её ниже явно.
+	const UINT cmd = (UINT)menu.TrackPopupMenu(
+		TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+		screenPt.x, screenPt.y, this);
+	menu.DestroyMenu();
+
+	if (cmd == 0)
+		return;
+
+	if (cmd == ID_PROJECT_ADD_ELEMENT)
+	{
+		// Точка вставки — место правого клика. GetCursorPos здесь уже не годится:
+		// после закрытия меню курсор стоит на выбранном пункте, а не на холсте.
+		const GuProject& projectNow = GuGetProject();
+		int centerX = (int)projectNow.GetDisplayWidth() / 2;
+		int centerY = (int)projectNow.GetDisplayHeight() / 2;
+		if (inDevice)
+		{
+			centerX = logicalX;
+			centerY = logicalY;
+		}
+		AddNewElementAt(centerX, centerY);
+		return;
+	}
+
+	// Сетка: выполняем те же обработчики, что у главного меню — они ставят
+	// SetModified, перерисовывают холст и обновляют заголовок окна.
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->SendMessage(WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+}
+
+// --- Команды контекстного меню элемента на холсте ---
+//
+// Отдельные идентификаторы нужны потому, что эти действия есть только в этом меню:
+// у главного меню своих команд для состояния/фиксации/порядка нет. TrackPopupMenu
+// вызывается с TPM_RETURNCMD, поэтому ON_COMMAND-обработчики не требуются —
+// команда разбирается сразу после закрытия меню (как у меню дерева).
+static const UINT kCanvasElemCmdStateFirst = 1;		// «Enabled» = 1 + GuVisualState_En
+static const UINT kCanvasElemCmdStateLast = kCanvasElemCmdStateFirst + GuVisualState_Count - 1;
+static const UINT kCanvasElemCmdLocked = 10;		// «Зафиксирован» (флаг группы «Дизайн»)
+static const UINT kCanvasElemCmdOrderForward = 20;	// на одну строку ниже в дереве
+static const UINT kCanvasElemCmdOrderBackward = 21;	// на одну строку выше в дереве
+static const UINT kCanvasElemCmdOrderToFront = 22;	// в конец списка (поверх всех)
+static const UINT kCanvasElemCmdOrderToBack = 23;	// в начало списка (под всеми)
+static const UINT kCanvasElemCmdDuplicate = 25;		// дублировать (копия за исходным)
+static const UINT kCanvasElemCmdDelete = 30;		// удалить (с подтверждением)
+
+// Показать контекстное меню элемента (правый клик по элементу в слое «Элементы»).
+//
+// elementIndex — элемент под курсором; clientPt — точка нажатия в координатах
+// клиента (в ней открывается меню). Перед показом элемент становится выделенным:
+// команды меню и панель свойств должны относиться к объекту ПОД КУРСОРОМ, а не
+// к тому, что был выбран раньше (как правый клик по узлу дерева).
+//
+// Пункты:
+//   * «Состояние отображения» — radio-пункты Enabled/Pressed/Disabled/Active:
+//     то же свойство, что «Дизайн → Состояние отображения» панели свойств;
+//   * «Зафиксирован» — галочка, дублирует «Дизайн → Зафиксирован»;
+//   * «Порядок» — сдвиг в порядке отрисовки (порядок вектора = порядок отрисовки:
+//     верхняя строка дерева рисуется первой и лежит НИЖЕ остальных);
+//   * «Дублировать элемент» — копия сразу за исходным (как в дереве);
+//   * «Удалить элемент» — с тем же диалогом, что контекстное меню дерева
+//     (GuConfirmDeleteElement).
+void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& clientPt)
+{
+	GuProject& project = GuGetProject();
+	GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL || elementIndex < 0)
+		return;
+
+	// Индекс в size_t: элемент — часть модели экрана, индекс уже проверен моделью.
+	const size_t sel = (size_t)elementIndex;
+
+	// Перед меню выделяем элемент под курсором (иначе «Состояние отображения»
+	// поменяло бы отрисовку одного элемента, а панель свойств показывала бы другой).
+	if (project.GetSelectedElementIndex() != elementIndex)
+	{
+		project.SetSelectedElementIndex(elementIndex);
+		CMainFrame* pFrameSel = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrameSel != NULL)
+			pFrameSel->RefreshAfterSelectionChange();
+		// Свежий указатель на экран: перестройка панели свойств не меняет состав
+		// экранов, но указатель, взятый до — источника лишних предположений.
+		scr = project.GetActiveScreen();
+		if (scr == NULL)
+			return;
+	}
+
+	const size_t count = scr->GetElementCount();
+	// «Зафиксирован» разрешает правку только группы «Дизайн», поэтому фиксация —
+	// единственное, что можно менять у зафиксированного элемента (как в панели свойств).
+	const BOOL locked = scr->GetElementDesignLocked(sel);
+	// Текущее состояние предпросмотра — оно и помечается галочкой в подменю.
+	const GuVisualState state = scr->GetElementDesignPreviewState(sel);
+	// Порядок можно менять только когда есть куда двигать: у края списка пункт гаснет.
+	const BOOL canMoveUp = (sel > 0);
+	const BOOL canMoveDown = (sel + 1 < count);
+
+	CMenu menu;
+	if (!menu.CreatePopupMenu())
+		return;
+
+	// 1) «Состояние отображения»: id = kCanvasElemCmdStateFirst + GuVisualState.
+	CMenu stateMenu;
+	if (!stateMenu.CreatePopupMenu())
+		return;
+	for (int vs = GuVisualState_En; vs < GuVisualState_Count; ++vs)
+	{
+		stateMenu.AppendMenu(MF_STRING,
+			kCanvasElemCmdStateFirst + (UINT)vs,
+			GuVisualStateDisplayName((GuVisualState)vs));
+	}
+	// Radio-галочка у текущего состояния: CheckMenuRadioItem ставит точку и
+	// снимает отметки у соседних пунктов группы (обычный MF_CHECKED выглядел бы
+	// как независимый флажок у каждого состояния).
+	stateMenu.CheckMenuRadioItem(kCanvasElemCmdStateFirst, kCanvasElemCmdStateLast,
+		kCanvasElemCmdStateFirst + (UINT)state, MF_BYCOMMAND);
+	menu.AppendMenu(MF_POPUP, (UINT_PTR)stateMenu.Detach(), GU_PROP_STR_DESIGN_PREVIEW_STATE);
+
+	// 2) «Зафиксирован» — тот же флаг, что «Дизайн → Зафиксирован» в панели свойств.
+	// Подписи берём из общих строк панели свойств, чтобы меню холста и панель
+	// не разошлись при переименовании пункта.
+	menu.AppendMenu(MF_STRING | (locked ? MF_CHECKED : 0),
+		kCanvasElemCmdLocked, GU_PROP_STR_DESIGN_LOCKED);
+	menu.AppendMenu(MF_SEPARATOR);
+
+	// 3) «Порядок»: «Вперёд» — на строку ниже (позже в порядке отрисовки, то есть
+	// ближе к зрителю), «На передний план» — в конец списка. «Назад» и «На задний
+	// план» — наоборот. На краю списка сдвиг невозможен — пункты погашены.
+	CMenu orderMenu;
+	if (!orderMenu.CreatePopupMenu())
+		return;
+	orderMenu.AppendMenu(MF_STRING | (canMoveDown ? 0 : MF_GRAYED),
+		kCanvasElemCmdOrderForward, _T("Вперёд"));
+	orderMenu.AppendMenu(MF_STRING | (canMoveUp ? 0 : MF_GRAYED),
+		kCanvasElemCmdOrderBackward, _T("Назад"));
+	orderMenu.AppendMenu(MF_STRING | (canMoveDown ? 0 : MF_GRAYED),
+		kCanvasElemCmdOrderToFront, _T("На передний план"));
+	orderMenu.AppendMenu(MF_STRING | (canMoveUp ? 0 : MF_GRAYED),
+		kCanvasElemCmdOrderToBack, _T("На задний план"));
+	menu.AppendMenu(MF_POPUP, (UINT_PTR)orderMenu.Detach(), _T("Порядок"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	// 4) «Дублировать элемент» — то же, что пункт контекстного меню дерева
+	// (GuTreeCmd_DuplicateElement): копия вставляется сразу за исходным, то есть
+	// ниже строкой в дереве и поверх него в порядке отрисовки, и становится
+	// выделенной. Копия сохраняет настройки группы «Дизайн» (включая фиксацию),
+	// а имя уникализируется на экране — так же делает GuProject::DuplicateElement.
+	menu.AppendMenu(MF_STRING, kCanvasElemCmdDuplicate, _T("Дублировать элемент"));
+	// «Удалить элемент»: зафиксированный элемент не удаляется — как и в дереве.
+	// Подпись совпадает с пунктом контекстного меню дерева.
+	menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+		kCanvasElemCmdDelete, _T("Удалить элемент"));
+
+	CPoint screenPt = clientPt;
+	ClientToScreen(&screenPt);
+	// Меню должно получить фокус, иначе оно не закроется по клику вне его.
+	SetForegroundWindow();
+
+	// TPM_RETURNCMD: TrackPopupMenu сам возвращает выбранную команду и не
+	// отправляет WM_COMMAND — разбираем её ниже.
+	const UINT cmd = (UINT)menu.TrackPopupMenu(
+		TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+		screenPt.x, screenPt.y, this);
+	menu.DestroyMenu();
+
+	if (cmd == 0)
+		return;
+
+	// Модель могла измениться, пока меню было открыто (других правок в модальном
+	// цикле нет, но экран/выделение берём заново — по тому же принципу, что и в дереве).
+	GuProject& projectNow = GuGetProject();
+	GuScreen* scrNow = projectNow.GetActiveScreen();
+	if (scrNow == NULL)
+		return;
+	const size_t screenIndex = projectNow.GetActiveScreenIndex();
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	// TRUE — модели нужен полный кадр и обновление панелей после команды.
+	BOOL changed = FALSE;
+
+	if (cmd >= kCanvasElemCmdStateFirst && cmd <= kCanvasElemCmdStateLast)
+	{
+		// Состояние предпросмотра: холст через GetPreviewVisualState выведет элемент
+		// цветами выбранного состояния (Pressed без options.repaintonpress — Enabled).
+		scrNow->SetElementDesignPreviewState(sel,
+			(GuVisualState)(int)(cmd - kCanvasElemCmdStateFirst));
+		projectNow.SetModified(TRUE);
+		changed = TRUE;
+	}
+	else if (cmd == kCanvasElemCmdLocked)
+	{
+		scrNow->SetElementDesignLocked(sel, !locked);
+		projectNow.SetModified(TRUE);
+		changed = TRUE;
+	}
+	else if (cmd >= kCanvasElemCmdOrderForward && cmd <= kCanvasElemCmdOrderToBack)
+	{
+		// Позиция вставки в модели (см. GuScreen::MoveElementToSlot): «вперёд» —
+		// сразу за следующим элементом, «назад» — на место предыдущего, «на передний
+		// план» — в конец списка (slot == count), «на задний» — в начало (slot == 0).
+		const size_t curCount = scrNow->GetElementCount();
+		size_t slot = (size_t)-1;
+		if (cmd == kCanvasElemCmdOrderForward)
+			slot = (sel + 1 < curCount) ? sel + 2 : (size_t)-1;
+		else if (cmd == kCanvasElemCmdOrderBackward)
+			slot = (sel > 0) ? sel - 1 : (size_t)-1;
+		else if (cmd == kCanvasElemCmdOrderToFront)
+			slot = (sel + 1 < curCount) ? curCount : (size_t)-1;
+		else
+			slot = (sel > 0) ? 0 : (size_t)-1;
+
+		// MoveElement сам пересчитает индекс выделения — перемещённый элемент
+		// останется выделенным, поэтому `sel` после вызова не используется.
+		if (slot != (size_t)-1 && projectNow.MoveElement(screenIndex, sel, slot))
+		{
+			// Порядок узлов дерева приводим к модели (из меню холста дерево о нём не знает).
+			if (pFrame != NULL)
+				pFrame->GetDesignHost().GetProjectTree().OnElementOrderChanged(screenIndex);
+			changed = TRUE;
+		}
+	}
+	else if (cmd == kCanvasElemCmdDuplicate)
+	{
+		// Копия вставляется сразу за исходным и становится выделенной
+		// (GuProject::DuplicateElement пересчитывает выделение на копию).
+		const size_t newIndex = projectNow.DuplicateElement(screenIndex, sel);
+		if (newIndex != (size_t)-1)
+		{
+			if (pFrame != NULL)
+				pFrame->GetDesignHost().NotifyElementAdded(screenIndex, newIndex);
+			changed = TRUE;
+		}
+	}
+	else if (cmd == kCanvasElemCmdDelete)
+	{
+		// Тот же диалог, что у контекстного меню дерева; после удаления индекс
+		// `sel` уже недействителен, поэтому панель строится по новому выделению.
+		if (GuConfirmDeleteElement(projectNow, screenIndex, sel)
+			&& projectNow.DeleteElement(screenIndex, sel))
+		{
+			if (pFrame != NULL)
+				pFrame->GetDesignHost().NotifyElementRemoved(screenIndex, sel);
+			changed = TRUE;
+		}
+	}
+
+	// Холст, панель свойств, строка состояния и заголовок — по новому состоянию модели.
+	if (changed && pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+}
+
+// Вставить новый элемент с центром в логической точке (logicalX, logicalY).
+// Элемент создаётся с дефолтным размером/стилем (GuProject::InsertElementOnScreen:
+// дефолты из «Настроек GUI»), становится выделенным, дерево/холст/свойства
+// обновляются. Возвращает TRUE, если элемент добавлен (FALSE — не слой «Элементы»
+// или в проекте нет активного экрана).
+BOOL CChildView::AddNewElementAt(int logicalX, int logicalY)
+{
+	// В слое «Фон» элементы не создаются (plan.md §7.3): проверка страхует
+	// от вызова в обход меню (акселератор, будущий код).
+	if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+		return FALSE;
+
+	const size_t newIdx = GuGetProject().AddElementOnActiveScreen(logicalX, logicalY);
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		if (newIdx != (size_t)-1)
+		{
+			const size_t si = GuGetProject().GetActiveScreenIndex();
+			pFrame->GetDesignHost().NotifyElementAdded(si, newIdx);
+		}
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+		RefreshDesignStatusBar();
+	return newIdx != (size_t)-1;
+}
+
 // Средняя кнопка — панорамирование холста: запоминаем точку и текущий пан.
 void CChildView::OnMButtonDown(UINT nFlags, CPoint point)
 {
@@ -2945,16 +3394,15 @@ void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 // приходит мимо пункта меню (пункт при этом ещё и гасится через ON_UPDATE_COMMAND_UI).
 void CChildView::OnProjectAddElement()
 {
-	if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
-		return;
-
-	CPoint cursor;
-	::GetCursorPos(&cursor);
-	ScreenToClient(&cursor);
-
 	const GuProject& project = GuGetProject();
 	int centerX = (int)project.GetDisplayWidth() / 2;
 	int centerY = (int)project.GetDisplayHeight() / 2;
+
+	// Точка вставки — под курсором мыши (курсор в момент нажатия Insert/пункта меню);
+	// вне дисплея остаётся центр.
+	CPoint cursor;
+	::GetCursorPos(&cursor);
+	ScreenToClient(&cursor);
 	int lx = 0;
 	int ly = 0;
 	if (ClientToLogical(cursor, lx, ly))
@@ -2963,20 +3411,9 @@ void CChildView::OnProjectAddElement()
 		centerY = ly;
 	}
 
-	const size_t newIdx = GuGetProject().AddElementOnActiveScreen(centerX, centerY);
-	Invalidate(FALSE);
-	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
-	if (pFrame != NULL)
-	{
-		if (newIdx != (size_t)-1)
-		{
-			const size_t si = GuGetProject().GetActiveScreenIndex();
-			pFrame->GetDesignHost().NotifyElementAdded(si, newIdx);
-		}
-		pFrame->RefreshAfterSelectionChange();
-	}
-	else
-		RefreshDesignStatusBar();
+	// Проверка слоя и обновление панелей — внутри AddNewElementAt (общий путь
+	// с контекстным меню холста).
+	AddNewElementAt(centerX, centerY);
 }
 
 // «Проект → Добавить экран».

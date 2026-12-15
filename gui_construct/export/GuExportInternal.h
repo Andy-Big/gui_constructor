@@ -55,6 +55,9 @@ public:
 	GuFont ResolveScreenFont(const GuScreen& scr) const;
 	GuFont ResolveElementFont(const GuScreen& scr, const GuElement& elem) const;
 	GuFont ResolveConfigFont(GuFont font) const;
+	// Шрифт текстового примитива декора — тот же каскад, что у элемента:
+	// примитив → экран → TG_CONFIG scrfont → первый шрифт проекта.
+	GuFont ResolvePrimitiveFont(const GuScreen& scr, const GuPrimitive& prim) const;
 
 	// TRUE — индекс задаёт существующий шрифт таблицы проекта.
 	BOOL IsValidFontIndex(GuFont font) const;

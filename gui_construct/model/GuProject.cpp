@@ -674,10 +674,19 @@ BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotInd
 // Примитивы фона (.guip v18, plan.md §7.3)
 // ============================================================================
 
-// Цвета нового примитива из «Настроек GUI» (TG_CONFIG). Берутся цвета
-// состояния Enabled — так же, как элемент по умолчанию получает btn*_en.
+// Цвета и шрифт нового примитива из «Настроек GUI» (TG_CONFIG). Для фигур берутся
+// цвета состояния Enabled — так же, как элемент по умолчанию получает btn*_en.
+// Текст — часть фона, поэтому берёт экранные scrtextcolor/scrbackcolor/scrfont
+// (в TG_CONFIG текст экрана и его фон — отдельная пара полей).
 void GuProject::ApplyTguiConfigToPrimitive(GuPrimitive& primitive) const
 {
+	if (primitive.kind == GuPrim_Text)
+	{
+		primitive.colorBorder = m_tguiConfig.m_scrTextColor;	// scrtextcolor — цвет текста
+		primitive.colorFill = m_tguiConfig.m_scrBackColor;		// scrbackcolor — цвет фона
+		primitive.font = m_tguiConfig.m_scrFont;				// scrfont
+		return;
+	}
 	primitive.colorFill = m_tguiConfig.m_btnBackColorEn;	// btnbackcolor_en
 	primitive.colorBorder = m_tguiConfig.m_btnBorderColorEn;	// btnbordercolor_en
 }
@@ -692,14 +701,22 @@ void GuProject::ApplyTguiConfigToPrimitive(GuPrimitive& primitive) const
 GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, int centerY) const
 {
 	const int sz = kNewPrimitiveSize;
-	const int half = sz / 2;
 
 	// Квадрат вокруг точки вставки (границы включительные: правая = left + sz - 1).
+	// Исключение — текст: в квадрат 20×20 не влезает даже короткая надпись,
+	// поэтому регион по умолчанию шире (80×20, но не больше дисплея).
+	int szW = sz;
+	int szH = sz;
+	if (kind == GuPrim_Text)
+	{
+		szW = min(kNewTextPrimitiveWidth, max(1, (int)m_displayWidth));
+		szH = min(sz, max(1, (int)m_displayHeight));
+	}
 	GuRect rc;
-	rc.left = (INT16)(centerX - half);
-	rc.top = (INT16)(centerY - half);
-	rc.right = (INT16)(rc.left + sz - 1);
-	rc.bottom = (INT16)(rc.top + sz - 1);
+	rc.left = (INT16)(centerX - szW / 2);
+	rc.top = (INT16)(centerY - szH / 2);
+	rc.right = (INT16)(rc.left + szW - 1);
+	rc.bottom = (INT16)(rc.top + szH - 1);
 
 	// Привязка к сетке — свойство редактора (как у перетаскивания мышью), а не
 	// свойство примитива. Шаг 0/1 не даёт meaningful-линий, поэтому не применяется.
@@ -710,10 +727,14 @@ GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, i
 	GuPrimitive prim;
 	prim.kind = (UINT8)kind;
 	// У линии заливки нет (FillLine в библиотеке не существует), у остальных
-	// видов новый примитив сразу виден: заливка + контур 1 px.
-	prim.style = (kind == GuPrim_Line)
-		? (UINT8)GuPrimStyle_Border
-		: (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
+	// фигур новый примитив сразу виден: заливка + контур 1 px. У текста
+	// «фигуры» нет — только залитый регион, поэтому style = Fill.
+	if (kind == GuPrim_Line)
+		prim.style = (UINT8)GuPrimStyle_Border;
+	else if (kind == GuPrim_Text)
+		prim.style = (UINT8)GuPrimStyle_Fill;
+	else
+		prim.style = (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
 	prim.flags = 0;
 	prim.reserved = 0;
 	prim.borderWidth = 1;	// толщина контура по умолчанию, px
@@ -723,6 +744,18 @@ GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, i
 	// Видовая геометрия из общего квадрата.
 	switch (kind)
 	{
+	case GuPrim_Text:
+		// Регион текста — прямоугольник; подпись и выравнивание по умолчанию.
+		// Шрифт/цвета уже заданы ApplyTguiConfigToPrimitive.
+		prim.x1 = rc.left;
+		prim.y1 = rc.top;
+		prim.x2 = rc.right;
+		prim.y2 = rc.bottom;
+		prim.text = _T("Текст");
+		prim.alignH = GuAlignH_Left;
+		prim.alignV = GuAlignV_Top;
+		prim.borderWidth = 0;
+		break;
 	case GuPrim_Circle:
 	{
 		// Центр квадрата и радиус 10: описанный квадрат круга — 21×21 px.
@@ -1323,6 +1356,15 @@ int GuProject::CountFontReferences(size_t index) const
 			if (elem != NULL && elem->GetFont() == font)
 				++count;
 		}
+		// Текстовые примитивы декора тоже ссылаются на шрифт таблицы (v20):
+		// их ссылки обязаны попасть в счётчик, иначе удаление шрифта покажет
+		// пользователю меньше ссылок, чем будет обнулено.
+		for (size_t pi = 0; pi < scr.GetPrimitiveCount(); ++pi)
+		{
+			const GuPrimitive* prim = scr.GetPrimitive(pi);
+			if (prim != NULL && prim->kind == GuPrim_Text && prim->font == font)
+				++count;
+		}
 	}
 	return count;
 }
@@ -1396,6 +1438,15 @@ BOOL GuProject::DeleteFont(size_t index)
 			GuFont elemFont = elem->GetFont();
 			ShiftFontRefAfterDelete(elemFont, index);
 			elem->SetFont(elemFont);
+		}
+		// Текст декора: ссылка на удалённый шрифт обнуляется (0xFF → resolve
+		// возьмёт шрифт экрана), у записей ниже индекс сдвигается на 1.
+		for (size_t pi = 0; pi < scr.GetPrimitiveCount(); ++pi)
+		{
+			GuPrimitive* prim = scr.GetPrimitive(pi);
+			if (prim == NULL || prim->kind != GuPrim_Text)
+				continue;
+			ShiftFontRefAfterDelete(prim->font, index);
 		}
 	}
 
@@ -1583,6 +1634,26 @@ GuFont GuProject::ResolveElementDrawFont(const GuElement* elem, const GuScreen* 
 		font = scr->GetFont();
 	if (GuFontIsUnset(font))
 		font = m_tguiConfig.m_btnFont;
+	if (GuFontIsUnset(font) || (size_t)font >= fontCount)
+		font = 0;	// первый шрифт таблицы
+	return font;
+}
+
+// Шрифт для текстового примитива: примитив → шрифт экрана → TG_CONFIG::scrfont →
+// первый шрифт таблицы. Цепочка начинается с экрана (а не с btnfont), потому что
+// текстовый примитив — часть фона, а не кнопки. Битые индексы (из старого файла или
+// после удаления шрифта) заменяются первым шрифтом, 0xFF — только если шрифтов нет.
+GuFont GuProject::ResolvePrimitiveDrawFont(const GuPrimitive* prim, const GuScreen* scr) const
+{
+	const size_t fontCount = m_resources.GetFontCount();
+	if (fontCount == 0)
+		return kGuFontUnset;
+
+	GuFont font = (prim != NULL) ? prim->font : kGuFontUnset;
+	if (GuFontIsUnset(font) && scr != NULL)
+		font = scr->GetFont();
+	if (GuFontIsUnset(font))
+		font = m_tguiConfig.m_scrFont;
 	if (GuFontIsUnset(font) || (size_t)font >= fontCount)
 		font = 0;	// первый шрифт таблицы
 	return font;
