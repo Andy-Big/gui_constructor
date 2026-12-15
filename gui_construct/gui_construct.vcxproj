@@ -181,6 +181,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="model\GuElement.h" />
+    <ClInclude Include="model\GuElementStyle.h" />
     <ClInclude Include="model\GuElementBgBmp.h" />
     <ClInclude Include="model\GuPrimitive.h" />
     <ClInclude Include="model\GuScreen.h" />
@@ -224,6 +225,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="model\GuElement.cpp" />
+    <ClCompile Include="model\GuElementStyle.cpp" />
     <ClCompile Include="model\GuElementBgBmp.cpp" />
     <ClCompile Include="model\GuPrimitive.cpp" />
     <ClCompile Include="model\GuScreen.cpp" />

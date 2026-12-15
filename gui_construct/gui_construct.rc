@@ -1,11 +1,11 @@
-//Описание ресурсов, созданное в Microsoft Visual C++.
+// Microsoft Visual C++ generated resource script.
 //
 #include "resource.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 /////////////////////////////////////////////////////////////////////////////
 //
-// Создано из ресурса TEXTINCLUDE 2.
+// Generated from the TEXTINCLUDE 2 resource.
 //
 #ifndef APSTUDIO_INVOKED
 #include "targetver.h"
@@ -16,19 +16,25 @@
 /////////////////////////////////////////////////////////////////////////////
 #undef APSTUDIO_READONLY_SYMBOLS
 
-#ifdef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+// Русский (Россия) resources
 
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+#pragma code_page(1251)
+
+#ifdef APSTUDIO_INVOKED
 /////////////////////////////////////////////////////////////////////////////
 //
 // TEXTINCLUDE
 //
 
-1 TEXTINCLUDE
+1 TEXTINCLUDE 
 BEGIN
     "resource.h\0"
 END
 
-2 TEXTINCLUDE
+2 TEXTINCLUDE 
 BEGIN
     "#ifndef APSTUDIO_INVOKED\r\n"
     "#include ""targetver.h""\r\n"
@@ -38,7 +44,7 @@ BEGIN
     "\0"
 END
 
-3 TEXTINCLUDE
+3 TEXTINCLUDE 
 BEGIN
     "#define _AFX_NO_OLE_RESOURCES\r\n"
     "#define _AFX_NO_TRACKER_RESOURCES\r\n"
@@ -57,27 +63,23 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Значок
+// Icon
 //
 
-// Значок с наименьшим значением идентификатора помещается первым, чтобы гарантировать использование
-// идентичного значка приложения для всех систем.
-
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
-LANGUAGE 25, 1
-IDR_MAINFRAME           ICON         "res\\gui_construct.ico"
-#endif
+// Icon with lowest ID value placed first to ensure application icon
+// remains consistent on all systems.
+IDR_MAINFRAME           ICON                    "res\\gui_construct.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Точечный рисунок
+// Bitmap
 //
 
 IDR_MAINFRAME           BITMAP                  "res\\Toolbar.bmp"
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Панель инструментов
+// Toolbar
 //
 
 IDR_MAINFRAME TOOLBAR 16, 15
@@ -90,112 +92,109 @@ BEGIN
 END
 
 
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
-LANGUAGE 25, 1
-
 /////////////////////////////////////////////////////////////////////////////
 //
-// Меню
+// Menu
 //
 
 IDR_MAINFRAME MENU
 BEGIN
     POPUP "&Файл"
     BEGIN
-        MENUITEM "&Создать\tCtrl+N",            ID_FILE_NEW
-        MENUITEM "&Открыть...\tCtrl+O",         ID_FILE_OPEN
-        POPUP "Открыть &последний ..."
+        MENUITEM "&Новый проект\tCtrl+N",       ID_FILE_NEW
+        MENUITEM "&Открыть проект...\tCtrl+O",  ID_FILE_OPEN
+        POPUP "Открыть &последний проект ..."
         BEGIN
-            MENUITEM "",                         ID_FILE_MRU_FILE1
+            MENUITEM "",                            ID_FILE_MRU_FILE1
         END
-        MENUITEM "&Сохранить\tCtrl+S",          ID_FILE_SAVE
-        MENUITEM "Сохранить &как...",           ID_FILE_SAVE_AS
-        MENUITEM "&Экспорт...",                   ID_FILE_EXPORT
+        MENUITEM "&Сохранить проект\tCtrl+S",   ID_FILE_SAVE
+        MENUITEM "Сохранить проект &как...",    ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
         MENUITEM "Параметры &дисплея...",       ID_FILE_DISPLAY_SETTINGS
         MENUITEM SEPARATOR
-        MENUITEM "В&ыход",                       ID_APP_EXIT
+        MENUITEM "В&ыход",                      ID_APP_EXIT
     END
     POPUP "&Проект"
     BEGIN
-        MENUITEM "Добавить &экран",                   ID_PROJECT_ADD_SCREEN
-        MENUITEM "&Удалить экран",                    ID_PROJECT_DELETE_SCREEN
+        MENUITEM "Добавить &экран",             ID_PROJECT_ADD_SCREEN
+        MENUITEM "&Удалить экран",              ID_PROJECT_DELETE_SCREEN
         MENUITEM SEPARATOR
-        MENUITEM "&Предыдущий экран",                 ID_PROJECT_PREV_SCREEN
-        MENUITEM "&Следующий экран",                  ID_PROJECT_NEXT_SCREEN
+        MENUITEM "&Предыдущий экран",           ID_PROJECT_PREV_SCREEN
+        MENUITEM "&Следующий экран",            ID_PROJECT_NEXT_SCREEN
         MENUITEM SEPARATOR
-        MENUITEM "Добавить &элемент\tIns",            ID_PROJECT_ADD_ELEMENT
-        MENUITEM "&Удалить элемент\tDel",             ID_PROJECT_DELETE_ELEMENT
+        MENUITEM "Добавить &элемент\tIns",      ID_PROJECT_ADD_ELEMENT
+        MENUITEM "&Удалить элемент\tDel",       ID_PROJECT_DELETE_ELEMENT
         MENUITEM SEPARATOR
-        MENUITEM "Импорт &изображений...",           ID_PROJECT_IMPORT_IMAGES
-        MENUITEM "Импорт &подложки...",              ID_PROJECT_IMPORT_UNDERLAYS
-        MENUITEM "Импорт ш&рифтов...",                ID_PROJECT_IMPORT_FONTS
+        MENUITEM "Импорт &изображений...",      ID_PROJECT_IMPORT_IMAGES
+        MENUITEM "Импорт &подложки...",         ID_PROJECT_IMPORT_UNDERLAYS
+        MENUITEM "Импорт ш&рифтов...",          ID_PROJECT_IMPORT_FONTS
+        MENUITEM SEPARATOR
+        MENUITEM "&Экспорт...",                 ID_FILE_EXPORT
     END
     POPUP "&Правка"
     BEGIN
-        MENUITEM "&Отменить\tCtrl+Z",               ID_EDIT_UNDO
+        MENUITEM "&Отменить\tCtrl+Z",           ID_EDIT_UNDO
         MENUITEM SEPARATOR
-        MENUITEM "&Вырезать\tCtrl+X",                ID_EDIT_CUT
-        MENUITEM "&Копировать\tCtrl+C",               ID_EDIT_COPY
-        MENUITEM "Вст&авить\tCtrl+V",              ID_EDIT_PASTE
+        MENUITEM "&Вырезать\tCtrl+X",           ID_EDIT_CUT
+        MENUITEM "&Копировать\tCtrl+C",         ID_EDIT_COPY
+        MENUITEM "Вст&авить\tCtrl+V",           ID_EDIT_PASTE
     END
     POPUP "&Вид"
     BEGIN
-        MENUITEM "&Панель инструментов",                    ID_VIEW_TOOLBAR
-        MENUITEM "&Строка состояния",                 ID_VIEW_STATUS_BAR
+        MENUITEM "&Панель инструментов",        ID_VIEW_TOOLBAR
+        MENUITEM "&Строка состояния",           ID_VIEW_STATUS_BAR
         MENUITEM SEPARATOR
         POPUP "&Сетка"
         BEGIN
-            MENUITEM "&Показать",                      ID_VIEW_GRID_SHOW
+            MENUITEM "&Показать",                   ID_VIEW_GRID_SHOW
             MENUITEM SEPARATOR
-            MENUITEM "&Привязка",                      ID_VIEW_GRID_SNAP
-            MENUITEM "&Размер...",                     ID_VIEW_GRID_SIZE
+            MENUITEM "&Привязка",                   ID_VIEW_GRID_SNAP
+            MENUITEM "&Размер...",                  ID_VIEW_GRID_SIZE
         END
     END
     POPUP "&Справка"
     BEGIN
-        MENUITEM "&О проекте gui_construct...",          ID_APP_ABOUT
+        MENUITEM "&О проекте gui_construct...", ID_APP_ABOUT
     END
 END
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 //
-// Сочетание клавиш
+// Accelerator
 //
 
 IDR_MAINFRAME ACCELERATORS
 BEGIN
-    "N",            ID_FILE_NEW,            VIRTKEY,CONTROL,NOINVERT
-    "O",            ID_FILE_OPEN,           VIRTKEY,CONTROL,NOINVERT
-    "S",            ID_FILE_SAVE,           VIRTKEY,CONTROL,NOINVERT
-    VK_INSERT,      ID_PROJECT_ADD_ELEMENT, VIRTKEY,NOINVERT
-    VK_DELETE,      ID_PROJECT_DELETE_ELEMENT, VIRTKEY,NOINVERT
-    "C",            ID_EDIT_COPY,           VIRTKEY,CONTROL,NOINVERT
-    "V",            ID_EDIT_PASTE,          VIRTKEY,CONTROL,NOINVERT
-    VK_BACK,        ID_EDIT_UNDO,           VIRTKEY,ALT,NOINVERT
-    VK_DELETE,      ID_EDIT_CUT,            VIRTKEY,SHIFT,NOINVERT
-    VK_F6,          ID_NEXT_PANE,           VIRTKEY ,NOINVERT
-    VK_F6,          ID_PREV_PANE,           VIRTKEY,SHIFT,NOINVERT
-    VK_INSERT,      ID_EDIT_COPY,           VIRTKEY,CONTROL,NOINVERT
-    VK_INSERT,      ID_EDIT_PASTE,          VIRTKEY,SHIFT,NOINVERT
-    "X",            ID_EDIT_CUT,            VIRTKEY,CONTROL,NOINVERT
-    "Z",            ID_EDIT_UNDO,           VIRTKEY,CONTROL,NOINVERT
+    "N",            ID_FILE_NEW,            VIRTKEY, CONTROL, NOINVERT
+    "O",            ID_FILE_OPEN,           VIRTKEY, CONTROL, NOINVERT
+    "S",            ID_FILE_SAVE,           VIRTKEY, CONTROL, NOINVERT
+    VK_INSERT,      ID_PROJECT_ADD_ELEMENT, VIRTKEY, NOINVERT
+    VK_DELETE,      ID_PROJECT_DELETE_ELEMENT, VIRTKEY, NOINVERT
+    "C",            ID_PROJECT_COPY_STYLE,  VIRTKEY, SHIFT, CONTROL, NOINVERT
+    "V",            ID_PROJECT_PASTE_STYLE, VIRTKEY, SHIFT, CONTROL, NOINVERT
+    "C",            ID_EDIT_COPY,           VIRTKEY, CONTROL, NOINVERT
+    "V",            ID_EDIT_PASTE,          VIRTKEY, CONTROL, NOINVERT
+    VK_BACK,        ID_EDIT_UNDO,           VIRTKEY, ALT, NOINVERT
+    VK_DELETE,      ID_EDIT_CUT,            VIRTKEY, SHIFT, NOINVERT
+    VK_F6,          ID_NEXT_PANE,           VIRTKEY, NOINVERT
+    VK_F6,          ID_PREV_PANE,           VIRTKEY, SHIFT, NOINVERT
+    VK_INSERT,      ID_EDIT_COPY,           VIRTKEY, CONTROL, NOINVERT
+    VK_INSERT,      ID_EDIT_PASTE,          VIRTKEY, SHIFT, NOINVERT
+    "X",            ID_EDIT_CUT,            VIRTKEY, CONTROL, NOINVERT
+    "Z",            ID_EDIT_UNDO,           VIRTKEY, CONTROL, NOINVERT
 END
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Диалоговое окно
+// Dialog
 //
 
 IDD_ABOUTBOX DIALOGEX 0, 0, 170, 62
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "О проекте gui_construct"
-FONT 8, "MS Shell Dlg"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     ICON            IDR_MAINFRAME,IDC_STATIC,14,14,21,20
     LTEXT           "gui_construct, версия 1.0",IDC_STATIC,42,14,114,8,SS_NOPREFIX
@@ -228,24 +227,23 @@ BEGIN
 END
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 //
-// Версия
+// Version
 //
 
-VS_VERSION_INFO     VERSIONINFO
-  FILEVERSION       1,0,0,1
-  PRODUCTVERSION    1,0,0,1
- FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,1
+ PRODUCTVERSION 1,0,0,1
+ FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
- FILEFLAGS VS_FF_DEBUG
+ FILEFLAGS 0x1L
 #else
  FILEFLAGS 0x0L
 #endif
- FILEOS VOS_NT_WINDOWS32
- FILETYPE VFT_APP
- FILESUBTYPE VFT2_UNKNOWN
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -253,19 +251,20 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "TODO: <Название организации>"
             VALUE "FileDescription", "gui_construct"
-            VALUE "FileVersion",     "1.0.0.1"
-            VALUE "InternalName",    "gui_construct.exe"
+            VALUE "FileVersion", "1.0.0.1"
+            VALUE "InternalName", "gui_construct.exe"
             VALUE "LegalCopyright", "TODO: (c) <Название организации>. Все права защищены."
-            VALUE "OriginalFilename","gui_construct.exe"
+            VALUE "OriginalFilename", "gui_construct.exe"
             VALUE "ProductName", "TODO: <Название продукта>"
-            VALUE "ProductVersion",  "1.0.0.1"
+            VALUE "ProductVersion", "1.0.0.1"
         END
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x0419, 1200
+        VALUE "Translation", 0x419, 1200
     END
 END
+
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -285,21 +284,23 @@ BEGIN
 END
 #endif    // APSTUDIO_INVOKED
 
+
 /////////////////////////////////////////////////////////////////////////////
 //
-// Таблица строк
+// String Table
 //
 
 STRINGTABLE
 BEGIN
-// В приложениях, предназначенных не для Mac, две дополнительные подстроки удаляются
     IDR_MAINFRAME           "gui_construct"
 END
+
 STRINGTABLE
 BEGIN
     AFX_IDS_APP_TITLE       "gui_construct"
     AFX_IDS_IDLEMESSAGE     "Готово"
 END
+
 STRINGTABLE
 BEGIN
     ID_INDICATOR_EXT        "EXT"
@@ -308,17 +309,34 @@ BEGIN
     ID_INDICATOR_SCRL       "SCRL"
     ID_INDICATOR_OVR        "OVR"
     ID_INDICATOR_REC        "REC"
+END
+
+STRINGTABLE
+BEGIN
     ID_INDICATOR_GU_ZOOM    "Zoom"
     ID_INDICATOR_GU_CURSOR  "Cursor"
     ID_INDICATOR_GU_SELECTION "Selection"
 END
+
 STRINGTABLE
 BEGIN
     ID_APP_ABOUT            "Вывод сведений о программе, ее версии и авторских правах\nО программе"
     ID_APP_EXIT             "Завершение работы приложения с запросом на сохранение документов\nВыход"
+END
+
+STRINGTABLE
+BEGIN
     ID_NEXT_PANE            "Переход к следующей области окна\nСледующая область"
     ID_PREV_PANE            "Возврат к предыдущей области окна\nПредыдущая область"
+END
+
+STRINGTABLE
+BEGIN
     ID_WINDOW_SPLIT         "Разделение активного окна на области\nРазделить"
+END
+
+STRINGTABLE
+BEGIN
     ID_EDIT_CLEAR           "Удаление выделенного фрагмента\nУдалить"
     ID_EDIT_CLEAR_ALL       "Полное удаление содержимого документа\nУдалить все"
     ID_EDIT_COPY            "Копирование выделенного фрагмента в буфер обмена\nКопировать"
@@ -330,6 +348,10 @@ BEGIN
     ID_EDIT_SELECT_ALL      "Выделение всего документа\nВыделить все"
     ID_EDIT_UNDO            "Отмена последнего действия\nОтменить"
     ID_EDIT_REDO            "Повторное выполнение последнего отмененного действия\nВернуть"
+END
+
+STRINGTABLE
+BEGIN
     ID_VIEW_TOOLBAR         "Отображение или скрытие панели инструментов\nПанель инструментов"
     ID_VIEW_STATUS_BAR      "Показать или скрыть строку состояния\n Переключение строки состояния"
 END
@@ -343,26 +365,34 @@ BEGIN
     AFX_IDS_SCNEXTWINDOW    "Переход к следующему окну документа"
     AFX_IDS_SCPREVWINDOW    "Переход к предыдущему окну документа"
     AFX_IDS_SCCLOSE         "Закрытие активного окна с запросом на сохранение документов"
+END
+
+STRINGTABLE
+BEGIN
     AFX_IDS_SCRESTORE       "Восстановление исходных размеров окна"
     AFX_IDS_SCTASKLIST      "Переход к списку задач"
 END
 
+#endif    // Русский (Россия) resources
+/////////////////////////////////////////////////////////////////////////////
 
-#endif
+
 
 #ifndef APSTUDIO_INVOKED
 /////////////////////////////////////////////////////////////////////////////
 //
-// Создано из ресурса TEXTINCLUDE 3.
+// Generated from the TEXTINCLUDE 3 resource.
 //
-
 #define _AFX_NO_OLE_RESOURCES
 #define _AFX_NO_TRACKER_RESOURCES
 #define _AFX_NO_PROPERTY_RESOURCES
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_RUS)
 LANGUAGE 25, 1
-#include "res\\gui_construct.rc2"  // ресурсы, не редактируемые в Microsoft Visual C++
-#include "l.RUS\\afxres.rc"      // Стандартные компоненты
+#include "res\gui_construct.rc2"  // ресурсы, не редактируемые в Microsoft Visual C++
+#include "l.RUS\afxres.rc"      // Стандартные компоненты
 #endif
-#endif    // не APSTUDIO_INVOKED
+
+/////////////////////////////////////////////////////////////////////////////
+#endif    // not APSTUDIO_INVOKED
+

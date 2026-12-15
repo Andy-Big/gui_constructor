@@ -165,7 +165,16 @@ enum GuProjectTreeContextCmd
 	GuTreeCmd_AddPrimitiveLine = 9,
 	GuTreeCmd_DuplicatePrimitive = 10,
 	GuTreeCmd_DeletePrimitive = 11,
-	GuTreeCmd_AddPrimitiveText = 12
+	GuTreeCmd_AddPrimitiveText = 12,
+	// Буфер стиля элемента (сессионный, в .guip не пишется): те же команды, что
+	// в контекстном меню элемента на холсте и по Ctrl+Shift+C / Ctrl+Shift+V.
+	GuTreeCmd_CopyStyle = 13,
+	GuTreeCmd_PasteStyle = 14,
+	// Буфер элемента (сессионный): те же команды «Копировать»/«Вырезать»/«Вставить»,
+	// что в меню элемента на холсте и по Ctrl+C / Ctrl+V на холсте.
+	GuTreeCmd_CopyElement = 15,
+	GuTreeCmd_PasteElement = 16,
+	GuTreeCmd_CutElement = 17		// копировать элемент в буфер и удалить его
 };
 
 static HTREEITEM InsertTreeChild(
@@ -543,10 +552,16 @@ void GuProjectTreeCtrl::OnElementAdded(size_t screenIndex, size_t elementIndex)
 
 void GuProjectTreeCtrl::OnElementRemoved(size_t screenIndex, size_t removedElementIndex)
 {
+	// На время удаления узла подавляем TVN_SELCHANGED: при удалении выделенного
+	// узла контрол сам выбирает следующий, и OnSelchanged выделил бы в модели
+	// другой элемент вместо снятия выделения (модель его уже сняла в DeleteElement).
+	// Фактическую подсветку (текущий экран) выставит SyncSelectionFromProject.
+	m_syncingSelection = TRUE;
 	const HTREEITEM h = GetElementTreeItem(screenIndex, removedElementIndex);
 	if (h != NULL)
 		DeleteItem(h);
 	ReindexElementBranch(screenIndex);
+	m_syncingSelection = FALSE;
 }
 
 void GuProjectTreeCtrl::OnElementRenamed(size_t screenIndex, size_t elementIndex)
@@ -1578,13 +1593,19 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 	const GuProject& project = GuGetProject();
 	// В слое «Фон» элементы не создаются (plan.md §7.3) — пункт «Вставить
 	// новый элемент» погашен, как и команда «Проект → Добавить элемент» (Insert).
-	const UINT addElementFlags = (project.GetActiveLayer() == GuCanvasLayer_Elements)
-		? MF_STRING : (MF_STRING | MF_GRAYED);
+	const BOOL elementsLayer = (project.GetActiveLayer() == GuCanvasLayer_Elements);
+	const UINT addElementFlags = elementsLayer ? MF_STRING : (MF_STRING | MF_GRAYED);
 	if (kind == GuProjectTree_Screen)
 	{
 		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertScreen, _T("Вставить новый экран"));
 		menu.AppendMenu(MF_STRING, GuTreeCmd_DuplicateScreen, _T("Дублировать экран"));
 		menu.AppendMenu(addElementFlags, GuTreeCmd_InsertElement, _T("Вставить новый элемент"));
+		// «Вставить скопированный элемент» — новый элемент из буфера «Копировать»
+		// (центр дисплея). Пункт погашен при пустом буфере и в слое «Фон», где
+		// элементы не создаются (как «Вставить новый элемент»).
+		menu.AppendMenu((elementsLayer && project.HasElementClipboard())
+			? MF_STRING : (MF_STRING | MF_GRAYED),
+			GuTreeCmd_PasteElement, _T("Вставить скопированный элемент"));
 		menu.AppendMenu(MF_SEPARATOR);
 		// Последний экран удалять нельзя (инвариант проекта: хотя бы один экран).
 		const UINT deleteFlags = (project.GetScreenCount() > 1)
@@ -1597,10 +1618,25 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 		menu.AppendMenu(MF_STRING, GuTreeCmd_DuplicateElement, _T("Дублировать элемент"));
 		menu.AppendMenu(MF_SEPARATOR);
 		// Зафиксированный («замок» группы «Дизайн») элемент не удаляем —
-		// как и пункт меню «Проект → Удалить элемент».
+		// как и пункт меню «Проект → Удалить элемент». Он же не принимает стиль:
+		// у зафиксированного правится только группа «Дизайн».
 		const GuScreen* scr = project.GetScreen(screenIndex);
 		const BOOL locked = (scr != NULL && elementIndex >= 0)
 			? scr->GetElementDesignLocked((size_t)elementIndex) : FALSE;
+		// «Копировать стиль» доступно всегда (чтение модели), «Вставить стиль» —
+		// только при непустом буфере и незафиксированном элементе.
+		menu.AppendMenu(MF_STRING, GuTreeCmd_CopyStyle, _T("Копировать стиль"));
+		menu.AppendMenu(MF_STRING | ((project.HasStyleClipboard() && !locked) ? 0 : MF_GRAYED),
+			GuTreeCmd_PasteStyle, _T("Вставить стиль"));
+		menu.AppendMenu(MF_SEPARATOR);
+		// «Копировать»/«Вырезать» — снимок всего элемента (кроме фиксации и колбэков)
+		// в буфер; «Вырезать» дополнительно удаляет элемент (зафиксированный не
+		// вырезается, как и не удаляется). «Вставить скопированный элемент» живёт
+		// в меню экрана (вставка создаёт новый объект, а не меняет элемент под курсором).
+		menu.AppendMenu(MF_STRING, GuTreeCmd_CopyElement, _T("Копировать"));
+		menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+			GuTreeCmd_CutElement, _T("Вырезать"));
+		menu.AppendMenu(MF_SEPARATOR);
 		menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
 			GuTreeCmd_DeleteElement, _T("Удалить элемент"));
 	}
@@ -1721,6 +1757,72 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
 			return;
 		const size_t newIndex = project.DuplicateElement(screenIndex, (size_t)elementIndex);
+		if (newIndex == (size_t)-1)
+			return;
+		if (host != NULL)
+			host->NotifyElementAdded(screenIndex, newIndex);
+		break;
+	}
+	case GuTreeCmd_CopyStyle:
+	{
+		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		// Снимок в буфере проекта; модель и дерево не меняются — выходим без
+		// общего обновления в конце (холсту и панели свойств обновляться не от чего).
+		project.CopyElementStyle(screenIndex, (size_t)elementIndex);
+		return;
+	}
+	case GuTreeCmd_PasteStyle:
+	{
+		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		// Отказ модели (пустой буфер, фиксация) — без обновления панелей.
+		// При успехе стиль применён; дерево не перестраиваем — имя и состав
+		// элементов не изменились, обновление панелей выполняется ниже.
+		if (!project.PasteElementStyle(screenIndex, (size_t)elementIndex))
+			return;
+		break;
+	}
+	case GuTreeCmd_CopyElement:
+	{
+		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		// Снимок живёт в буфере проекта; модель и дерево не меняются — обновлять
+		// панели не нужно (как у «Копировать стиль»).
+		project.CopyElement(screenIndex, (size_t)elementIndex);
+		return;
+	}
+	case GuTreeCmd_CutElement:
+	{
+		if (kind != GuProjectTree_Element || elementIndex < 0)
+			return;
+		// Зафиксированный элемент не вырезается (пункт погашен, проверка страхует).
+		const GuScreen* scr = project.GetScreen(screenIndex);
+		if (scr == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
+			return;
+		// Сначала снимок в буфер (как «Копировать»), затем удаление элемента:
+		// данные не теряются, поэтому подтверждение удаления не показываем.
+		project.CopyElement(screenIndex, (size_t)elementIndex);
+		if (!project.DeleteElement(screenIndex, (size_t)elementIndex))
+			return;
+		if (host != NULL)
+			host->NotifyElementRemoved(screenIndex, (size_t)elementIndex);
+		break;
+	}
+	case GuTreeCmd_PasteElement:
+	{
+		// «Вставить скопированный элемент» — пункт контекстного меню ЭКРАНА:
+		// вставка создаёт новый элемент на этом экране, целевой «элемент под
+		// курсором» не нужен. Слой проверяется ещё раз (пункт в «Фоне» погашен).
+		if (kind != GuProjectTree_Screen)
+			return;
+		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+			return;
+		// Через меню дерева новый элемент ставится в центр дисплея (центр холста).
+		const size_t newIndex = project.PasteElement(
+			screenIndex,
+			(int)project.GetDisplayWidth() / 2,
+			(int)project.GetDisplayHeight() / 2);
 		if (newIndex == (size_t)-1)
 			return;
 		if (host != NULL)

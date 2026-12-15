@@ -159,6 +159,12 @@ public:
 	void SetCustomCallPressName(const CString& name) { m_customCallPressName = name; }
 	void SetCustomCallLongpressName(const CString& name) { m_customCallLongpressName = name; }
 
+	// Сбросить обработчики funcs.* к значениям нового элемента: paint/process —
+	// Default, press/longpress — None, имена пользовательских функций пустые.
+	// Нужно при копировании/дублировании элемента: колбэки в новый элемент
+	// не переносятся (семантика «новой кнопки» без привязанных функций).
+	void ResetCallbacksToDefaults();
+
 	// Имя пользовательской функции по умолчанию для слота: <имя>_<Paint|Process|Press|Longpress>Func.
 	// Нужно панели свойств при переключении обработчика на «Своя», когда имя ещё пустое.
 	CString MakeDefaultCustomFuncName(GuElementFuncSlot slot) const;

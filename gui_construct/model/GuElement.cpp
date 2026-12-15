@@ -54,6 +54,15 @@ void GuElement::ApplyDefaultStyle()
 	m_bgImageAct = kGuImageNone;
 
 	// Как типичная инициализация кнопки в tgui_*ScreenInit: paint/process — defaultfuncs.
+	ResetCallbacksToDefaults();
+	m_childScreenName.Empty();
+}
+
+// Сбросить обработчики funcs.* к дефолтам нового элемента (см. GuElement.h).
+// Общий путь для ApplyDefaultStyle, дублирования (GuProject::DuplicateElement)
+// и буфера элемента (GuProject::CopyElement): колбэки в новый элемент не переносятся.
+void GuElement::ResetCallbacksToDefaults()
+{
 	m_callPaint = GuElementFunc_Default;
 	m_callProcess = GuElementFunc_Default;
 	m_callPress = GuElementFunc_None;
@@ -62,7 +71,6 @@ void GuElement::ApplyDefaultStyle()
 	m_customCallProcessName.Empty();
 	m_customCallPressName.Empty();
 	m_customCallLongpressName.Empty();
-	m_childScreenName.Empty();
 }
 
 // Нормализовать режим paint/process: навигация по экранам только у press/longpress.

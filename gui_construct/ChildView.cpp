@@ -352,6 +352,17 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_COMMAND(ID_PROJECT_NEXT_SCREEN, &CChildView::OnProjectNextScreen)
 	ON_COMMAND(ID_PROJECT_DELETE_ELEMENT, &CChildView::OnProjectDeleteElement)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_DELETE_ELEMENT, &CChildView::OnUpdateProjectDeleteElement)
+	ON_COMMAND(ID_PROJECT_COPY_STYLE, &CChildView::OnProjectCopyStyle)
+	ON_COMMAND(ID_PROJECT_PASTE_STYLE, &CChildView::OnProjectPasteStyle)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_COPY_STYLE, &CChildView::OnUpdateProjectCopyStyle)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_PASTE_STYLE, &CChildView::OnUpdateProjectPasteStyle)
+	// Главное меню «Правка»: буфер элемента (пока только слой «Элементы»).
+	ON_COMMAND(ID_EDIT_CUT, &CChildView::OnEditCut)
+	ON_COMMAND(ID_EDIT_COPY, &CChildView::OnEditCopy)
+	ON_COMMAND(ID_EDIT_PASTE, &CChildView::OnEditPaste)
+	ON_UPDATE_COMMAND_UI(ID_EDIT_CUT, &CChildView::OnUpdateEditCut)
+	ON_UPDATE_COMMAND_UI(ID_EDIT_COPY, &CChildView::OnUpdateEditCopy)
+	ON_UPDATE_COMMAND_UI(ID_EDIT_PASTE, &CChildView::OnUpdateEditPaste)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_PREV_SCREEN, &CChildView::OnUpdateProjectPrevScreen)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_NEXT_SCREEN, &CChildView::OnUpdateProjectNextScreen)
 END_MESSAGE_MAP()
@@ -2919,6 +2930,10 @@ void CChildView::OnRButtonDown(UINT nFlags, CPoint point)
 // Галочки сетки ставятся по текущему состоянию проекта, а сами команды
 // выполняют обработчики главного меню: так контекстное меню и «Вид → Сетка»
 // не расходятся ни в поведении, ни в пометке документа изменённым.
+// Локальный id «Вставить скопированный элемент»: в главном меню такой команды нет,
+// пункт обрабатывается сразу после TrackPopupMenu (как команды меню элемента).
+static const UINT kCanvasScreenCmdPasteElement = 1;
+
 void CChildView::ShowCanvasScreenContextMenu(const CPoint& clientPt, int logicalX, int logicalY, BOOL inDevice)
 {
 	const GuProject& project = GuGetProject();
@@ -2928,6 +2943,11 @@ void CChildView::ShowCanvasScreenContextMenu(const CPoint& clientPt, int logical
 		return;
 
 	menu.AppendMenu(MF_STRING, ID_PROJECT_ADD_ELEMENT, _T("Вставить новый элемент"));
+	// «Вставить скопированный элемент» — новый элемент из буфера «Копировать»
+	// (в элементном меню вставка нелогична: вставка создаёт объект на экране,
+	// а не меняет элемент под курсором). Буфер пуст — пункт погашен.
+	menu.AppendMenu(MF_STRING | (project.HasElementClipboard() ? 0 : MF_GRAYED),
+		kCanvasScreenCmdPasteElement, _T("Вставить скопированный элемент"));
 	menu.AppendMenu(MF_SEPARATOR);
 
 	// Подменю «Сетка»: пункты дублируют «Вид → Сетка» главного меню.
@@ -2979,6 +2999,21 @@ void CChildView::ShowCanvasScreenContextMenu(const CPoint& clientPt, int logical
 		return;
 	}
 
+	if (cmd == kCanvasScreenCmdPasteElement)
+	{
+		// Точка вставки — тот же правый клик на экране; вне дисплея — центр дисплея.
+		GuProject& projectNow = GuGetProject();
+		int centerX = (int)projectNow.GetDisplayWidth() / 2;
+		int centerY = (int)projectNow.GetDisplayHeight() / 2;
+		if (inDevice)
+		{
+			centerX = logicalX;
+			centerY = logicalY;
+		}
+		PasteElementAt(centerX, centerY);
+		return;
+	}
+
 	// Сетка: выполняем те же обработчики, что у главного меню — они ставят
 	// SetModified, перерисовывают холст и обновляют заголовок окна.
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
@@ -3000,6 +3035,10 @@ static const UINT kCanvasElemCmdOrderBackward = 21;	// на одну строк�
 static const UINT kCanvasElemCmdOrderToFront = 22;	// в конец списка (поверх всех)
 static const UINT kCanvasElemCmdOrderToBack = 23;	// в начало списка (под всеми)
 static const UINT kCanvasElemCmdDuplicate = 25;		// дублировать (копия за исходным)
+static const UINT kCanvasElemCmdCopyStyle = 26;		// копировать стиль в буфер проекта
+static const UINT kCanvasElemCmdPasteStyle = 27;	// вставить стиль из буфера проекта
+static const UINT kCanvasElemCmdCopyElement = 28;	// копировать элемент в буфер проекта
+static const UINT kCanvasElemCmdCutElement = 29;	// копировать в буфер и удалить элемент
 static const UINT kCanvasElemCmdDelete = 30;		// удалить (с подтверждением)
 
 // Показать контекстное меню элемента (правый клик по элементу в слое «Элементы»).
@@ -3016,6 +3055,11 @@ static const UINT kCanvasElemCmdDelete = 30;		// удалить (с подтве
 //   * «Порядок» — сдвиг в порядке отрисовки (порядок вектора = порядок отрисовки:
 //     верхняя строка дерева рисуется первой и лежит НИЖЕ остальных);
 //   * «Дублировать элемент» — копия сразу за исходным (как в дереве);
+//   * «Копировать стиль» / «Вставить стиль» — перенос визуальных настроек элемента
+//     через сессионный буфер GuProject (в зафиксированный элемент вставка погашена);
+//   * «Копировать» / «Вырезать» — копия всего элемента в отдельный буфер GuProject
+//     (пункт «Вставить скопированный элемент» живёт в контекстном меню экрана и по Ctrl+V);
+//     «Вырезать» копирует снимок и удаляет элемент (зафиксированный не вырезается);
 //   * «Удалить элемент» — с тем же диалогом, что контекстное меню дерева
 //     (GuConfirmDeleteElement).
 void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& clientPt)
@@ -3098,11 +3142,30 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 	menu.AppendMenu(MF_POPUP, (UINT_PTR)orderMenu.Detach(), _T("Порядок"));
 	menu.AppendMenu(MF_SEPARATOR);
 
-	// 4) «Дублировать элемент» — то же, что пункт контекстного меню дерева
+	// 4) «Копировать стиль» / «Вставить стиль». Вставка доступна только при
+	// непустом буфере и незафиксированном элементе (зафиксированный правится
+	// лишь в группе «Дизайн»); копировать можно и с зафиксированного — это чтение.
+	const BOOL canPasteStyle = project.HasStyleClipboard() && !locked;
+	menu.AppendMenu(MF_STRING, kCanvasElemCmdCopyStyle, _T("Копировать стиль"));
+	menu.AppendMenu(MF_STRING | (canPasteStyle ? 0 : MF_GRAYED),
+		kCanvasElemCmdPasteStyle, _T("Вставить стиль"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	// 4a) «Копировать» / «Вырезать» — снимок всего элемента (кроме флага
+	// «Зафиксирован» и функций-колбэков) в буфер проекта; «Вырезать» дополнительно
+	// удаляет элемент (зафиксированный не вырезается, как и не удаляется). Пункт
+	// «Вставить скопированный элемент» находится в меню экрана: вставка создаёт
+	// новый объект на экране, а не меняет элемент под курсором.
+	menu.AppendMenu(MF_STRING, kCanvasElemCmdCopyElement, _T("Копировать"));
+	menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+		kCanvasElemCmdCutElement, _T("Вырезать"));
+
+	// 5) «Дублировать элемент» — то же, что пункт контекстного меню дерева
 	// (GuTreeCmd_DuplicateElement): копия вставляется сразу за исходным, то есть
 	// ниже строкой в дереве и поверх него в порядке отрисовки, и становится
 	// выделенной. Копия сохраняет настройки группы «Дизайн» (включая фиксацию),
 	// а имя уникализируется на экране — так же делает GuProject::DuplicateElement.
+	menu.AppendMenu(MF_SEPARATOR);
 	menu.AppendMenu(MF_STRING, kCanvasElemCmdDuplicate, _T("Дублировать элемент"));
 	// «Удалить элемент»: зафиксированный элемент не удаляется — как и в дереве.
 	// Подпись совпадает с пунктом контекстного меню дерева.
@@ -3186,6 +3249,38 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 			if (pFrame != NULL)
 				pFrame->GetDesignHost().NotifyElementAdded(screenIndex, newIndex);
 			changed = TRUE;
+		}
+	}
+	else if (cmd == kCanvasElemCmdCopyStyle)
+	{
+		// Снимок живёт в проекте; модель не меняется, перерисовка не нужна.
+		projectNow.CopyElementStyle(screenIndex, sel);
+	}
+	else if (cmd == kCanvasElemCmdPasteStyle)
+	{
+		// Стиль применяется к элементу под курсором; имя, геометрия, текст,
+		// функции и «Дизайн» остаются прежними (см. GuElementStyle).
+		if (projectNow.PasteElementStyle(screenIndex, sel))
+			changed = TRUE;
+	}
+	else if (cmd == kCanvasElemCmdCopyElement)
+	{
+		// Снимок живёт в проекте; модель не меняется, перерисовка не нужна.
+		projectNow.CopyElement(screenIndex, sel);
+	}
+	else if (cmd == kCanvasElemCmdCutElement)
+	{
+		// Снимок в буфер (как «Копировать»), затем удаление без подтверждения:
+		// элемент сохранён в буфере. Зафиксированный элемент не вырезается.
+		if (!scrNow->GetElementDesignLocked(sel))
+		{
+			projectNow.CopyElement(screenIndex, sel);
+			if (projectNow.DeleteElement(screenIndex, sel))
+			{
+				if (pFrame != NULL)
+					pFrame->GetDesignHost().NotifyElementRemoved(screenIndex, sel);
+				changed = TRUE;
+			}
 		}
 	}
 	else if (cmd == kCanvasElemCmdDelete)
@@ -3511,6 +3606,229 @@ void CChildView::OnProjectDeleteElement()
 			pFrame->GetDesignHost().NotifyElementRemoved(siDel, (size_t)removedElem);
 		pFrame->RefreshAfterSelectionChange();
 	}
+}
+
+// «Копировать стиль» выделенного элемента (Ctrl+Shift+C, контекстные меню
+// холста и дерева): снимает визуальные настройки в сессионный буфер проекта.
+// Читает модель, поэтому работает и для зафиксированного элемента.
+void CChildView::OnProjectCopyStyle()
+{
+	GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	if (sel < 0)
+		return;
+	project.CopyElementStyle(project.GetActiveScreenIndex(), (size_t)sel);
+}
+
+// «Вставить стиль» в выделенный элемент (Ctrl+Shift+V, контекстные меню холста
+// и дерева). Меняет цвета/шрифт/фон/границу и флаг «Весь элемент», не трогая имя,
+// геометрию, текст, функции, button_id/group_id, childscreen и «Дизайн».
+void CChildView::OnProjectPasteStyle()
+{
+	GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	if (sel < 0)
+		return;
+	if (!project.PasteElementStyle(project.GetActiveScreenIndex(), (size_t)sel))
+		return;
+	// Полный кадр и перестройка панели свойств: могли измениться цвета, шрифт,
+	// фон-изображения и граница; имя и геометрия не менялись, дерево не трогаем.
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+}
+
+// «Копировать» выделенный элемент активного экрана в буфер проекта (Ctrl+C на холсте).
+// Копирует все свойства, кроме флага «Зафиксирован» (модель копирует также
+// «Состояние отображения»); модель при этом не меняется.
+void CChildView::CopySelectedElement()
+{
+	GuProject& project = GuGetProject();
+	// Пока буфер элемента работает только в активном слое «Элементы» (в «Фоне»
+	// выделяются примитивы, а не элементы).
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return;
+	const int sel = project.GetSelectedElementIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (sel < 0 || scr == NULL || scr->GetElement((size_t)sel) == NULL)
+		return;
+	project.CopyElement(project.GetActiveScreenIndex(), (size_t)sel);
+}
+
+// «Вырезать» выделенный элемент активного экрана (Ctrl+X, «Правка → Вырезать»):
+// копирует элемент в буфер тем же путём, что «Копировать», затем удаляет его без
+// подтверждения (данные уже сохранены в буфере). Зафиксированный элемент не
+// вырезается — как и не удаляется; слой «Фон» не участвует.
+// Возвращает TRUE, если элемент скопирован и удалён.
+BOOL CChildView::CutSelectedElement()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return FALSE;
+	const int sel = project.GetSelectedElementIndex();
+	GuScreen* scr = project.GetActiveScreen();
+	if (sel < 0 || scr == NULL || scr->GetElement((size_t)sel) == NULL
+		|| scr->GetElementDesignLocked((size_t)sel))
+		return FALSE;
+
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	project.CopyElement(screenIndex, (size_t)sel);
+	if (!project.DeleteElement(screenIndex, (size_t)sel))
+		return FALSE;
+
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyElementRemoved(screenIndex, (size_t)sel);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+	{
+		Invalidate(FALSE);
+		RefreshDesignStatusBar();
+	}
+	return TRUE;
+}
+
+// «Вставить» элемент из буфера с центром в логической точке (логические px дисплея).
+// Новый элемент вставляется в конец списка экрана, становится выделенным; дерево
+// получает новый узел, холст/свойства/заголовок обновляются.
+// Возвращает TRUE, если элемент вставлен; FALSE — буфер пуст, активный слой не
+// «Элементы» или модель не смогла вставить элемент.
+BOOL CChildView::PasteElementAt(int logicalX, int logicalY)
+{
+	GuProject& project = GuGetProject();
+	// Как и остальные команды создания элементов: в слое «Фон» элементы не создаются.
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return FALSE;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	const size_t newIndex = project.PasteElement(screenIndex, logicalX, logicalY);
+	if (newIndex == (size_t)-1)
+		return FALSE;
+
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyElementAdded(screenIndex, newIndex);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+	{
+		Invalidate(FALSE);
+		RefreshDesignStatusBar();
+	}
+	return TRUE;
+}
+
+// «Вставить» элемент из буфера в центр дисплея (меню экрана в дереве,
+// Ctrl+V при курсоре вне холста).
+BOOL CChildView::PasteElementAtCenter()
+{
+	const GuProject& project = GuGetProject();
+	return PasteElementAt((int)project.GetDisplayWidth() / 2,
+		(int)project.GetDisplayHeight() / 2);
+}
+
+// «Вставить» элемент из буфера под курсором (Ctrl+V с фокусом на холсте).
+// Курсор переводится из экранных координат в клиентские холста: если он над
+// дисплеем холста — центром нового элемента становится логическая точка под
+// курсором (как пункт «Вставить скопированный элемент» по правому клику);
+// если курсор вне холста/дисплея — вставка в центр дисплея.
+BOOL CChildView::PasteElementAtCursor()
+{
+	CPoint cursor;
+	::GetCursorPos(&cursor);
+	ScreenToClient(&cursor);
+	CRect client;
+	GetClientRect(&client);
+	if (client.PtInRect(cursor))
+	{
+		int lx = 0;
+		int ly = 0;
+		if (ClientToLogical(cursor, lx, ly))
+			return PasteElementAt(lx, ly);
+	}
+	return PasteElementAtCenter();
+}
+
+// Команда «Копировать стиль» доступна, когда выделен элемент активного экрана.
+void CChildView::OnUpdateProjectCopyStyle(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	const BOOL canCopy = (sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+	pCmdUI->Enable(canCopy);
+}
+
+// Команда «Вставить стиль»: нужен выделенный незафиксированный элемент и
+// непустой буфер стиля (у зафиксированного правится только группа «Дизайн»).
+void CChildView::OnUpdateProjectPasteStyle(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	BOOL canPaste = (sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL
+		&& project.HasStyleClipboard());
+	if (canPaste && scr->GetElementDesignLocked((size_t)sel))
+		canPaste = FALSE;
+	pCmdUI->Enable(canPaste);
+}
+
+// Команды главного меню «Правка»:
+//   * «Вырезать» (Ctrl+X) — копирует выделенный элемент в буфер и удаляет его;
+//   * «Копировать» (Ctrl+C) — копирует выделенный элемент в буфер;
+//   * «Вставить» (Ctrl+V) — создаёт элемент из буфера (под курсором на холсте,
+//     иначе в центр дисплея).
+// Пока команды работают только в активном слое «Элементы» и только с элементами:
+// слой «Фон» оперирует примитивами и в будущем получит свои пункты.
+void CChildView::OnEditCut()
+{
+	CutSelectedElement();
+}
+
+void CChildView::OnEditCopy()
+{
+	CopySelectedElement();
+}
+
+void CChildView::OnEditPaste()
+{
+	PasteElementAtCursor();
+}
+
+// Доступность «Правка → Копировать»: активный слой «Элементы» и выделен элемент.
+void CChildView::OnUpdateEditCopy(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	const BOOL canCopy = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+	pCmdUI->Enable(canCopy);
+}
+
+// Доступность «Правка → Вырезать»: то же, что у «Копировать», но зафиксированный
+// элемент не вырезается (как погашен пункт «Вырезать» в контекстном меню элемента).
+void CChildView::OnUpdateEditCut(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const int sel = project.GetSelectedElementIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	BOOL canCut = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+	if (canCut && scr->GetElementDesignLocked((size_t)sel))
+		canCut = FALSE;
+	pCmdUI->Enable(canCut);
+}
+
+// Доступность «Правка → Вставить»: активный слой «Элементы» и непустой буфер элемента.
+void CChildView::OnUpdateEditPaste(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const BOOL canPaste = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& project.HasElementClipboard());
+	pCmdUI->Enable(canPaste);
 }
 
 // Пункт меню «Удалить элемент» доступен только при наличии выделения.

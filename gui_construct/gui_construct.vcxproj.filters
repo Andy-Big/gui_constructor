@@ -42,6 +42,9 @@
     <ClInclude Include="model\GuElement.h">
       <Filter>model</Filter>
     </ClInclude>
+    <ClInclude Include="model\GuElementStyle.h">
+      <Filter>model</Filter>
+    </ClInclude>
     <ClInclude Include="model\GuElementBgBmp.h">
       <Filter>model</Filter>
     </ClInclude>
@@ -162,6 +165,9 @@
       <Filter>Файлы исходного кода</Filter>
     </ClCompile>
     <ClCompile Include="model\GuElement.cpp">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="model\GuElementStyle.cpp">
       <Filter>model</Filter>
     </ClCompile>
     <ClCompile Include="model\GuElementBgBmp.cpp">

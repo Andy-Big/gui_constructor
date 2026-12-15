@@ -50,6 +50,11 @@ void GuProject::SetDefaults()
 	m_resources.Clear();
 	m_legacyAssetsDropped = 0;
 	m_nameNormalizeCount = 0;
+	// Буферы стиля и элемента — сессионные: новый документ и загрузка другого
+	// проекта их сбрасывают, чтобы ссылки на ресурсы из прежнего проекта
+	// не применялись к новому.
+	ClearStyleClipboard();
+	ClearElementClipboard();
 	m_tguiConfig.ApplyFirmwareDefaults();
 	EnsureDefaultScreen();
 }
@@ -553,7 +558,9 @@ size_t GuProject::InsertElementOnScreen(
 }
 
 // Дублировать элемент: копия вставляется сразу за исходным (ниже строкой в дереве,
-// выше в порядке отрисовки). Настройки группы «Дизайн» тоже копируются.
+// выше в порядке отрисовки). Настройки группы «Дизайн» тоже копируются;
+// функции-колбэки (funcs.*) не копируются — у копии дефолты нового элемента
+// (paint/process — Default, press/longpress — None, имена custom пустые).
 // Имя элемента на экране должно быть уникальным — при совпадении добавляется суффикс.
 size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
 {
@@ -566,7 +573,9 @@ size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
 
 	// Копии значений делаем ДО вставки: insert сдвигает элементы после исходного
 	// и инвалидирует указатели/ссылки на них.
-	const GuElement copy = *srcElem;
+	GuElement copy = *srcElem;
+	// Колбэки не переносятся в новый элемент (та же политика, что у буфера элемента).
+	copy.ResetCallbacksToDefaults();
 	const CString srcName = srcElem->GetElementName();
 	const GuElementDesignData designCopy = scr->GetElementDesignData(elementIndex);
 
@@ -589,9 +598,192 @@ size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
 	return newIndex;
 }
 
+// Снять стиль элемента elementIndex экрана screenIndex в буфер «Копировать стиль».
+// Копировать можно и зафиксированный элемент: чтение модель не меняет, а сам снимок
+// от элемента не зависит (переживает его удаление и последующие правки).
+// FALSE — такого экрана/элемента нет (буфер не меняется).
+BOOL GuProject::CopyElementStyle(size_t screenIndex, size_t elementIndex)
+{
+	const GuScreen* scr = GetScreen(screenIndex);
+	const GuElement* elem = (scr != NULL) ? scr->GetElement(elementIndex) : NULL;
+	if (elem == NULL)
+		return FALSE;
+	m_styleClipboard.CaptureFrom(*elem);
+	m_styleClipboardValid = TRUE;
+	return TRUE;
+}
+
+// Применить стиль из буфера к элементу elementIndex экрана screenIndex.
+// Работает как со снимком (копируемый набор полей GuElementStyle гарантирует, что
+// имя, геометрия, текст, функции, button_id/group_id/childscreen и «Дизайн» цели
+// не изменятся). Зафиксированный элемент отключён: у него правится только «Дизайн».
+// Ссылки на шрифт/изображения проверяются по таблицам проекта — ресурс мог быть
+// удалён после копирования (в модели он ремапится, а в снимке остаётся старый индекс).
+BOOL GuProject::PasteElementStyle(size_t screenIndex, size_t elementIndex)
+{
+	if (!m_styleClipboardValid)
+		return FALSE;
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+	GuElement* elem = scr->GetElement(elementIndex);
+	if (elem == NULL)
+		return FALSE;
+	if (scr->GetElementDesignLocked(elementIndex))
+		return FALSE;
+
+	// Копия снимка: разблокируем/исправляем ссылки, не портя буфер — им ещё будут
+	// вставлять в следующие элементы.
+	GuElementStyle style = m_styleClipboard;
+	style.SanitizeResourceRefs(m_resources.GetFontCount(), m_resources.GetImageCount());
+
+	// Повторная вставка того же стиля не меняет модель — не помечаем документ изменённым.
+	GuElementStyle before;
+	before.CaptureFrom(*elem);
+	if (before.SameAs(style))
+		return TRUE;
+
+	style.ApplyTo(*elem);
+	SetModified(TRUE);
+	return TRUE;
+}
+
+// Очистить буфер стиля элемента.
+void GuProject::ClearStyleClipboard()
+{
+	m_styleClipboard = GuElementStyle();
+	m_styleClipboardValid = FALSE;
+}
+
+// Снять копию элемента elementIndex экрана screenIndex в буфер «Копировать».
+// Копируются свойства GuElement (кроме функций-колбэков) и «Состояние отображения»
+// группы «Дизайн»; флаг «Зафиксирован» не копируется (при вставке новый элемент
+// всегда свободен). Копировать можно и зафиксированный элемент — чтение модель не меняет.
+// FALSE — такого экрана/элемента нет (буфер не меняется).
+BOOL GuProject::CopyElement(size_t screenIndex, size_t elementIndex)
+{
+	const GuScreen* scr = GetScreen(screenIndex);
+	const GuElement* elem = (scr != NULL) ? scr->GetElement(elementIndex) : NULL;
+	if (elem == NULL)
+		return FALSE;
+	m_elementClipboard = *elem;
+
+	// Функции-колбэки элемента не копируются: у вставленного элемента будут
+	// дефолты нового (как в GuElement::ApplyDefaultStyle). Сбрасываем прямо
+	// в снимке, чтобы при вставке применялись именно эти значения.
+	m_elementClipboard.ResetCallbacksToDefaults();
+
+	m_elementClipboardPreviewState = scr->GetElementDesignPreviewState(elementIndex);
+	m_elementClipboardValid = TRUE;
+	return TRUE;
+}
+
+// Вставить новый элемент из буфера на экран screenIndex в конец списка (поверх
+// остальных) с центром в точке (centerLogicalX, centerLogicalY). Геометрия
+// строится от размера скопированного элемента, затем привязка к сетке и клэмп
+// к дисплею — тем же путём, что у нового элемента (InsertElementOnScreen).
+// Имя копируется и делается уникальным на экране (как при дублировании).
+// Возвращает индекс нового элемента или (size_t)-1 при пустом буфере/нет экрана.
+size_t GuProject::PasteElement(size_t screenIndex, int centerLogicalX, int centerLogicalY)
+{
+	if (!m_elementClipboardValid)
+		return (size_t)-1;
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return (size_t)-1;
+
+	// Готовим копию в локальной переменной: буфер не должен меняться от
+	// санитизации и позиционирования — им ещё будут вставлять в другие экраны.
+	GuElement elem = m_elementClipboard;
+
+	// Ссылки на встроенные ресурсы проверяем по актуальным таблицам проекта:
+	// после копирования ресурс могли удалить (в модели он ремапится, в буфере — нет).
+	if (!GuFontIsUnset(elem.GetFont())
+		&& (size_t)elem.GetFont() >= m_resources.GetFontCount())
+		elem.SetFont(kGuFontUnset);
+	if (!GuImageIsNone(elem.GetBgImageEnIndex())
+		&& (size_t)elem.GetBgImageEnIndex() >= m_resources.GetImageCount())
+		elem.SetBgImageEnIndex(kGuImageNone);
+	if (!GuImageIsNone(elem.GetBgImagePressIndex())
+		&& (size_t)elem.GetBgImagePressIndex() >= m_resources.GetImageCount())
+		elem.SetBgImagePressIndex(kGuImageNone);
+	if (!GuImageIsNone(elem.GetBgImageDisIndex())
+		&& (size_t)elem.GetBgImageDisIndex() >= m_resources.GetImageCount())
+		elem.SetBgImageDisIndex(kGuImageNone);
+	if (!GuImageIsNone(elem.GetBgImageActIndex())
+		&& (size_t)elem.GetBgImageActIndex() >= m_resources.GetImageCount())
+		elem.SetBgImageActIndex(kGuImageNone);
+
+	// childscreen ссылается на имя экрана проекта: если экран удалили после
+	// копирования, ссылку обнуляем (модель делает то же при DeleteScreen).
+	if (!elem.GetChildScreenName().IsEmpty())
+	{
+		BOOL screenFound = FALSE;
+		for (size_t si = 0; si < m_screens.size(); ++si)
+		{
+			const GuScreen& s = m_screens[si];
+			if (s.GetName() == elem.GetChildScreenName())
+			{
+				screenFound = TRUE;
+				break;
+			}
+		}
+		if (!screenFound)
+			elem.SetChildScreenName(CString());
+	}
+
+	// Квадрат/прямоугольник вокруг точки вставки: центр нового элемента — в точке.
+	const int w = elem.GetWidth();
+	const int h = elem.GetHeight();
+	const int halfW = w / 2;
+	const int halfH = h / 2;
+	GuRect rc;
+	rc.left = (INT16)(centerLogicalX - halfW);
+	rc.top = (INT16)(centerLogicalY - halfH);
+	rc.right = (INT16)(rc.left + w - 1);
+	rc.bottom = (INT16)(rc.top + h - 1);
+	// Как при создании/перетаскивании: левый верхний угол — к узлу сетки (если включена).
+	if (m_gridSnapEnabled && m_gridSize > 1)
+		GuRectSnapMove(rc, (int)m_gridSize);
+	GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
+	elem.SetPosition(rc);
+
+	// Вставка в конец списка: новый элемент рисуется поверх остальных и стоит
+	// последней строкой в ветке «Элементы». «Дизайн» вставляется с дефолтами.
+	const size_t newIndex = scr->InsertElement(scr->GetElementCount());
+	GuElement* dst = scr->GetElement(newIndex);
+	if (dst == NULL)
+		return (size_t)-1;
+	*dst = elem;
+	// Имя: как при дублировании — сохраняем исходное, при совпадении добавляем суффикс.
+	if (dst->GetElementName().IsEmpty())
+		dst->SetElementName(scr->AllocateDefaultElementName());
+	else
+		scr->SetElementNameUnique(newIndex, dst->GetElementName());
+	// «Состояние отображения» копируется, «Зафиксирован» — всегда FALSE.
+	scr->SetElementDesignPreviewState(newIndex, m_elementClipboardPreviewState);
+	scr->SetElementDesignLocked(newIndex, FALSE);
+
+	m_activeScreenIndex = screenIndex;
+	m_selectionKind = GuSelection_Element;
+	m_selectionIndex = (int)newIndex;
+	SetModified(TRUE);
+	return newIndex;
+}
+
+// Очистить буфер элемента.
+void GuProject::ClearElementClipboard()
+{
+	m_elementClipboard = GuElement();
+	m_elementClipboardPreviewState = GuVisualState_En;
+	m_elementClipboardValid = FALSE;
+}
+
 // Удалить элемент по индексу; индексы элементов после удалённого сдвигаются на -1.
-// Выделение активного экрана корректируется: удалённый элемент заменяется следующим
-// (или последним), иначе индекс выделения просто уменьшается на 1.
+// Выделение активного экрана корректируется: если удалён невыделенный элемент,
+// индекс выделения просто уменьшается на 1 (если удалённый был выше), а удаление
+// выделенного элемента снимает выделение — никакой другой элемент не выделяется
+// (дерево в этом случае подсвечивает текущий экран).
 BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
 {
 	GuScreen* scr = GetScreen(screenIndex);
@@ -607,24 +799,19 @@ BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
 			--sel;
 		else if (sel == (int)elementIndex)
 		{
-			// Элемент под выделением удалён: выделяем следующий на его месте,
-			// а если он был последним — предыдущий. Пустой экран — без выделения.
-			if (scr->GetElementCount() == 0)
-				sel = -1;
-			else if ((size_t)sel >= scr->GetElementCount())
-				sel = (int)scr->GetElementCount() - 1;
+			// Выделенный элемент удалён: снимаем выделение целиком, чтобы
+			// выделенным не становился следующий/предыдущий элемент.
+			sel = -1;
+			m_selectionKind = GuSelection_None;
 		}
 		m_selectionIndex = sel;
-		// Удалён последний элемент пустого экрана — выделять больше нечего.
-		if (sel < 0)
-			m_selectionKind = GuSelection_None;
 	}
 	SetModified(TRUE);
 	return TRUE;
 }
 
 // Удалить выделенный элемент активного экрана.
-// После удаления выделение остаётся на той же позиции (или на последнем элементе).
+// После удаления выделение снимается (см. DeleteElement) — никакой другой не выделяется.
 BOOL GuProject::DeleteSelectedElement()
 {
 	if (m_selectionKind != GuSelection_Element || m_selectionIndex < 0)
@@ -846,9 +1033,9 @@ size_t GuProject::DuplicatePrimitive(size_t screenIndex, size_t primitiveIndex)
 	return index;
 }
 
-// Удалить примитив; корректировка выделения повторяет DeleteElement:
-// удалённый под выделением заменяется следующим на его месте (или последним),
-// индексы выше удалённого уменьшаются на 1.
+// Удалить примитив: индексы выше удалённого уменьшаются на 1, а удалённый под
+// выделением заменяется следующим на его месте (или последним). В отличие от
+// DeleteElement, снятие выделения здесь не делается — правило для элементов.
 BOOL GuProject::DeletePrimitive(size_t screenIndex, size_t primitiveIndex)
 {
 	GuScreen* scr = GetScreen(screenIndex);

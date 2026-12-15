@@ -169,6 +169,51 @@ BOOL CMainFrame::PreTranslateMessage(MSG* pMsg)
 		if (m_wndDesignHost.IsFocusInPropertiesSubtree())
 			return CWnd::PreTranslateMessage(pMsg);
 	}
+	// Ctrl+X / Ctrl+C / Ctrl+V на холсте — «Вырезать» / «Копировать» / «Вставить»
+	// элемент через сессионный буфер проекта. Перехватываем при фокусе строго на
+	// холсте: в полях property grid/ресурсов и в дереве клавиши остаются их
+	// контролам. Shift не допускаем — Ctrl+Shift+C/V заняты стилем элемента.
+	// Ctrl+V вставляет под курсором, если он над дисплеем холста, иначе — в центр.
+	// Если же фокус в обычном поле ввода (CEdit, например поиск панели ресурсов),
+	// отправляем WM_COPY/WM_CUT/WM_PASTE полю: иначе акселератор главного меню
+	// «Правка» (ID_EDIT_COPY/CUT/PASTE) увёл бы команду в буфер элемента.
+	if (pMsg->message == WM_KEYDOWN
+		&& (pMsg->wParam == 'C' || pMsg->wParam == 'V' || pMsg->wParam == 'X'))
+	{
+		const BOOL ctrl = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+		const BOOL shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+		const BOOL alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
+		if (ctrl && !shift && !alt)
+		{
+			const HWND hFocus = ::GetFocus();
+			if (hFocus == DesignView().GetSafeHwnd())
+			{
+				if (pMsg->wParam == 'C')
+					DesignView().CopySelectedElement();
+				else if (pMsg->wParam == 'X')
+					DesignView().CutSelectedElement();
+				else
+					DesignView().PasteElementAtCursor();
+				return TRUE;
+			}
+			// Класс поля ввода — «Edit» (CEdit, CMFCMaskedEdit — тоже Edit).
+			if (hFocus != NULL)
+			{
+				TCHAR cls[16] = { 0 };
+				if (::GetClassName(hFocus, cls, 16) > 0
+					&& _tcsicmp(cls, _T("Edit")) == 0)
+				{
+					if (pMsg->wParam == 'C')
+						::SendMessage(hFocus, WM_COPY, 0, 0);
+					else if (pMsg->wParam == 'X')
+						::SendMessage(hFocus, WM_CUT, 0, 0);
+					else
+						::SendMessage(hFocus, WM_PASTE, 0, 0);
+					return TRUE;
+				}
+			}
+		}
+	}
 	return CFrameWnd::PreTranslateMessage(pMsg);
 }
 
@@ -538,21 +583,32 @@ static const UINT kFileMenuRecentPopupIndex = 2;
 
 // MRU только внутри подменю: CRecentFileList::UpdateMenu нельзя вешать на ON_UPDATE_COMMAND_UI
 // ID_FILE_MRU_FILE1 — иначе пункты вставляются в корень «Файл».
+// Само подменю ищем по HMENU, а не по nIndex: nIndex — позиция POPUP в его
+// родителе, и у разных меню он совпадает (меню «Правка» в строке тоже третье,
+// nIndex == 2), из-за чего MRU-список затирал пункты «Правка» (найдено на UI).
 void CMainFrame::OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu)
 {
 	CFrameWnd::OnInitMenuPopup(pPopupMenu, nIndex, bSysMenu);
 	if (bSysMenu || pPopupMenu == NULL)
 		return;
 
-	// POPUP «Открыть последний …» в меню «Файл» (nIndex — позиция в родительском меню).
-	if (nIndex == kFileMenuRecentPopupIndex)
+	// Меню «Файл» (первый POPUP строки меню) и его подменю «Открыть последний …».
+	CMenu* pMainMenu = GetMenu();
+	CMenu* pFileMenu = (pMainMenu != NULL) ? pMainMenu->GetSubMenu(0) : NULL;
+	if (pFileMenu == NULL)
+		return;
+	CMenu* pRecentMenu = pFileMenu->GetSubMenu((int)kFileMenuRecentPopupIndex);
+	const HMENU hPopup = pPopupMenu->GetSafeHmenu();
+
+	// Открыто подменю «Открыть последний …» — заполняем его списком MRU.
+	if (pRecentMenu != NULL && hPopup == pRecentMenu->GetSafeHmenu())
 	{
 		theApp.FillRecentProjectSubMenu(pPopupMenu);
 		return;
 	}
 
-	// Меню «Файл» на панели (nIndex == 0).
-	if (nIndex == 0)
+	// Открыто меню «Файл».
+	if (hPopup == pFileMenu->GetSafeHmenu())
 	{
 		// Случайные MRU в корне «Файл» (старые версии) — только прямые потомки, не POPUP.
 		for (int pos = (int)pPopupMenu->GetMenuItemCount() - 1; pos >= 0; --pos)
@@ -820,6 +876,27 @@ void CMainFrame::ReportImportSummary(LPCTSTR title, int imported, int replaced,
 	AfxMessageBox(msg, errors.empty() ? MB_ICONINFORMATION : MB_ICONWARNING);
 }
 
+// Увеличить буфер списка файлов у диалога мультивыбора.
+//
+// Штатный CFileDialog (MFC VS2012) хранит lpstrFile в m_szFileName[_MAX_PATH]
+// (260 символов), а OFN_ALLOWMULTISELECT пишет туда весь список:
+// «папка\0файл1\0файл2\0...\0». Пачка длинных путей в 260 символов не влезает
+// (16 шрифтов из EXAMPLE_PROJECT — 282), и хвост списка обрезается прямо посреди
+// имени: fnt48num1_lcd.c превращается в fnt48num1_, после чего импорт падает с
+// «не удалось открыть файл». Подменяем указатель на большой буфер; buffer должен
+// быть объявлен ДО dlg, чтобы жить дольше диалога.
+// Параметры: dlg — уже созданный диалог (до DoModal); buffer — буфер-владелец
+// размера kFileDialogBufferChars символов.
+static void UseLargeMultiSelectBuffer(CFileDialog& dlg, CString& buffer)
+{
+	// Запас: 32768 TCHAR (64 КБ в Unicode) — сотни путей длиной до MAX_PATH.
+	const int kFileDialogBufferChars = 32768;
+	LPTSTR p = buffer.GetBuffer(kFileDialogBufferChars);
+	p[0] = _T('\0');
+	dlg.m_ofn.lpstrFile = p;
+	dlg.m_ofn.nMaxFile = kFileDialogBufferChars;
+}
+
 // Импорт изображений или подложек: мультивыбор файлов → байты попадают в таблицу
 // проекта, имена задаёт стем файла (GuResourceReadImageFile). Совпавшее имя с другим
 // содержимым — один вопрос на всю пачку, затем замена (ссылки модели не меняются).
@@ -827,12 +904,14 @@ void CMainFrame::ImportImageFiles(BOOL underlay)
 {
 	GuProject& project = GuGetProject();
 	const CString lastDir = CGuResourcePane::GetLastImportDir(FALSE);
+	CString fileBuffer;	// собственный буфер списка мультивыбора (см. UseLargeMultiSelectBuffer)
 	CFileDialog dlg(TRUE, NULL, NULL,
 		OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER,
 		underlay
 			? _T("Изображения (*.png;*.bmp;*.jpg;*.jpeg)|*.png;*.bmp;*.jpg;*.jpeg|Все файлы (*.*)|*.*||")
 			: _T("Изображения (*.png;*.bmp;*.jpg;*.jpeg)|*.png;*.bmp;*.jpg;*.jpeg|Все файлы (*.*)|*.*||"),
 		this);
+	UseLargeMultiSelectBuffer(dlg, fileBuffer);
 	CString initialDir = lastDir;
 	if (!initialDir.IsEmpty())
 		dlg.m_ofn.lpstrInitialDir = initialDir;
@@ -944,10 +1023,12 @@ void CMainFrame::ImportFontFiles()
 {
 	GuProject& project = GuGetProject();
 	const CString lastDir = CGuResourcePane::GetLastImportDir(TRUE);
+	CString fileBuffer;	// собственный буфер списка мультивыбора (см. UseLargeMultiSelectBuffer)
 	CFileDialog dlg(TRUE, NULL, NULL,
 		OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER,
 		_T("Исходники шрифтов C/C++ (*.cpp;*.c)|*.cpp;*.c|Все файлы (*.*)|*.*||"),
 		this);
+	UseLargeMultiSelectBuffer(dlg, fileBuffer);
 	CString initialDir = lastDir;
 	if (!initialDir.IsEmpty())
 		dlg.m_ofn.lpstrInitialDir = initialDir;

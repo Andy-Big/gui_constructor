@@ -29,6 +29,26 @@ public:
 	// Логические координаты под курсором (FALSE — курсор вне дисплея).
 	BOOL GetCanvasCursor(int& logicalX, int& logicalY) const;
 
+	// «Копировать» выделенный элемент активного экрана в буфер проекта (Ctrl+C,
+	// «Правка → Копировать»). Нужен главному окну: клавиатура обрабатывается в
+	// CMainFrame::PreTranslateMessage, когда фокус на холсте, а не в полях ввода.
+	void CopySelectedElement();
+	// «Вырезать» выделенный элемент активного экрана (Ctrl+X, «Правка → Вырезать»):
+	// копирует снимок в буфер и удаляет элемент без подтверждения. Работает только
+	// в слое «Элементы» и для незафиксированного элемента; TRUE — элемент вырезан.
+	BOOL CutSelectedElement();
+	// «Вставить» элемент из буфера с центром в логической точке (логические px дисплея).
+	// Создаёт новый элемент, обновляет дерево/холст/свойства. FALSE — буфер пуст,
+	// активный слой не «Элементы» или модели не удалось вставить элемент.
+	BOOL PasteElementAt(int logicalX, int logicalY);
+	// «Вставить» элемент из буфера в центр дисплея (меню экрана в дереве,
+	// Ctrl+V при курсоре вне холста).
+	BOOL PasteElementAtCenter();
+	// «Вставить» элемент из буфера под курсором (Ctrl+V с фокусом на холсте):
+	// если курсор над дисплеем холста — центром в логическую точку под курсором,
+	// иначе (курсор вне холста/дисплея) — в центр дисплея. FALSE — не вставлено.
+	BOOL PasteElementAtCursor();
+
 	// «Заморозить» кадр на время перетаскивания разделителя панелей.
 	// Снимает копию клиента в память; пока заморозка активна, OnPaint выводит
 	// этот снимок (сдвинутый под новый размер окна) вместо полной перерисовки —
@@ -73,6 +93,21 @@ protected:
 	afx_msg void OnProjectNextScreen();
 	afx_msg void OnProjectDeleteElement();
 	afx_msg void OnUpdateProjectDeleteElement(CCmdUI* pCmdUI);
+	// «Копировать стиль» / «Вставить стиль» выделенного элемента (контекстные меню
+	// холста и дерева, клавиши Ctrl+Shift+C / Ctrl+Shift+V).
+	afx_msg void OnProjectCopyStyle();
+	afx_msg void OnProjectPasteStyle();
+	afx_msg void OnUpdateProjectCopyStyle(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateProjectPasteStyle(CCmdUI* pCmdUI);
+	// Команды главного меню «Правка → Вырезать/Копировать/Вставить»: пока работают
+	// только с выделенным элементом активного слоя «Элементы» (буфер элемента
+	// GuProject). В будущем будут распространяться и на слой «Фон».
+	afx_msg void OnEditCut();
+	afx_msg void OnEditCopy();
+	afx_msg void OnEditPaste();
+	afx_msg void OnUpdateEditCut(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateEditCopy(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateEditPaste(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateProjectPrevScreen(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateProjectNextScreen(CCmdUI* pCmdUI);
 	DECLARE_MESSAGE_MAP()
