@@ -22,17 +22,23 @@ typedef struct
 #define GUIFNT_FONT_FNT12BOLD		(LCDUI_FONT_TYPE)1
 #define GUIFNT_FONT_FNT14		(LCDUI_FONT_TYPE)2
 #define GUIFNT_FONT_FNT14BOLD		(LCDUI_FONT_TYPE)3
-#define GUIFNT_FONT_FNT18BOLD		(LCDUI_FONT_TYPE)4
-#define GUIFNT_FONT_FNT24BOLD		(LCDUI_FONT_TYPE)5
-#define GUIFNT_FONT_FNT48NUM1_LCD		(LCDUI_FONT_TYPE)6
+#define GUIFNT_FONT_FNT18		(LCDUI_FONT_TYPE)4
+#define GUIFNT_FONT_FNT18BOLD		(LCDUI_FONT_TYPE)5
+#define GUIFNT_FONT_FNT24		(LCDUI_FONT_TYPE)6
+#define GUIFNT_FONT_FNT24BOLD		(LCDUI_FONT_TYPE)7
+#define GUIFNT_FONT_FNT36		(LCDUI_FONT_TYPE)8
+#define GUIFNT_FONT_FNT48NUM1_LCD		(LCDUI_FONT_TYPE)9
 
 // Таблицы шрифтов (только используемые).
 extern LCDUI_FONT	font_font_fnt12;
 extern LCDUI_FONT	font_font_fnt12bold;
 extern LCDUI_FONT	font_font_fnt14;
 extern LCDUI_FONT	font_font_fnt14bold;
+extern LCDUI_FONT	font_font_fnt18;
 extern LCDUI_FONT	font_font_fnt18bold;
+extern LCDUI_FONT	font_font_fnt24;
 extern LCDUI_FONT	font_font_fnt24bold;
+extern LCDUI_FONT	font_font_fnt36;
 extern LCDUI_FONT	font_font_fnt48num1_lcd;
 
 // Растр шрифта по его идентификатору из generated (GUIFNT_*).
@@ -49,10 +55,16 @@ inline LCDUI_FONT *_GetFontByID(LCDUI_FONT_TYPE id)
 			return &font_font_fnt14;
 		case GUIFNT_FONT_FNT14BOLD:
 			return &font_font_fnt14bold;
+		case GUIFNT_FONT_FNT18:
+			return &font_font_fnt18;
 		case GUIFNT_FONT_FNT18BOLD:
 			return &font_font_fnt18bold;
+		case GUIFNT_FONT_FNT24:
+			return &font_font_fnt24;
 		case GUIFNT_FONT_FNT24BOLD:
 			return &font_font_fnt24bold;
+		case GUIFNT_FONT_FNT36:
+			return &font_font_fnt36;
 		case GUIFNT_FONT_FNT48NUM1_LCD:
 			return &font_font_fnt48num1_lcd;
 		default:

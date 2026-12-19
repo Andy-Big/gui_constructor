@@ -30,6 +30,11 @@ public:
 	// Штатный OnClickValue здесь не годится: он открывал диалог на любой клик.
 	virtual BOOL OnClickValue(UINT uiMsg, CPoint point);
 
+	// Создание in-place редактора значения: вместо штатного CMFCMaskedEdit
+	// используется его наследник с исправленной вставкой из буфера обмена
+	// (штатный OnPaste при выделении не заменяет его, а дописывает старый текст).
+	virtual BOOL OnEdit(LPPOINT lptClick);
+
 	// Разбор введённого текста: цвет из маски RRGGBB приводится к RGB565 модели,
 	// чтобы строка показывала тот же цвет, что уйдёт на холст и МК.
 	virtual BOOL OnUpdateValue();

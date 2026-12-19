@@ -3,6 +3,7 @@
 
 #include "tgui_generated.h"
 #include "tgui_generated_MainMove.h"
+#include "tgui_generated_StartLogo.h"
 #include "tgui_defaultfuncs.h"
 #include <string.h>
 
@@ -46,6 +47,7 @@ void TGUI_ApplyGeneratedConfig(void)
 void TGUI_InitGenerated(void)
 {
 	_tgui_Generated_MainMoveInit();
+	_tgui_Generated_StartLogoInit();
 }
 
 // Нарисовать примитивы декора. Цвета выставляются перед каждым примитивом:
@@ -128,6 +130,26 @@ void TGUI_GeneratedDrawDecor(const TguiGeneratedPrimitive *items, uint16_t count
 			devLcd.SetColor(p->colorBorder);
 			devLcd.DrawLine((uint16_t)p->x1, (uint16_t)p->y1, (uint16_t)p->x2, (uint16_t)p->y2, p->borderWidth);
 			break;
+
+		case 3:	// текст: регион заливается colorFill, надпись — colorBorder
+		{
+			TG_RECT trect;
+			TG_TEXTOPTIONS topt;
+			trect.left = p->x1;
+			trect.top = p->y1;
+			trect.right = p->x2;
+			trect.bottom = p->y2;
+			memset(&topt, 0, sizeof(topt));
+			topt.textalign_h = (p->alignH == 1) ? HTA_CENTER : ((p->alignH == 2) ? HTA_RIGHT : HTA_LEFT);
+			topt.textalign_v = (p->alignV == 1) ? VTA_CENTER : ((p->alignV == 2) ? VTA_BOTTOM : VTA_TOP);
+			// Фон региона — непрозрачный прямоугольник примитива (как на МК).
+			devLcd.SetBackColor(p->colorFill);
+			devLcd.FillRect(p->x1, p->y1, p->x2, p->y2);
+			devLcd.SetColor(p->colorBorder);
+			devLcd.SetFont((LCDUI_FONT_TYPE)p->font);
+			_tgui_DrawStringInRect((char*)p->text, &trect, &topt, LCDUI_TEXT_REGULAR);
+			break;
+		}
 
 		default:
 			break;

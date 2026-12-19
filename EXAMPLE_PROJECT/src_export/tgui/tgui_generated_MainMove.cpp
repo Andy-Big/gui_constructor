@@ -16,9 +16,10 @@ TG_SCREEN tguiScreenMainMove;
 // Примитивы фона экрана «MainMove» в порядке отрисовки (нижний — первым).
 static const TguiGeneratedPrimitive tguiScrMainMoveDecor[] =
 {
-	{ 0, 1, 1, 14, 0xE77D, 0x4453, 0, 0, 319, 239 },
-	{ 2, 2, 1, 0, 0x328B, 0x9535, 238, 0, 238, 180 },
-	{ 2, 2, 1, 0, 0x328B, 0x9535, 0, 180, 319, 180 },
+	{ 0, 1, 1, 14, 0xD71C, 0x4453, 0, 0, 319, 239, NULL, 0xFF, 0, 0 },
+	{ 2, 2, 1, 0, 0x328B, 0x6B8E, 238, 0, 238, 180, NULL, 0xFF, 0, 0 },
+	{ 2, 2, 1, 0, 0x328B, 0x6B8E, 0, 180, 319, 180, NULL, 0xFF, 0, 0 },
+	{ 3, 1, 0, 0, 0xD71C, 0x0125, 45, 6, 149, 25, (char*)"Движение", GUIFNT_FONT_FNT18BOLD, 0, 0 },
 };
 
 // Отрисовка экрана «MainMove»: фон, декор, затем кнопки.
@@ -120,51 +121,6 @@ void _tgui_Generated_MainMoveInit(void)
 		tgb->funcs._call_process = indCoord_ProcessFunc;
 	}
 
-	// indCoord_1
-	{
-		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_INDCOORD_1];
-		memset(tgb, 0, sizeof(TG_BUTTON));
-		// bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
-		tgb->button_id = 0;
-		tgb->group_id = 0;
-		tgb->position.left = 45;
-		tgb->position.top = 5;
-		tgb->position.right = 144;
-		tgb->position.bottom = 24;
-		tgb->parentscreen = tgs;
-		tgb->childscreen = NULL;
-		tgb->text = (char*)"Движение";
-		tgb->textposition.left = 45;
-		tgb->textposition.top = 5;
-		tgb->textposition.right = 144;
-		tgb->textposition.bottom = 24;
-		tgb->font = GUIFNT_FONT_FNT18BOLD;
-		tgb->textcolor_en = LCD_RGB(0x003D4A);
-		tgb->textcolor_press = LCD_RGB(0xFFFFC5);
-		tgb->textcolor_dis = LCD_RGB(0x636163);
-		tgb->textcolor_act = LCD_RGB(0xFFFFC5);
-		tgb->backcolor_en = LCD_RGB(0x31515A);
-		tgb->backcolor_press = LCD_RGB(0x52868C);
-		tgb->backcolor_dis = LCD_RGB(0x3A3D3A);
-		tgb->backcolor_act = LCD_RGB(0x52868C);
-		tgb->btnbordercolor_en = LCD_RGB(0x428A9C);
-		tgb->btnbordercolor_press = LCD_RGB(0x73BACE);
-		tgb->btnbordercolor_dis = LCD_RGB(0x3A3D3A);
-		tgb->btnbordercolor_act = LCD_RGB(0x73BACE);
-		tgb->corner_radius = 3;
-		tgb->border_width = 1;
-		// options: active/pressed/disabled/needrepaint — состояние выполнения,
-		// в generated не присваиваются (остаются 0 после memset).
-		tgb->options.repaintonpress = 1;
-		tgb->options.bgpaint = BGP_NONE;
-		tgb->textoptions.textalign_h = HTA_CENTER;
-		tgb->textoptions.textalign_v = VTA_CENTER;
-		tgb->funcs._call_paint = _tgui_DefaultButtonPaint;
-		tgb->funcs._call_press = NULL;
-		tgb->funcs._call_longpress = NULL;
-		tgb->funcs._call_process = NULL;
-	}
-
 	// btnSpeed
 	{
 		TG_BUTTON *tgb = &tguiScrMainMoveButtons[TG_BTN_MAINMOVE_BTNSPEED];
@@ -188,12 +144,12 @@ void _tgui_Generated_MainMoveInit(void)
 		tgb->textcolor_press = LCD_RGB(0xFFFFC5);
 		tgb->textcolor_dis = LCD_RGB(0x636163);
 		tgb->textcolor_act = LCD_RGB(0xFFFFC5);
-		tgb->backcolor_en = LCD_RGB(0xB5CAD6);
-		tgb->backcolor_press = LCD_RGB(0x52868C);
+		tgb->backcolor_en = LCD_RGB(0x9CBAEF);
+		tgb->backcolor_press = LCD_RGB(0x003DB5);
 		tgb->backcolor_dis = LCD_RGB(0x3A3D3A);
 		tgb->backcolor_act = LCD_RGB(0x52868C);
-		tgb->btnbordercolor_en = LCD_RGB(0x428A9C);
-		tgb->btnbordercolor_press = LCD_RGB(0x73BACE);
+		tgb->btnbordercolor_en = LCD_RGB(0x003542);
+		tgb->btnbordercolor_press = LCD_RGB(0x00CAFF);
 		tgb->btnbordercolor_dis = LCD_RGB(0x3A3D3A);
 		tgb->btnbordercolor_act = LCD_RGB(0x73BACE);
 		tgb->corner_radius = 10;
