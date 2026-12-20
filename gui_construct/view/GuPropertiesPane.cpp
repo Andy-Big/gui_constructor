@@ -330,6 +330,59 @@ static int VariantToInt(const COleVariant& var, int fallback)
 	return _ttoi(s);
 }
 
+// Прочитать BOOL из значения свойства группы: чекбокс отдаёт VT_BOOL, а
+// смешанный флаг — строку из списка «Да»/«Нет» (либо "1"/"0"). FALSE — значение
+// пустое/не распознано (правку не применяем, не трогая модель).
+static BOOL VariantToBool(const COleVariant& var, BOOL& out)
+{
+	if (var.vt == VT_BOOL)
+	{
+		out = (var.boolVal != VARIANT_FALSE) ? TRUE : FALSE;
+		return TRUE;
+	}
+	CString s = VariantToString(var);
+	s.Trim();
+	if (s.IsEmpty())
+		return FALSE;
+	if (s == _T("Да") || s == _T("1") || s.CompareNoCase(_T("true")) == 0)
+		out = TRUE;
+	else
+		out = FALSE;
+	return TRUE;
+}
+
+// Собрать указатели на выбранные элементы активного экрана. Невалидные индексы
+// пропускаются (страховка на случай, если модель изменилась между вызовом и синком).
+static void GuCollectSelectedElements(const GuScreen* scr, const std::vector<int>& indices,
+	std::vector<const GuElement*>& out)
+{
+	out.clear();
+	if (scr == NULL)
+		return;
+	for (size_t i = 0; i < indices.size(); ++i)
+	{
+		const GuElement* e = scr->GetElement((size_t)indices[i]);
+		if (e != NULL)
+			out.push_back(e);
+	}
+}
+
+// Общее значение поля у всех элементов группы (шаблон по методу-геттеру GuElement).
+// Возвращает TRUE и out = общее значение, если значения совпадают; FALSE — различаются.
+template <typename T, typename Getter>
+static BOOL GuCommonValue(const std::vector<const GuElement*>& elems, Getter getter, T& out)
+{
+	if (elems.empty())
+		return FALSE;
+	out = (elems[0]->*getter)();
+	for (size_t i = 1; i < elems.size(); ++i)
+	{
+		if ((elems[i]->*getter)() != out)
+			return FALSE;
+	}
+	return TRUE;
+}
+
 // Создать целочисленное свойство (редактируется как строка, чтобы
 // избежать ограничений спиннера MFC); id сохраняется в данных свойства.
 CMFCPropertyGridProperty* CGuPropertiesPane::AddIntProp(LPCTSTR name, int value, GuPropId id)
@@ -347,6 +400,47 @@ CMFCPropertyGridProperty* CGuPropertiesPane::AddIntProp(LPCTSTR name, int value,
 CMFCPropertyGridProperty* CGuPropertiesPane::AddColorProp(LPCTSTR name, UINT16 rgb565, GuPropId id)
 {
 	return new CGuPropertyGridColorProperty(name, rgb565, (DWORD_PTR)id, _T(""));
+}
+
+// Целочисленная строка группы: одинаковое значение — как обычно; разное —
+// пустая строка (тип варианта тот же VT_BSTR, SetValue в sync не ассертит).
+CMFCPropertyGridProperty* CGuPropertiesPane::AddIntPropMixed(LPCTSTR name, BOOL same,
+	int value, GuPropId id)
+{
+	if (same)
+		return AddIntProp(name, value, id);
+	CMFCPropertyGridProperty* p = new CMFCPropertyGridProperty(name, (_variant_t)CString(), _T(""));
+	p->SetData((DWORD_PTR)id);
+	return p;
+}
+
+// Цветовая строка группы: одинаковый цвет — обычное свойство-цвет; разный —
+// смешанное состояние (серый квадратик, перечёркнутый по диагоналям).
+CMFCPropertyGridProperty* CGuPropertiesPane::AddColorPropMixed(LPCTSTR name, BOOL same,
+	UINT16 rgb565, GuPropId id)
+{
+	if (same)
+		return AddColorProp(name, rgb565, id);
+	// Нейтральный серый RGB565 (0x808080 → RGB565) — от него стартует диалог,
+	// если пользователь откроет его у смешанной строки.
+	CGuPropertyGridColorProperty* p = new CGuPropertyGridColorProperty(
+		name, GuRgb565FromColor24(0x808080), (DWORD_PTR)id, _T(""));
+	p->SetMixed(TRUE);
+	return p;
+}
+
+// Флаговая строка группы: одинаковый флаг — обычный чекбокс (VT_BOOL); разный —
+// пустой список «Да»/«Нет» (значение пустое, выбор применяет флаг ко всем).
+CMFCPropertyGridProperty* CGuPropertiesPane::AddBoolFlagPropMixed(LPCTSTR name, LPCTSTR desc,
+	BOOL same, BOOL value, GuPropId id)
+{
+	if (same)
+		return NewListProperty(name, VariantFromBool(value), desc, id);
+	CGuPropertyGridListProperty* p = NewListProperty(name, (_variant_t)CString(), desc, id);
+	AddComboOption(p, _T("Да"));
+	AddComboOption(p, _T("Нет"));
+	SetListOnlyProperty(p);
+	return p;
 }
 
 // Добавить вариант в выпадающий список свойства; NULL безопасен.
@@ -406,11 +500,12 @@ CMFCPropertyGridProperty* CGuPropertiesPane::AddScreenFuncCombo(
 }
 
 CMFCPropertyGridProperty* CGuPropertiesPane::AddElementFuncCombo(
-	LPCTSTR label, GuElementFuncKind current, BOOL withNavigation, GuPropId id)
+	LPCTSTR label, GuElementFuncKind current, BOOL withNavigation, GuPropId id, BOOL mixed)
 {
+	CString value = mixed ? CString() : CString(GuElementFuncKindDisplayName(current, withNavigation));
 	CGuPropertyGridListProperty* p = NewListProperty(
 		label,
-		(_variant_t)GuElementFuncKindDisplayName(current, withNavigation),
+		(_variant_t)value,
 		_T(""),
 		id);
 	for (int i = 0; i < GuElementFunc_Count; ++i)
@@ -497,6 +592,16 @@ void CGuPropertiesPane::SyncGridGeometryFromElement()
 	const GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
 		return;
+
+	// Множественное выделение: строки X/Y/Ш/В показывают общее значение или пустое
+	// (если у элементов группы значения различаются).
+	const std::vector<int>& selected = project.GetSelectedElementIndices();
+	if (selected.size() > 1)
+	{
+		SyncGridGeometryRowsMulti(scr, selected);
+		return;
+	}
+
 	const GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
 		return;
@@ -557,11 +662,13 @@ CMFCPropertyGridProperty* CGuPropertiesPane::CreateFontListProperty(
 	LPCTSTR label,
 	GuFont currentId,
 	GuPropId propId,
-	const GuProject& project)
+	const GuProject& project,
+	BOOL mixed)
 {
+	CString value = mixed ? CString() : project.GetFontDisplayName(currentId);
 	CMFCPropertyGridProperty* p = NewListProperty(
 		label,
-		(_variant_t)project.GetFontDisplayName(currentId),
+		(_variant_t)value,
 		_T(""),
 		propId);
 	// Список — шрифты ТАБЛИЦЫ ПРОЕКТА (.guip v17, §7.4): внешнего каталога и
@@ -586,13 +693,15 @@ CMFCPropertyGridProperty* CGuPropertiesPane::CreateFontListProperty(
 // underlay — TRUE — таблица UNDERLAY (подложки экранов), FALSE — IMAGE (фон элементов).
 CMFCPropertyGridProperty* CGuPropertiesPane::CreateImageListProperty(
 	LPCTSTR label, UINT16 currentIndex, GuPropId propId,
-	const GuProject& project, BOOL underlay)
+	const GuProject& project, BOOL underlay, BOOL mixed)
 {
 	const GuProjectResources& res = project.GetResources();
+	CString value = mixed ? CString()
+		: (underlay ? project.GetUnderlayDisplayName(currentIndex)
+			: project.GetImageDisplayName(currentIndex));
 	CMFCPropertyGridProperty* p = NewListProperty(
 		label,
-		(_variant_t)(underlay ? project.GetUnderlayDisplayName(currentIndex)
-			: project.GetImageDisplayName(currentIndex)),
+		(_variant_t)value,
 		_T(""),
 		propId);
 	// Первый пункт — «(нет)»: снять ссылку на ресурс можно только выбором из списка
@@ -840,6 +949,17 @@ void CGuPropertiesPane::RebuildGrid()
 		return;
 	}
 
+	// Множественное выделение элементов: отдельное построение панели с общими/
+	// смешанными значениями и применением правки ко всем элементам группы.
+	const std::vector<int>& selected = project.GetSelectedElementIndices();
+	if (selected.size() > 1)
+	{
+		RebuildMultiElementGrid(scr, selected);
+		RestoreGroupExpandState();
+		m_refreshing = FALSE;
+		return;
+	}
+
 	const GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
 	{
@@ -1072,6 +1192,485 @@ void CGuPropertiesPane::RebuildGrid()
 
 	RestoreGroupExpandState();
 	m_refreshing = FALSE;
+}
+
+// Построить панель для группы выделенных элементов (множественное выделение).
+// Правила показа значений: одинаковое у всех — как у одиночного элемента;
+// различающееся — пустое (цвет — серый перечёркнутый квадратик, флаг — пустой
+// список «Да/Нет»). Имя элемента всегда пустое и не редактируется. Доступность
+// строк выставляет ApplyMultiSelectionEnableRules в конце.
+void CGuPropertiesPane::RebuildMultiElementGrid(const GuScreen* scr,
+	const std::vector<int>& indices)
+{
+	std::vector<const GuElement*> elems;
+	GuCollectSelectedElements(scr, indices, elems);
+	if (scr == NULL || elems.size() < 2)
+		return;
+	const GuProject& projectRef = GuGetProject();
+
+	// --- Группа «Дизайн»: имя (пустое, не редактируется), состояние, фиксация ---
+	CMFCPropertyGridProperty* pDesign = new CMFCPropertyGridProperty(GU_PROP_STR_DESIGN_GROUP);
+	CMFCPropertyGridProperty* pElemName = new CMFCPropertyGridProperty(
+		GU_PROP_STR_DESIGN_ELEMENT_NAME, (_variant_t)CString(),
+		GU_PROP_STR_DESIGN_ELEMENT_NAME_DESC);
+	pElemName->SetData((DWORD_PTR)PropDesignElementName);
+	pElemName->AllowEdit(FALSE);
+	pElemName->Enable(FALSE);
+	pDesign->AddSubItem(pElemName);
+
+	const GuVisualState firstState =
+		scr->GetElementDesignPreviewState((size_t)indices[0]);
+	BOOL sameState = TRUE;
+	BOOL firstLocked = scr->GetElementDesignLocked((size_t)indices[0]);
+	BOOL sameLocked = TRUE;
+	for (size_t i = 1; i < indices.size(); ++i)
+	{
+		if (scr->GetElementDesignPreviewState((size_t)indices[i]) != firstState)
+			sameState = FALSE;
+		if (scr->GetElementDesignLocked((size_t)indices[i]) != firstLocked)
+			sameLocked = FALSE;
+	}
+	CString stateValue = sameState
+		? CString(GuVisualStateDisplayName(firstState)) : CString();
+	CMFCPropertyGridProperty* pPreview = NewListProperty(
+		GU_PROP_STR_DESIGN_PREVIEW_STATE, (_variant_t)stateValue,
+		GU_PROP_STR_DESIGN_PREVIEW_DESC, PropDesignPreviewState);
+	for (int vs = 0; vs < GuVisualState_Count; ++vs)
+		AddComboOption(pPreview, GuVisualStateDisplayName((GuVisualState)vs));
+	SetListOnlyProperty(pPreview);
+	pDesign->AddSubItem(pPreview);
+	pDesign->AddSubItem(AddBoolFlagPropMixed(
+		GU_PROP_STR_DESIGN_LOCKED, GU_PROP_STR_DESIGN_LOCKED_DESC,
+		sameLocked, firstLocked, PropDesignLocked));
+	m_wndPropGrid.AddProperty(pDesign);
+
+	// --- Группа «Позиция» ---
+	CMFCPropertyGridProperty* pPos = new CMFCPropertyGridProperty(GU_PROP_STR_POSITION);
+	int iv = 0;
+	BOOL same = FALSE;
+	same = GuCommonValue(elems, &GuElement::GetX, iv);
+	pPos->AddSubItem(AddIntPropMixed(_T("X"), same, iv, PropPosX));
+	same = GuCommonValue(elems, &GuElement::GetY, iv);
+	pPos->AddSubItem(AddIntPropMixed(_T("Y"), same, iv, PropPosY));
+	same = GuCommonValue(elems, &GuElement::GetWidth, iv);
+	pPos->AddSubItem(AddIntPropMixed(GU_PROP_STR_WIDTH, same, iv, PropPosW));
+	same = GuCommonValue(elems, &GuElement::GetHeight, iv);
+	pPos->AddSubItem(AddIntPropMixed(GU_PROP_STR_HEIGHT, same, iv, PropPosH));
+	m_wndPropGrid.AddProperty(pPos);
+
+	// --- Группа «Текст» ---
+	CMFCPropertyGridProperty* pTextGroup = new CMFCPropertyGridProperty(GU_PROP_STR_TEXT_POSITION);
+	CString sv;
+	same = GuCommonValue(elems, &GuElement::GetTextUtf8, sv);
+	CMFCPropertyGridProperty* pTextValue = new CMFCPropertyGridProperty(
+		GU_PROP_STR_TEXT, (_variant_t)(same ? sv : CString()), GU_PROP_STR_TEXT_DESC);
+	pTextValue->SetData((DWORD_PTR)PropTextUtf8);
+	pTextGroup->AddSubItem(pTextValue);
+
+	GuFont fontVal = kGuFontUnset;
+	same = GuCommonValue(elems, &GuElement::GetFont, fontVal);
+	pTextGroup->AddSubItem(CreateFontListProperty(
+		GU_PROP_STR_FONT, fontVal, PropFont, projectRef, !same));
+
+	static const LPCTSTR kAlignH[] = { _T("Left"), _T("Center"), _T("Right") };
+	static const LPCTSTR kAlignV[] = { _T("Top"), _T("Center"), _T("Bottom") };
+	GuTextAlignH ahVal = GuAlignH_Left;
+	same = GuCommonValue(elems, &GuElement::GetTextAlignH, ahVal);
+	CString ahStr = same ? CString(kAlignH[(int)ahVal]) : CString();
+	CMFCPropertyGridProperty* pAh = NewListProperty(
+		GU_PROP_STR_ALIGN_H, (_variant_t)ahStr, _T(""), PropAlignH);
+	for (int i = 0; i < 3; ++i)
+		AddComboOption(pAh, kAlignH[i]);
+	SetListOnlyProperty(pAh);
+	pTextGroup->AddSubItem(pAh);
+
+	GuTextAlignV avVal = GuAlignV_Top;
+	same = GuCommonValue(elems, &GuElement::GetTextAlignV, avVal);
+	CString avStr = same ? CString(kAlignV[(int)avVal]) : CString();
+	CMFCPropertyGridProperty* pAv = NewListProperty(
+		GU_PROP_STR_ALIGN_V, (_variant_t)avStr, _T(""), PropAlignV);
+	for (int i = 0; i < 3; ++i)
+		AddComboOption(pAv, kAlignV[i]);
+	SetListOnlyProperty(pAv);
+	pTextGroup->AddSubItem(pAv);
+
+	UINT16 cv = 0;
+	same = GuCommonValue(elems, &GuElement::GetTextColorEn, cv);
+	pTextGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_TEXT_COLOR_EN, same, cv, PropTextColorEn));
+	same = GuCommonValue(elems, &GuElement::GetTextColorPress, cv);
+	pTextGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_TEXT_COLOR_PRESS, same, cv, PropTextColorPress));
+	same = GuCommonValue(elems, &GuElement::GetTextColorDis, cv);
+	pTextGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_TEXT_COLOR_DIS, same, cv, PropTextColorDis));
+	same = GuCommonValue(elems, &GuElement::GetTextColorAct, cv);
+	pTextGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_TEXT_COLOR_ACT, same, cv, PropTextColorAct));
+
+	BOOL fullVal = FALSE;
+	same = GuCommonValue(elems, &GuElement::GetTextFullElement, fullVal);
+	pTextGroup->AddSubItem(AddBoolFlagPropMixed(
+		GU_PROP_STR_TEXT_FULL_ELEMENT, GU_PROP_STR_TEXT_FULL_DESC,
+		same, fullVal, PropTextFullElement));
+
+	// Текстовая геометрия: при «Весь элемент» хотя бы у одного элемента строки
+	// недоступны (их значения всё равно следуют за элементом); после смены флага
+	// доступность пересчитывается в ApplyMultiSelectionEnableRules.
+	same = GuCommonValue(elems, &GuElement::GetTextX, iv);
+	pTextGroup->AddSubItem(AddIntPropMixed(_T("X"), same, iv, PropTextX));
+	same = GuCommonValue(elems, &GuElement::GetTextY, iv);
+	pTextGroup->AddSubItem(AddIntPropMixed(_T("Y"), same, iv, PropTextY));
+	same = GuCommonValue(elems, &GuElement::GetTextWidth, iv);
+	pTextGroup->AddSubItem(AddIntPropMixed(GU_PROP_STR_WIDTH, same, iv, PropTextW));
+	same = GuCommonValue(elems, &GuElement::GetTextHeight, iv);
+	pTextGroup->AddSubItem(AddIntPropMixed(GU_PROP_STR_HEIGHT, same, iv, PropTextH));
+	m_wndPropGrid.AddProperty(pTextGroup);
+
+	// --- Группа «Фон» ---
+	static const LPCTSTR kBgPaint[] = { _T("None"), _T("Screen"), _T("Fill"), _T("Image") };
+	CMFCPropertyGridProperty* pBgGroup = new CMFCPropertyGridProperty(GU_PROP_STR_BACK_GROUP);
+	GuBgPaint bgVal = GuBgPaint_None;
+	same = GuCommonValue(elems, &GuElement::GetBgPaint, bgVal);
+	CString bgStr = same ? CString(kBgPaint[(int)bgVal]) : CString();
+	CMFCPropertyGridProperty* pBgPaint = NewListProperty(
+		GU_PROP_STR_BG_PAINT, (_variant_t)bgStr, _T(""), PropBgPaint);
+	for (int i = 0; i < 4; ++i)
+		AddComboOption(pBgPaint, kBgPaint[i]);
+	SetListOnlyProperty(pBgPaint);
+	pBgGroup->AddSubItem(pBgPaint);
+
+	same = GuCommonValue(elems, &GuElement::GetBackColorEn, cv);
+	pBgGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_EN, same, cv, PropBackColorEn));
+	same = GuCommonValue(elems, &GuElement::GetBackColorPress, cv);
+	pBgGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_PRESS, same, cv, PropBackColorPress));
+	same = GuCommonValue(elems, &GuElement::GetBackColorDis, cv);
+	pBgGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_DIS, same, cv, PropBackColorDis));
+	same = GuCommonValue(elems, &GuElement::GetBackColorAct, cv);
+	pBgGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_ACT, same, cv, PropBackColorAct));
+
+	UINT16 imgVal = kGuImageNone;
+	same = GuCommonValue(elems, &GuElement::GetBgImageEnIndex, imgVal);
+	pBgGroup->AddSubItem(CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_EN, imgVal, PropBgImageEn, projectRef, FALSE, !same));
+	same = GuCommonValue(elems, &GuElement::GetBgImagePressIndex, imgVal);
+	pBgGroup->AddSubItem(CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_PRESS, imgVal, PropBgImagePress, projectRef, FALSE, !same));
+	same = GuCommonValue(elems, &GuElement::GetBgImageDisIndex, imgVal);
+	pBgGroup->AddSubItem(CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_DIS, imgVal, PropBgImageDis, projectRef, FALSE, !same));
+	same = GuCommonValue(elems, &GuElement::GetBgImageActIndex, imgVal);
+	pBgGroup->AddSubItem(CreateImageListProperty(
+		GU_PROP_STR_BMP_IMAGE_ACT, imgVal, PropBgImageAct, projectRef, FALSE, !same));
+	m_wndPropGrid.AddProperty(pBgGroup);
+
+	// --- Группа «Граница» ---
+	CMFCPropertyGridProperty* pBorderGroup = new CMFCPropertyGridProperty(GU_PROP_STR_BORDER_GROUP);
+	same = GuCommonValue(elems, &GuElement::GetBorderColorEn, cv);
+	pBorderGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_EN, same, cv, PropBorderColorEn));
+	same = GuCommonValue(elems, &GuElement::GetBorderColorPress, cv);
+	pBorderGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_PRESS, same, cv, PropBorderColorPress));
+	same = GuCommonValue(elems, &GuElement::GetBorderColorDis, cv);
+	pBorderGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_DIS, same, cv, PropBorderColorDis));
+	same = GuCommonValue(elems, &GuElement::GetBorderColorAct, cv);
+	pBorderGroup->AddSubItem(AddColorPropMixed(GU_PROP_STR_BACK_COLOR_ACT, same, cv, PropBorderColorAct));
+	same = GuCommonValue(elems, &GuElement::GetCornerRadius, cv);
+	pBorderGroup->AddSubItem(AddIntPropMixed(GU_PROP_STR_CORNER_RADIUS, same, (int)cv, PropCornerRadius));
+	same = GuCommonValue(elems, &GuElement::GetBorderWidth, cv);
+	pBorderGroup->AddSubItem(AddIntPropMixed(GU_PROP_STR_BORDER_WIDTH, same, (int)cv, PropBorderWidth));
+	m_wndPropGrid.AddProperty(pBorderGroup);
+
+	// --- Группа «Функции» ---
+	CMFCPropertyGridProperty* pFuncsGroup = new CMFCPropertyGridProperty(GU_PROP_STR_FUNCS_GROUP);
+	GuElementFuncKind fk = GuElementFunc_None;
+	same = GuCommonValue(elems, &GuElement::GetCallPaint, fk);
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(GU_PROP_STR_FUNC_PAINT, fk, FALSE, PropCallPaint, !same));
+	same = GuCommonValue(elems, &GuElement::GetCallProcess, fk);
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(GU_PROP_STR_FUNC_PROCESS, fk, FALSE, PropCallProcess, !same));
+	same = GuCommonValue(elems, &GuElement::GetCallPress, fk);
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(GU_PROP_STR_FUNC_PRESS, fk, TRUE, PropCallPress, !same));
+	same = GuCommonValue(elems, &GuElement::GetCallLongpress, fk);
+	pFuncsGroup->AddSubItem(AddElementFuncCombo(GU_PROP_STR_FUNC_LONGPRESS, fk, TRUE, PropCallLongpress, !same));
+
+	// Поля имён пользовательских функций: значение — общее или пустое; доступность
+	// (только когда у ВСЕХ элементов режим «Своя») выставит ApplyMultiSelectionEnableRules.
+	BOOL allPaintCustom = TRUE;
+	BOOL allProcessCustom = TRUE;
+	BOOL allPressCustom = TRUE;
+	BOOL allLongpressCustom = TRUE;
+	for (size_t i = 0; i < elems.size(); ++i)
+	{
+		if (elems[i]->GetCallPaint() != GuElementFunc_Custom)
+			allPaintCustom = FALSE;
+		if (elems[i]->GetCallProcess() != GuElementFunc_Custom)
+			allProcessCustom = FALSE;
+		if (elems[i]->GetCallPress() != GuElementFunc_Custom)
+			allPressCustom = FALSE;
+		if (elems[i]->GetCallLongpress() != GuElementFunc_Custom)
+			allLongpressCustom = FALSE;
+	}
+	CString cn;
+	same = GuCommonValue(elems, &GuElement::GetCustomCallPaintName, cn);
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PAINT, same ? cn : CString(), allPaintCustom, PropCustomCallPaint));
+	same = GuCommonValue(elems, &GuElement::GetCustomCallProcessName, cn);
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PROCESS, same ? cn : CString(), allProcessCustom, PropCustomCallProcess));
+	same = GuCommonValue(elems, &GuElement::GetCustomCallPressName, cn);
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_PRESS, same ? cn : CString(), allPressCustom, PropCustomCallPress));
+	same = GuCommonValue(elems, &GuElement::GetCustomCallLongpressName, cn);
+	pFuncsGroup->AddSubItem(AddElementFuncCustomName(
+		GU_PROP_STR_FUNC_LONGPRESS, same ? cn : CString(), allLongpressCustom, PropCustomCallLongpress));
+	m_wndPropGrid.AddProperty(pFuncsGroup);
+
+	// --- Группа «Другое» ---
+	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
+	UINT8 bi = 0;
+	same = GuCommonValue(elems, &GuElement::GetButtonId, bi);
+	pOther->AddSubItem(AddIntPropMixed(_T("button_id"), same, (int)bi, PropButtonId));
+	INT8 gi = 0;
+	same = GuCommonValue(elems, &GuElement::GetGroupId, gi);
+	pOther->AddSubItem(AddIntPropMixed(_T("group_id"), same, (int)gi, PropGroupId));
+	BOOL repaintVal = TRUE;
+	same = GuCommonValue(elems, &GuElement::GetRepaintOnPress, repaintVal);
+	pOther->AddSubItem(AddBoolFlagPropMixed(
+		GU_PROP_STR_REPAINT_ON_PRESS, GU_PROP_STR_REPAINT_ON_PRESS_DESC,
+		same, repaintVal, PropRepaintOnPress));
+
+	CString cs;
+	same = GuCommonValue(elems, &GuElement::GetChildScreenName, cs);
+	CString childValue;
+	if (same)
+		childValue = cs.IsEmpty() ? CString(GU_PROP_STR_CHILD_SCREEN_NONE) : cs;
+	CMFCPropertyGridProperty* pChildScr = NewListProperty(
+		GU_PROP_STR_CHILD_SCREEN, (_variant_t)childValue, _T(""), PropChildScreen);
+	AddComboOption(pChildScr, GU_PROP_STR_CHILD_SCREEN_NONE);
+	for (size_t si = 0; si < projectRef.GetScreenCount(); ++si)
+	{
+		const GuScreen* ps = projectRef.GetScreen(si);
+		if (ps != NULL)
+			AddComboOption(pChildScr, ps->GetName());
+	}
+	SetListOnlyProperty(pChildScr);
+	pOther->AddSubItem(pChildScr);
+	m_wndPropGrid.AddProperty(pOther);
+
+	// Доступность строк по правилам группы (блокировка зафиксированным, имя,
+	// текстовая геометрия, поля имён функций).
+	ApplyMultiSelectionEnableRules(scr, indices);
+}
+
+// Синхронизировать числовую строку панели: одинаковое значение — число, разное — пусто.
+void CGuPropertiesPane::SetIntRowValue(GuPropId id, BOOL same, int value)
+{
+	CMFCPropertyGridProperty* p = FindPropertyById(id);
+	if (p == NULL)
+		return;
+	CString s;
+	if (same)
+		s.Format(_T("%d"), value);
+	p->SetValue((_variant_t)s);
+}
+
+// Строки X/Y/Ш/В и области текста для группы после drag/стрелок/правки свойств.
+void CGuPropertiesPane::SyncGridGeometryRowsMulti(const GuScreen* scr,
+	const std::vector<int>& indices)
+{
+	std::vector<const GuElement*> elems;
+	GuCollectSelectedElements(scr, indices, elems);
+	if (elems.size() < 2)
+		return;
+	int v = 0;
+	BOOL same = FALSE;
+	same = GuCommonValue(elems, &GuElement::GetX, v);
+	SetIntRowValue(PropPosX, same, v);
+	same = GuCommonValue(elems, &GuElement::GetY, v);
+	SetIntRowValue(PropPosY, same, v);
+	same = GuCommonValue(elems, &GuElement::GetWidth, v);
+	SetIntRowValue(PropPosW, same, v);
+	same = GuCommonValue(elems, &GuElement::GetHeight, v);
+	SetIntRowValue(PropPosH, same, v);
+	SyncGridTextRectFieldsForSelection();
+}
+
+// Строки области текста для текущего выделения (одиночный элемент или группа).
+void CGuPropertiesPane::SyncGridTextRectFieldsForSelection()
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL || !m_wndPropGrid.GetSafeHwnd())
+		return;
+	const std::vector<int>& indices = project.GetSelectedElementIndices();
+	if (indices.size() <= 1)
+	{
+		const int sel = project.GetSelectedElementIndex();
+		const GuElement* elem = (sel >= 0) ? scr->GetElement((size_t)sel) : NULL;
+		if (elem != NULL)
+			SyncGridTextRectFields(elem);
+		return;
+	}
+	SyncGridTextRectFieldsMulti(scr, indices);
+}
+
+// Обновить X/Y/Ш/В области текста для группы: значения — общие/пустые,
+// доступность — по «Весь элемент» и блокировке.
+void CGuPropertiesPane::SyncGridTextRectFieldsMulti(const GuScreen* scr,
+	const std::vector<int>& indices)
+{
+	std::vector<const GuElement*> elems;
+	GuCollectSelectedElements(scr, indices, elems);
+	if (elems.size() < 2)
+		return;
+	int v = 0;
+	BOOL same = FALSE;
+	same = GuCommonValue(elems, &GuElement::GetTextX, v);
+	SetIntRowValue(PropTextX, same, v);
+	same = GuCommonValue(elems, &GuElement::GetTextY, v);
+	SetIntRowValue(PropTextY, same, v);
+	same = GuCommonValue(elems, &GuElement::GetTextWidth, v);
+	SetIntRowValue(PropTextW, same, v);
+	same = GuCommonValue(elems, &GuElement::GetTextHeight, v);
+	SetIntRowValue(PropTextH, same, v);
+	ApplyMultiSelectionEnableRules(scr, indices);
+}
+
+// Поля имён пользовательских функций для текущего выделения (группа — общие
+// значения или пустые; доступность — в ApplyMultiSelectionEnableRules).
+void CGuPropertiesPane::SyncGridFuncCustomFieldsForSelection()
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL || !m_wndPropGrid.GetSafeHwnd())
+		return;
+	const std::vector<int>& indices = project.GetSelectedElementIndices();
+	if (indices.size() <= 1)
+	{
+		const int sel = project.GetSelectedElementIndex();
+		const GuElement* elem = (sel >= 0) ? scr->GetElement((size_t)sel) : NULL;
+		if (elem != NULL)
+			SyncGridFuncCustomFields(elem);
+		return;
+	}
+	std::vector<const GuElement*> elems;
+	GuCollectSelectedElements(scr, indices, elems);
+	if (elems.size() < 2)
+		return;
+
+	// Таблица «строка → геттер имени»; тип возврата — const CString&.
+	struct FuncRow
+	{
+		GuPropId id;
+		const CString& (GuElement::*name)() const;
+	};
+	const FuncRow rows[] = {
+		{ PropCustomCallPaint, &GuElement::GetCustomCallPaintName },
+		{ PropCustomCallProcess, &GuElement::GetCustomCallProcessName },
+		{ PropCustomCallPress, &GuElement::GetCustomCallPressName },
+		{ PropCustomCallLongpress, &GuElement::GetCustomCallLongpressName },
+	};
+	for (int i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); ++i)
+	{
+		CMFCPropertyGridProperty* p = FindPropertyById(rows[i].id);
+		if (p == NULL)
+			continue;
+		CString nameVal;
+		const BOOL same = GuCommonValue(elems, rows[i].name, nameVal);
+		p->SetValue((_variant_t)(same ? nameVal : CString()));
+	}
+	ApplyMultiSelectionEnableRules(scr, indices);
+}
+
+// Доступность строк панели для группы элементов: при любом зафиксированном
+// редактируется только «Зафиксирован»; имя не редактируется никогда; текстовая
+// геометрия недоступна при «Весь элемент» хотя бы у одного (или смешанном флаге);
+// имена пользовательских функций — только когда у всех режим «Своя».
+void CGuPropertiesPane::ApplyMultiSelectionEnableRules(const GuScreen* scr,
+	const std::vector<int>& indices)
+{
+	if (scr == NULL || !m_wndPropGrid.GetSafeHwnd())
+		return;
+	std::vector<const GuElement*> elems;
+	GuCollectSelectedElements(scr, indices, elems);
+	if (elems.size() < 2)
+		return;
+
+	BOOL anyLocked = FALSE;
+	BOOL anyFull = FALSE;
+	for (size_t i = 0; i < indices.size(); ++i)
+	{
+		if (scr->GetElementDesignLocked((size_t)indices[i]))
+			anyLocked = TRUE;
+	}
+	BOOL allPaintCustom = TRUE;
+	BOOL allProcessCustom = TRUE;
+	BOOL allPressCustom = TRUE;
+	BOOL allLongpressCustom = TRUE;
+	for (size_t i = 0; i < elems.size(); ++i)
+	{
+		if (elems[i]->GetTextFullElement())
+			anyFull = TRUE;
+		if (elems[i]->GetCallPaint() != GuElementFunc_Custom)
+			allPaintCustom = FALSE;
+		if (elems[i]->GetCallProcess() != GuElementFunc_Custom)
+			allProcessCustom = FALSE;
+		if (elems[i]->GetCallPress() != GuElementFunc_Custom)
+			allPressCustom = FALSE;
+		if (elems[i]->GetCallLongpress() != GuElementFunc_Custom)
+			allLongpressCustom = FALSE;
+	}
+
+	const GuProject& project = GuGetProject();
+	for (int i = 0; i < m_wndPropGrid.GetPropertyCount(); ++i)
+	{
+		ApplyMultiEnableRulesRecurse(m_wndPropGrid.GetProperty(i), project,
+			anyLocked, anyFull, allPaintCustom, allProcessCustom,
+			allPressCustom, allLongpressCustom);
+	}
+	RefreshGridLayout();
+}
+
+// Рекурсивно применить правила доступности к листовым строкам property grid.
+void CGuPropertiesPane::ApplyMultiEnableRulesRecurse(CMFCPropertyGridProperty* pProp,
+	const GuProject& project, BOOL anyLocked, BOOL anyFull,
+	BOOL allPaintCustom, BOOL allProcessCustom,
+	BOOL allPressCustom, BOOL allLongpressCustom)
+{
+	if (pProp == NULL)
+		return;
+	if (pProp->GetSubItemsCount() > 0)
+	{
+		for (int i = 0; i < pProp->GetSubItemsCount(); ++i)
+			ApplyMultiEnableRulesRecurse(pProp->GetSubItem(i), project,
+				anyLocked, anyFull, allPaintCustom, allProcessCustom,
+				allPressCustom, allLongpressCustom);
+		return;
+	}
+	const GuPropId id = (GuPropId)pProp->GetData();
+	if (id == 0)
+		return;
+
+	BOOL enable = TRUE;
+	if (anyLocked)
+	{
+		// Зафиксированный в группе блокирует всё, кроме самого флага «Зафиксирован».
+		enable = (id == PropDesignLocked);
+	}
+	else
+	{
+		if (id == PropDesignElementName)
+			enable = FALSE;
+		if ((id == PropTextX || id == PropTextY || id == PropTextW || id == PropTextH)
+			&& anyFull)
+			enable = FALSE;
+		if (id == PropCustomCallPaint && !allPaintCustom)
+			enable = FALSE;
+		if (id == PropCustomCallProcess && !allProcessCustom)
+			enable = FALSE;
+		if (id == PropCustomCallPress && !allPressCustom)
+			enable = FALSE;
+		if (id == PropCustomCallLongpress && !allLongpressCustom)
+			enable = FALSE;
+		if (id == PropFont && !project.IsFontSelectionEnabled())
+			enable = FALSE;
+	}
+	pProp->Enable(enable);
 }
 
 // Записать RGB565 из свойства-цвета в поле GuTguiConfig.
@@ -1351,6 +1950,11 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 		return FALSE;
 	if (sel < 0)
 		return ApplyScreenPropertyChange(pProp, scr, project);
+
+	// Множественное выделение — отдельный путь: правка пишется во все элементы группы.
+	const std::vector<int>& selected = project.GetSelectedElementIndices();
+	if (selected.size() > 1)
+		return ApplyMultiElementPropertyChange(pProp, scr, project, selected);
 
 	GuElement* elem = scr->GetElement((size_t)sel);
 	if (elem == NULL)
@@ -1757,6 +2361,473 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 
 	project.SetModified(TRUE);
 	return TRUE;
+}
+
+// Применить изменение свойства к группе выделенных элементов (множественное
+// выделение). Новое значение записывается во все элементы; правила:
+//   * если среди элементов есть зафиксированный — правится только «Зафиксирован»;
+//   * имя элемента в группе не редактируется (возврат FALSE);
+//   * пустое значение у числового/списочного свойства означает «смешанное и не
+//     изменено» — модель не трогаем (возврат TRUE без изменений);
+//   * геометрия применяется абсолютным значением к каждому элементу с его
+//     собственным клэмпом внутри дисплея; после — строки синхронизируются.
+BOOL CGuPropertiesPane::ApplyMultiElementPropertyChange(CMFCPropertyGridProperty* pProp,
+	GuScreen* scr, GuProject& project, const std::vector<int>& indices)
+{
+	if (pProp == NULL || scr == NULL || indices.size() < 2)
+		return FALSE;
+	const GuPropId id = (GuPropId)pProp->GetData();
+	if (id == 0 || id == PropDesignElementName)
+		return FALSE;
+
+	// Проверка индексов и фиксации: при любом зафиксированном правится только
+	// сам флаг «Зафиксирован» (как в контекстном меню группы).
+	std::vector<GuElement*> elems;
+	elems.reserve(indices.size());
+	BOOL anyLocked = FALSE;
+	for (size_t k = 0; k < indices.size(); ++k)
+	{
+		const size_t idx = (size_t)indices[k];
+		GuElement* e = scr->GetElement(idx);
+		if (e == NULL)
+			return FALSE;
+		if (scr->GetElementDesignLocked(idx))
+			anyLocked = TRUE;
+		elems.push_back(e);
+	}
+	if (anyLocked && id != PropDesignLocked)
+		return FALSE;
+
+	const COleVariant var = pProp->GetValue();
+	const CString str = VariantToString(var);
+	const int maxX = (project.GetDisplayWidth() > 0) ? (int)project.GetDisplayWidth() - 1 : 0;
+	const int maxY = (project.GetDisplayHeight() > 0) ? (int)project.GetDisplayHeight() - 1 : 0;
+
+	switch (id)
+	{
+	case PropPosX:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuRect rc = elems[k]->GetPosition();
+			const int w = elems[k]->GetWidth();
+			int x = VariantToInt(var, rc.left);
+			if (x < 0) x = 0;
+			if (x > maxX) x = maxX;
+			rc.left = (INT16)x;
+			rc.right = (INT16)(x + w - 1);
+			GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+			elems[k]->SetPosition(rc);
+		}
+		project.SetModified(TRUE);
+		SyncGridGeometryFromElement();
+		return TRUE;
+	}
+	case PropPosY:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuRect rc = elems[k]->GetPosition();
+			const int h = elems[k]->GetHeight();
+			int y = VariantToInt(var, rc.top);
+			if (y < 0) y = 0;
+			if (y > maxY) y = maxY;
+			rc.top = (INT16)y;
+			rc.bottom = (INT16)(y + h - 1);
+			GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+			elems[k]->SetPosition(rc);
+		}
+		project.SetModified(TRUE);
+		SyncGridGeometryFromElement();
+		return TRUE;
+	}
+	case PropPosW:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuRect rc = elems[k]->GetPosition();
+			int w = VariantToInt(var, elems[k]->GetWidth());
+			int maxW = maxX + 1 - (int)rc.left;
+			if (maxW > maxX + 1)
+				maxW = maxX + 1;
+			if (w < 1) w = 1;
+			if (w > maxW) w = maxW;
+			rc.right = (INT16)((int)rc.left + w - 1);
+			elems[k]->SetPosition(rc);
+		}
+		project.SetModified(TRUE);
+		SyncGridGeometryFromElement();
+		return TRUE;
+	}
+	case PropPosH:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuRect rc = elems[k]->GetPosition();
+			int h = VariantToInt(var, elems[k]->GetHeight());
+			int maxH = maxY + 1 - (int)rc.top;
+			if (maxH > maxY + 1)
+				maxH = maxY + 1;
+			if (h < 1) h = 1;
+			if (h > maxH) h = maxH;
+			rc.bottom = (INT16)((int)rc.top + h - 1);
+			elems[k]->SetPosition(rc);
+		}
+		project.SetModified(TRUE);
+		SyncGridGeometryFromElement();
+		return TRUE;
+	}
+	case PropDesignPreviewState:
+	{
+		GuVisualState vs;
+		if (str.IsEmpty() || !GuParseVisualStateName(str, vs))
+			return TRUE;
+		for (size_t k = 0; k < indices.size(); ++k)
+			scr->SetElementDesignPreviewState((size_t)indices[k], vs);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropDesignLocked:
+	{
+		BOOL on = FALSE;
+		if (!VariantToBool(var, on))
+			return TRUE;
+		for (size_t k = 0; k < indices.size(); ++k)
+			scr->SetElementDesignLocked((size_t)indices[k], on);
+		project.SetModified(TRUE);
+		// Смена фиксации могла заблокировать/разблокировать все строки группы.
+		ApplyMultiSelectionEnableRules(scr, indices);
+		return TRUE;
+	}
+	case PropTextUtf8:
+	{
+		if (!CheckPropertyUtf8Length(str, GU_PROP_STR_TEXT, scr->GetName(),
+				_T("выбранные элементы")))
+		{
+			// Отклонённое значение возвращаем к общему/пустому виду по модели.
+			CString oldText;
+			BOOL sameOld = TRUE;
+			if (!elems.empty())
+			{
+				oldText = elems[0]->GetTextUtf8();
+				for (size_t k = 1; k < elems.size(); ++k)
+				{
+					if (elems[k]->GetTextUtf8() != oldText)
+					{
+						sameOld = FALSE;
+						break;
+					}
+				}
+			}
+			pProp->SetValue((_variant_t)(sameOld ? oldText : CString()));
+			return FALSE;
+		}
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetTextUtf8(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropTextFullElement:
+	{
+		BOOL on = FALSE;
+		if (!VariantToBool(var, on))
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetTextFullElement(on);
+		project.SetModified(TRUE);
+		// Доступность/значения текстовой геометрии зависят от флага «Весь элемент».
+		SyncGridTextRectFieldsForSelection();
+		return TRUE;
+	}
+	case PropTextX:
+	case PropTextY:
+	case PropTextW:
+	case PropTextH:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			if (id == PropTextX)
+				elems[k]->SetTextX(VariantToInt(var, elems[k]->GetTextX()));
+			else if (id == PropTextY)
+				elems[k]->SetTextY(VariantToInt(var, elems[k]->GetTextY()));
+			else if (id == PropTextW)
+				elems[k]->SetTextWidth(VariantToInt(var, elems[k]->GetTextWidth()));
+			else
+				elems[k]->SetTextHeight(VariantToInt(var, elems[k]->GetTextHeight()));
+		}
+		project.SetModified(TRUE);
+		SyncGridTextRectFieldsForSelection();
+		return TRUE;
+	}
+	case PropFont:
+	{
+		if (!project.IsFontSelectionEnabled())
+			return TRUE;
+		GuFont font;
+		if (!str.IsEmpty() && project.ParseFontDisplayName(str, font))
+		{
+			for (size_t k = 0; k < elems.size(); ++k)
+				elems[k]->SetFont(font);
+			project.SetModified(TRUE);
+		}
+		return TRUE;
+	}
+	case PropBgPaint:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		GuBgPaint mode = GuBgPaint_None;
+		if (str == _T("Screen")) mode = GuBgPaint_Screen;
+		else if (str == _T("Fill")) mode = GuBgPaint_Fill;
+		else if (str == _T("Image")) mode = GuBgPaint_Image;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetBgPaint(mode);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropAlignH:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		GuTextAlignH align = GuAlignH_Left;
+		if (str == _T("Center")) align = GuAlignH_Center;
+		else if (str == _T("Right")) align = GuAlignH_Right;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetTextAlignH(align);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropAlignV:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		GuTextAlignV align = GuAlignV_Top;
+		if (str == _T("Center")) align = GuAlignV_Center;
+		else if (str == _T("Bottom")) align = GuAlignV_Bottom;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetTextAlignV(align);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropButtonId:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		const int value = VariantToInt(var, 0);
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetButtonId((UINT8)value);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropGroupId:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		const int value = VariantToInt(var, 0);
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetGroupId((INT8)value);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropRepaintOnPress:
+	{
+		BOOL on = FALSE;
+		if (!VariantToBool(var, on))
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetRepaintOnPress(on);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropChildScreen:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		if (str == GU_PROP_STR_CHILD_SCREEN_NONE)
+		{
+			for (size_t k = 0; k < elems.size(); ++k)
+				elems[k]->SetChildScreenName(_T(""));
+			project.SetModified(TRUE);
+			return TRUE;
+		}
+		BOOL found = FALSE;
+		for (size_t si = 0; si < project.GetScreenCount(); ++si)
+		{
+			const GuScreen* ps = project.GetScreen(si);
+			if (ps != NULL && ps->GetName() == str)
+			{
+				found = TRUE;
+				break;
+			}
+		}
+		if (!found)
+			return FALSE;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetChildScreenName(str);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropCornerRadius:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		int r = VariantToInt(var, 0);
+		if (r < 0) r = 0;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetCornerRadius((UINT16)r);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropBorderWidth:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		int w = VariantToInt(var, 0);
+		if (w < 0) w = 0;
+		for (size_t k = 0; k < elems.size(); ++k)
+			elems[k]->SetBorderWidth((UINT16)w);
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropCallPaint:
+	case PropCallProcess:
+	case PropCallPress:
+	case PropCallLongpress:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		const BOOL withNavigation = (id == PropCallPress || id == PropCallLongpress);
+		GuElementFuncKind kind;
+		if (!GuParseElementFuncKindName(str, withNavigation, kind))
+			return TRUE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuElement* e = elems[k];
+			if (id == PropCallPaint)
+			{
+				e->SetCallPaint(kind);
+				if (kind == GuElementFunc_Custom && e->GetCustomCallPaintName().IsEmpty())
+					e->SetCustomCallPaintName(e->MakeDefaultCustomFuncName(GuElementSlot_Paint));
+			}
+			else if (id == PropCallProcess)
+			{
+				e->SetCallProcess(kind);
+				if (kind == GuElementFunc_Custom && e->GetCustomCallProcessName().IsEmpty())
+					e->SetCustomCallProcessName(e->MakeDefaultCustomFuncName(GuElementSlot_Process));
+			}
+			else if (id == PropCallPress)
+			{
+				e->SetCallPress(kind);
+				if (kind == GuElementFunc_Custom && e->GetCustomCallPressName().IsEmpty())
+					e->SetCustomCallPressName(e->MakeDefaultCustomFuncName(GuElementSlot_Press));
+			}
+			else
+			{
+				e->SetCallLongpress(kind);
+				if (kind == GuElementFunc_Custom && e->GetCustomCallLongpressName().IsEmpty())
+					e->SetCustomCallLongpressName(e->MakeDefaultCustomFuncName(GuElementSlot_Longpress));
+			}
+		}
+		project.SetModified(TRUE);
+		SyncGridFuncCustomFieldsForSelection();
+		return TRUE;
+	}
+	case PropCustomCallPaint:
+	case PropCustomCallProcess:
+	case PropCustomCallPress:
+	case PropCustomCallLongpress:
+	{
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			if (id == PropCustomCallPaint)
+				elems[k]->SetCustomCallPaintName(str);
+			else if (id == PropCustomCallProcess)
+				elems[k]->SetCustomCallProcessName(str);
+			else if (id == PropCustomCallPress)
+				elems[k]->SetCustomCallPressName(str);
+			else
+				elems[k]->SetCustomCallLongpressName(str);
+		}
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropTextColorEn:
+	case PropTextColorPress:
+	case PropTextColorDis:
+	case PropTextColorAct:
+	case PropBackColorEn:
+	case PropBackColorPress:
+	case PropBackColorDis:
+	case PropBackColorAct:
+	case PropBorderColorEn:
+	case PropBorderColorPress:
+	case PropBorderColorDis:
+	case PropBorderColorAct:
+	{
+		COLORREF cr = RGB(0, 0, 0);
+		if (pProp->IsKindOf(RUNTIME_CLASS(CMFCPropertyGridColorProperty)))
+			cr = ((CMFCPropertyGridColorProperty*)pProp)->GetColor();
+		else
+			cr = (COLORREF)VariantToInt(var, 0);
+		const UINT32 rgb24 = ((UINT32)GetRValue(cr) << 16) | ((UINT32)GetGValue(cr) << 8) | (UINT32)GetBValue(cr);
+		const UINT16 rgb565 = GuRgb565FromColor24(rgb24);
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuElement* e = elems[k];
+			switch (id)
+			{
+			case PropTextColorEn: e->SetTextColorEn(rgb565); break;
+			case PropTextColorPress: e->SetTextColorPress(rgb565); break;
+			case PropTextColorDis: e->SetTextColorDis(rgb565); break;
+			case PropTextColorAct: e->SetTextColorAct(rgb565); break;
+			case PropBackColorEn: e->SetBackColorEn(rgb565); break;
+			case PropBackColorPress: e->SetBackColorPress(rgb565); break;
+			case PropBackColorDis: e->SetBackColorDis(rgb565); break;
+			case PropBackColorAct: e->SetBackColorAct(rgb565); break;
+			case PropBorderColorEn: e->SetBorderColorEn(rgb565); break;
+			case PropBorderColorPress: e->SetBorderColorPress(rgb565); break;
+			case PropBorderColorDis: e->SetBorderColorDis(rgb565); break;
+			case PropBorderColorAct: e->SetBorderColorAct(rgb565); break;
+			default: break;
+			}
+		}
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	case PropBgImageEn:
+	case PropBgImagePress:
+	case PropBgImageDis:
+	case PropBgImageAct:
+	{
+		if (str.IsEmpty())
+			return TRUE;
+		UINT16 index = kGuImageNone;
+		if (!project.ParseImageDisplayName(str, index))
+			return FALSE;
+		for (size_t k = 0; k < elems.size(); ++k)
+		{
+			GuElement* e = elems[k];
+			if (id == PropBgImageEn) e->SetBgImageEnIndex(index);
+			else if (id == PropBgImagePress) e->SetBgImagePressIndex(index);
+			else if (id == PropBgImageDis) e->SetBgImageDisIndex(index);
+			else e->SetBgImageActIndex(index);
+		}
+		project.SetModified(TRUE);
+		return TRUE;
+	}
+	default:
+		return FALSE;
+	}
 }
 
 // --- Примитивы фона (.guip v18, plan.md §7.3) ---

@@ -157,6 +157,7 @@ IMPLEMENT_DYNAMIC(CGuPropertyGridColorProperty, CMFCPropertyGridColorProperty)
 CGuPropertyGridColorProperty::CGuPropertyGridColorProperty(const CString& name,
 	UINT16 rgb565, DWORD_PTR dwData, LPCTSTR desc)
 	: CMFCPropertyGridColorProperty(name, GuRgb565ToColorRef(rgb565), NULL, desc, dwData)
+	, m_bMixed(FALSE)
 {
 	// Штатный цвет-контрол рисует справа кнопку-стрелку и открывает диалог по
 	// любому месту значения. Нам нужна одна точка входа — квадратик цвета слева
@@ -196,6 +197,9 @@ void CGuPropertyGridColorProperty::OnClickButton(CPoint /*point*/)
 	CGuColorPickerDlg dlg(GetColor(), m_pWndList);
 	if (dlg.DoModal() == IDOK)
 	{
+		// Выбранный цвет применяется ко всем элементам группы — строку показываем
+		// уже без смешанного состояния.
+		m_bMixed = FALSE;
 		SetColor(dlg.GetColor());
 		// То же уведомление, которое грид посылает после правки значения:
 		// панель получит AFX_WM_PROPERTY_CHANGED и запишет цвет в модель.
@@ -275,6 +279,34 @@ BOOL CGuPropertyGridColorProperty::OnClickValue(UINT uiMsg, CPoint point)
 // что уйдёт на холст и МК (иначе «808080» в поле расходился бы с картинкой).
 BOOL CGuPropertyGridColorProperty::OnUpdateValue()
 {
+	if (m_bMixed)
+	{
+		// Смешанное состояние: пустое поле означает «ничего не менять» (остаёмся
+		// в смешанном виде). Введённый hex применяется ко всем: снимаем флаг и
+		// подставляем заведомо отличный от нового цвет, чтобы базовый
+		// OnUpdateValue гарантированно отправил уведомление об изменении.
+		if (m_pWndInPlace == NULL)
+			return FALSE;
+		CString strText;
+		m_pWndInPlace->GetWindowText(strText);
+		if (strText.IsEmpty())
+			return TRUE;
+		m_bMixed = FALSE;
+		m_Color = (COLORREF)-1;
+		if (!CMFCPropertyGridColorProperty::OnUpdateValue())
+			return FALSE;
+		const COLORREF shownMixed = GetColor();
+		if (shownMixed != (COLORREF)-1)
+		{
+			const UINT32 rgb24 = ((UINT32)GetRValue(shownMixed) << 16)
+				| ((UINT32)GetGValue(shownMixed) << 8) | (UINT32)GetBValue(shownMixed);
+			const COLORREF rounded = GuRgb565ToColorRef(GuRgb565FromColor24(rgb24));
+			if (rounded != shownMixed)
+				SetColor(rounded);
+		}
+		return TRUE;
+	}
+
 	if (!CMFCPropertyGridColorProperty::OnUpdateValue())
 		return FALSE;
 
@@ -293,6 +325,49 @@ BOOL CGuPropertyGridColorProperty::OnUpdateValue()
 		}
 	}
 	return TRUE;
+}
+
+// Текст значения: для смешанного состояния пустой, иначе штатный hex RRGGBB.
+CString CGuPropertyGridColorProperty::FormatProperty()
+{
+	if (m_bMixed)
+		return CString();
+	return CMFCPropertyGridColorProperty::FormatProperty();
+}
+
+// Отрисовка значения: для смешанного состояния — серый квадратик, перечёркнутый
+// по обеим диагоналям (без текста). Обычное состояние рисует базовый класс.
+void CGuPropertyGridColorProperty::OnDrawValue(CDC* pDC, CRect rect)
+{
+	if (!m_bMixed)
+	{
+		CMFCPropertyGridColorProperty::OnDrawValue(pDC, rect);
+		return;
+	}
+
+	CRect rectColor = rect;
+	rect.left += rect.Height();
+	// Базовая отрисовка текста: FormatProperty() для смешанного состояния пуст.
+	CMFCPropertyGridProperty::OnDrawValue(pDC, rect);
+
+	rectColor.right = rectColor.left + rectColor.Height();
+	rectColor.DeflateRect(1, 1);
+	rectColor.top++;
+	rectColor.left++;
+
+	const COLORREF gray = RGB(128, 128, 128);
+	CBrush br(gray);
+	pDC->FillRect(rectColor, &br);
+	pDC->Draw3dRect(rectColor, 0, 0);
+
+	// Диагонали крест-накрест внутри квадратика (плюс-минус 1 px от рамки).
+	CPen pen(PS_SOLID, 1, RGB(40, 40, 40));
+	CPen* pOldPen = pDC->SelectObject(&pen);
+	pDC->MoveTo(rectColor.left, rectColor.top);
+	pDC->LineTo(rectColor.right - 1, rectColor.bottom - 1);
+	pDC->MoveTo(rectColor.right - 1, rectColor.top);
+	pDC->LineTo(rectColor.left, rectColor.bottom - 1);
+	pDC->SelectObject(pOldPen);
 }
 
 // Геометрия in-place редактора: текст значения начинается сразу за квадратиком

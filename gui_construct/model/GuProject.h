@@ -241,19 +241,50 @@ public:
 	// на перемещённом объекте.
 	BOOL MovePrimitive(size_t screenIndex, size_t fromIndex, size_t slotIndex);
 
-	// Текущее выделение: вид + индекс одной парой. Два независимых флага
+	// Текущее выделение: вид + primary-индекс одной парой. Два независимых флага
 	// (элемент / настройки GUI) допускали противоречивое состояние «выделены оба»,
 	// а с появлением примитивов фона флагов стало бы три. Индекс относится
 	// к активному экрану; -1 — выделения нет.
+	//
+	// Для элементов поддерживается МНОЖЕСТВЕННОЕ выделение (слой «Элементы»):
+	// m_selectedElements — отсортированный набор индексов выбранных элементов
+	// активного экрана; m_selectionIndex (primary) всегда входит в набор и задаёт
+	// «основной» элемент для дерева/одиночных команд. Инвариант:
+	//   kind == Element  → m_selectedElements непуст и содержит m_selectionIndex;
+	//   kind != Element  → m_selectedElements пуст.
 	GuSelectionKind GetSelectionKind() const { return m_selectionKind; }
 	int GetSelectionIndex() const { return m_selectionIndex; }
-	// Обёртка: индекс выделенного элемента активного экрана, -1 — выделен не элемент.
+	// Обёртка: primary-индекс выделенного элемента активного экрана, -1 — выделен не элемент.
 	int GetSelectedElementIndex() const
 	{
 		return (m_selectionKind == GuSelection_Element) ? m_selectionIndex : -1;
 	}
-	// Выделить элемент по индексу; недопустимый индекс снимает выделение.
+	// Выделить один элемент по индексу (сбрасывает прежнюю группу);
+	// недопустимый индекс снимает выделение.
 	void SetSelectedElementIndex(int index);
+	// Все выбранные элементы активного экрана (отсортированные индексы).
+	// Пустой вектор — выделены не элементы (или ничего).
+	const std::vector<int>& GetSelectedElementIndices() const { return m_selectedElements; }
+	// Число выбранных элементов (0 — не элементы).
+	int GetSelectedElementCount() const { return (int)m_selectedElements.size(); }
+	// TRUE — элемент с индексом index входит в текущее выделение.
+	BOOL IsElementSelected(int index) const;
+	// TRUE — среди выбранных элементов есть зафиксированный («Зафиксирован»):
+	// перемещение/удаление/правка свойств группы блокируются (кроме самого флага).
+	BOOL HasLockedSelectedElement() const;
+	// Ctrl+клик: добавить элемент в выделение или убрать из него. Первый элемент
+	// создаёт одиночное выделение; снятие последнего снимает выделение целиком;
+	// primary переходит на добавленный (или первый оставшийся) элемент.
+	void ToggleElementSelection(int index);
+	// Удалить ВСЕ выбранные элементы активного экрана (групповое удаление).
+	// FALSE — выделены не элементы или среди них есть зафиксированный (ничего
+	// не меняется); после успеха выделение снимается полностью.
+	BOOL DeleteSelectedElements();
+	// Переместить выбранные элементы на передний/задний план (порядок отрисовки),
+	// сохранив их взаимный порядок; индексы выделения пересчитываются.
+	// FALSE — порядка не изменилось или выделение не групповое.
+	BOOL MoveSelectedElementsToFront();
+	BOOL MoveSelectedElementsToBack();
 	// Обёртка: индекс выделенного примитива фона активного экрана, -1 — не примитив.
 	int GetSelectedPrimitiveIndex() const
 	{
@@ -402,7 +433,8 @@ private:
 	std::vector<GuScreen> m_screens;	// экраны проекта (индекс = номер в списке слева)
 	size_t  m_activeScreenIndex;	// индекс активного экрана
 	GuSelectionKind m_selectionKind;	// вид выделения (None/Config/Element/Primitive)
-	int     m_selectionIndex;		// индекс элемента/примитива активного экрана (-1 — нет)
+	int     m_selectionIndex;		// primary-индекс элемента/примитива активного экрана (-1 — нет)
+	std::vector<int> m_selectedElements;	// все выбранные элементы (отсортированы; только kind == Element)
 	GuCanvasLayer m_activeLayer;	// активный слой холста (элементы или фон), не в .guip
 	GuTguiConfig m_tguiConfig;		// глобальные настройки GUI (TG_CONFIG)
 	GuProjectResources m_resources;	// встроенные ресурсы v17: шрифты, изображения, подложки

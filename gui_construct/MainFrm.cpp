@@ -266,11 +266,17 @@ void CMainFrame::UpdateDesignStatusBar()
 		cursor = _T("X:— Y:—");
 	m_wndStatusBar.SetPaneText(1, cursor);
 
-	// Геометрия выделенного элемента (ширина/высота = разница границ + 1).
+	// Геометрия выделенного элемента (ширина/высота = разница границ + 1);
+	// при множественном выделении показываем количество выбранных элементов.
 	CString selection;
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	if (sel >= 0 && scr != NULL)
+	const int selCount = project.GetSelectedElementCount();
+	if (selCount > 1)
+	{
+		selection.Format(_T("Выбрано: %d"), selCount);
+	}
+	else if (sel >= 0 && scr != NULL)
 	{
 		const GuElement* elem = scr->GetElement((size_t)sel);
 		if (elem != NULL)

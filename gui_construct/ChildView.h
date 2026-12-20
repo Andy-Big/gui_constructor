@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <vector>
 #include "model/GuTypes.h"
 #include "model/GuPrimitive.h"
 #include "view/GuLogicalPixelDraw.h"
@@ -161,8 +162,9 @@ private:
 	void DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRect& logicalOuter,
 		int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
 		GuLogicalFillPattern fillPattern = GuLogicalFill_Solid) const;
-	// Пунктирная рамка выделения + четыре ручки (lockedFixed — серый стиль).
-	void DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed);
+	// Пунктирная рамка выделения + ручки (lockedFixed — серый стиль).
+	// showHandles = FALSE — рамка группы без ручек изменения размера.
+	void DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed, BOOL showHandles);
 	// Выделение примитива фона: пунктирная рамка по его габариту + ручки по виду
 	// (Rect/Circle — четыре угловые, Line — две концевые).
 	void DrawPrimitiveSelection(CDC& dc, const GuPrimitive& prim);
@@ -193,7 +195,10 @@ private:
 	int HitTestPrimitiveHandle(const CPoint& clientPt, const GuPrimitive& prim) const;
 
 	// Начать перетаскивание/изменение размера элемента.
-	void BeginDrag(DragMode mode, int elementIndex, int cornerIndex, const CPoint& clientPt);
+	// collapseOnClick = TRUE — элемент кликнут внутри группы без Ctrl: при
+	// отпускании без движения выделение схлопывается в этот элемент.
+	void BeginDrag(DragMode mode, int elementIndex, int cornerIndex,
+		const CPoint& clientPt, BOOL collapseOnClick = FALSE);
 	// Пересчитать геометрию элемента по текущей позиции курсора.
 	void UpdateDrag(const CPoint& clientPt);
 	// Завершить перетаскивание и обновить связанные панели.
@@ -277,9 +282,16 @@ private:
 	void GetDeviceSize(int& devW, int& devH) const;
 
 	DragMode m_dragMode;		// текущий режим перетаскивания
-	int m_dragElementIndex;		// индекс перетаскиваемого элемента (-1 — нет)
+	int m_dragElementIndex;		// индекс элемента, по которому нажали (-1 — нет)
 	int m_dragResizeCorner;		// индекс угла при изменении размера (-1 — нет)
-	GuRect m_dragStartRect;		// геометрия элемента в начале перетаскивания
+	GuRect m_dragStartRect;		// геометрия элемента в начале перетаскивания (resize)
+	// --- Групповое перетаскивание элементов (слой «Элементы») ---
+	std::vector<int> m_dragElementIndices;		// индексы всех перетаскиваемых элементов (1 при resize)
+	std::vector<GuRect> m_dragStartElementRects;	// исходная геометрия в том же порядке
+	GuRect m_dragStartGroupBounds;	// объединённый габарит группы на начало DragMove
+	BOOL m_dragGroupLocked;		// TRUE — в группе есть зафиксированный: перемещение запрещено
+	BOOL m_dragCollapseOnClick;	// TRUE — при отпускании без движения схлопнуть выбор в один элемент
+	int m_dragClickedElement;	// элемент, по которому нажали (для схлопывания выделения)
 	// Примитив фона, который сейчас тянут (-1 — тянем не примитив, а элемент).
 	// Состояние элемента и примитива живёт рядом: одновременно активно только одно
 	// из двух, а хранить общий «вид выделения» в drag-состоянии незачем.

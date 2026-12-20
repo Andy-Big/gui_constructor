@@ -156,9 +156,18 @@ GuProject
 - **Активный слой** — инструмент приложения, не данные проекта: профиль
   `Settings\ActiveCanvasLayer` (0 — элементы, 1 — фон), в `.guip` не пишется.
   `GuProject::SetActiveLayer` снимает выделение.
-- **Выделение** — `GuSelection` (вид + индекс), обёртки
+- **Выделение** — `GuSelection` (вид + primary-индекс), обёртки
   `GetSelectedElementIndex()` / `IsProjectConfigSelected()`; после удаления
-  выделенного объекта — `GuSelection_None`.
+  выделенного объекта — `GuSelection_None`. Для элементов слоя «Элементы»
+  поддерживается множественное выделение: `m_selectedElements` (отсортированные
+  индексы активного экрана) + primary-индекс (`m_selectionIndex` всегда входит в
+  набор). Инвариант: `kind == Element` → набор непуст и содержит primary;
+  иначе набор пуст. Набор пересчитывается при удалении/перестановке элементов и
+  очищается при смене экрана/слоя/загрузке; `ToggleElementSelection` — Ctrl+клик
+  (добавить/убрать), `DeleteSelectedElements` — групповое удаление (любой
+  зафиксированный блокирует), `MoveSelectedElementsToFront/Back` — стабильная
+  перестановка группы (через `GuScreen::ReorderElementsStable`), сохраняющая
+  взаимный порядок и индексы выделения.
 - **Порядок элементов и примитивов** = порядок отрисовки. Операции
   `InsertElementOnScreen`/`DuplicateElement`/`DeleteElement`/`MoveElement`,
   `InsertPrimitive`/`DuplicatePrimitive`/`DeletePrimitive`/`MovePrimitive`.

@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <vector>
 #include "../model/GuTypes.h"
 
 class GuTguiConfig;
@@ -179,6 +180,10 @@ private:
 	// Полностью пересоздать дерево свойств (смена выделения, загрузка .guip).
 	// Обычные правки значений модель принимает без перестроения — см. SyncGrid*.
 	void RebuildGrid();
+	// Построить свойства группы элементов (множественное выделение): одинаковые
+	// значения показываются как у одного элемента, различающиеся — пустыми;
+	// правка применяется ко всем элементам группы.
+	void RebuildMultiElementGrid(const GuScreen* scr, const std::vector<int>& indices);
 	// Построить свойства активного экрана (когда элемент не выделен).
 	void RebuildScreenGrid(const GuScreen* scr);
 	// Построить свойства TG_CONFIG (узел «Настройки GUI»).
@@ -201,11 +206,22 @@ private:
 	// Применить изменившееся свойство к модели.
 	// Возвращает TRUE, если изменение принято и нужно перерисовать холст/статус.
 	BOOL ApplyPropertyChange(CMFCPropertyGridProperty* pProp);
+	// Применить изменение свойства к группе выделенных элементов (множественное
+	// выделение): новое значение записывается во все элементы группы.
+	BOOL ApplyMultiElementPropertyChange(CMFCPropertyGridProperty* pProp, GuScreen* scr,
+		GuProject& project, const std::vector<int>& indices);
 	// Создать свойство-цвет (RGB565 элемента показывается как COLORREF, кнопка
 	// строки открывает диалог с S/V-квадратом и полосой оттенка).
 	static CMFCPropertyGridProperty* AddColorProp(LPCTSTR name, UINT16 rgb565, GuPropId id);
 	// Создать целочисленное свойство, привязанное к GuPropId.
 	static CMFCPropertyGridProperty* AddIntProp(LPCTSTR name, int value, GuPropId id);
+	// Создать целочисленное/цветовое/булево свойство для группы: при одинаковом
+	// значении — обычное свойство, при разном — пустое/смешанное (серый
+	// перечёркнутый квадратик для цвета, пустой список «Да/Нет» для флага).
+	CMFCPropertyGridProperty* AddIntPropMixed(LPCTSTR name, BOOL same, int value, GuPropId id);
+	CMFCPropertyGridProperty* AddColorPropMixed(LPCTSTR name, BOOL same, UINT16 rgb565, GuPropId id);
+	static CMFCPropertyGridProperty* AddBoolFlagPropMixed(LPCTSTR name, LPCTSTR desc,
+		BOOL same, BOOL value, GuPropId id);
 	// Добавить вариант в выпадающий список свойства (если свойство не NULL).
 	static void AddComboOption(CMFCPropertyGridProperty* p, LPCTSTR option);
 	// Только выбор из списка AddOption, без ручного ввода в ячейке значения.
@@ -218,9 +234,11 @@ private:
 	// Свойство со списком: клик по всей ячейке значения открывает выпадающий список.
 	static CGuPropertyGridListProperty* NewListProperty(
 		LPCTSTR name, const COleVariant& value, LPCTSTR desc, GuPropId id);
-	// Строки группы «Функции» (funcs._call_*).
+	// Строки группы «Функции» (funcs._call_*). mixed — у группы значения различаются
+	// (показываем пустой список).
 	CMFCPropertyGridProperty* AddElementFuncCombo(
-		LPCTSTR label, GuElementFuncKind current, BOOL withNavigation, GuPropId id);
+		LPCTSTR label, GuElementFuncKind current, BOOL withNavigation, GuPropId id,
+		BOOL mixed = FALSE);
 	CMFCPropertyGridProperty* AddElementFuncCustomName(
 		LPCTSTR suffixLabel, const CString& value, BOOL enabled, GuPropId id);
 	// Строки группы «Функции» экрана (funcs._callpaint / _process).
@@ -239,14 +257,34 @@ private:
 	// Найти существующую строку property grid по GuPropId (без пересоздания дерева).
 	CMFCPropertyGridProperty* FindPropertyById(GuPropId id) const;
 	// Combobox шрифта из таблицы шрифтов проекта (отключён, если шрифтов нет).
+	// mixed — значения группы различаются (начальное значение пустое).
 	static CMFCPropertyGridProperty* CreateFontListProperty(
-		LPCTSTR label, GuFont currentId, GuPropId propId, const GuProject& project);
+		LPCTSTR label, GuFont currentId, GuPropId propId, const GuProject& project,
+		BOOL mixed = FALSE);
 	// Combobox изображения/подложки из таблицы ресурсов проекта («(нет)» + имена).
 	static CMFCPropertyGridProperty* CreateImageListProperty(
 		LPCTSTR label, UINT16 currentIndex, GuPropId propId,
-		const GuProject& project, BOOL underlay);
+		const GuProject& project, BOOL underlay, BOOL mixed = FALSE);
 	// Включить/выключить строки после смены «Зафиксирован», «Весь элемент», «Своя» в «Функции».
 	void SyncGridAfterDesignLockChange(BOOL locked);
+	// Синхронизировать доступность и значения строк группы элементов (множественное
+	// выделение): блокировка при зафиксированном, запрет имени, текстовая геометрия,
+	// имена пользовательских функций.
+	void ApplyMultiSelectionEnableRules(const GuScreen* scr, const std::vector<int>& indices);
+	void ApplyMultiEnableRulesRecurse(CMFCPropertyGridProperty* pProp, const GuProject& project,
+		BOOL anyLocked, BOOL anyFull,
+		BOOL allPaintCustom, BOOL allProcessCustom,
+		BOOL allPressCustom, BOOL allLongpressCustom);
+	// Строки области текста для текущего выделения (одиночный/группа): доступность
+	// по «Весь элемент» и значение (общее или пустое).
+	void SyncGridTextRectFieldsForSelection();
+	void SyncGridTextRectFieldsMulti(const GuScreen* scr, const std::vector<int>& indices);
+	// Строки X/Y/Ш/В и области текста для группы (после drag/стрелок/правки свойств).
+	void SyncGridGeometryRowsMulti(const GuScreen* scr, const std::vector<int>& indices);
+	// Поля имён пользовательских функций для текущего выделения (группа — общее
+	// значение или пусто, доступность — когда у всех режим «Своя»).
+	void SyncGridFuncCustomFieldsForSelection();
+	void SetIntRowValue(GuPropId id, BOOL same, int value);
 	// Перевести фокус на соседнее поле панели (bBack — на предыдущее, Shift+Tab);
 	// после крайней строки переход замыкается по кругу.
 	BOOL MoveFocusToAdjacentProperty(BOOL bBack);

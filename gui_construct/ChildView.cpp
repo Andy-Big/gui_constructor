@@ -294,6 +294,9 @@ CChildView::CChildView()
 	, m_dragResizeCorner(-1)
 	, m_dragPrimitiveIndex(-1)
 	, m_dragPrimitiveHandle(-1)
+	, m_dragGroupLocked(FALSE)
+	, m_dragCollapseOnClick(FALSE)
+	, m_dragClickedElement(-1)
 	, m_dragActivated(FALSE)
 	, m_canvasCursorValid(FALSE)
 	, m_canvasCursorX(0)
@@ -879,7 +882,8 @@ void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 			const int sel = project.GetSelectedElementIndex();
 			// В слое «Фон» элементы не имеют ручек (см. OnLButtonDown): курсор не
 			// должен показывать изменение размера для неактивного слоя.
-			if (sel >= 0 && scr != NULL)
+			// У группы ручек изменения размера нет — курсор остаётся стрелкой.
+			if (sel >= 0 && scr != NULL && project.GetSelectedElementCount() == 1)
 			{
 				const GuElement* elem = scr->GetElement((size_t)sel);
 				if (elem != NULL && !scr->GetElementDesignLocked((size_t)sel))
@@ -1509,8 +1513,9 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 		halfBlendElements);
 }
 
-// Пунктирная рамка выделения и четыре ручки по углам.
-void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed)
+// Пунктирная рамка выделения и (для одиночного выбора) четыре ручки по углам.
+// showHandles = FALSE — элемент в группе: рамка рисуется, ручки изменения размера нет.
+void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed, BOOL showHandles)
 {
 	CRect rc;
 	LogicalToDevice(logical, rc);
@@ -1524,6 +1529,9 @@ void CChildView::DrawSelection(CDC& dc, const GuRect& logical, BOOL lockedFixed)
 	dc.Rectangle(&rc);
 	dc.SelectObject(pOldBrush);
 	dc.SelectObject(pOldPen);
+
+	if (!showHandles)
+		return;
 
 	int corners[4][2];
 	LogicalToDeviceCornerPoints(logical, corners);
@@ -1673,15 +1681,23 @@ void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, i
 	// Элементы в логическом растре и вывод растра в кадр (device-координаты).
 	DrawElements(dc, device, targetBits, targetWidth, targetHeight);
 
-	// Выделение рисуем последним, поверх всех элементов. В модели выделен либо
-	// элемент, либо примитив фона (смена слоя снимает выделение), поэтому ветки
-	// взаимоисключающие.
-	const int sel = project.GetSelectedElementIndex();
-	if (sel >= 0 && scr != NULL)
+	// Выделение рисуем последним, поверх всех элементов. В модели выделены либо
+	// элементы (один или группа, слой «Элементы»), либо примитив фона (смена слоя
+	// снимает выделение), поэтому ветки взаимоисключающие. У группы рисуются
+	// пунктирные рамки всех выбранных элементов без ручек изменения размера.
+	const std::vector<int>& selected = project.GetSelectedElementIndices();
+	if (scr != NULL && project.GetSelectionKind() == GuSelection_Element && !selected.empty())
 	{
-		const GuElement* elem = scr->GetElement((size_t)sel);
-		if (elem != NULL)
-			DrawSelection(dc, elem->GetPosition(), scr->GetElementDesignLocked((size_t)sel));
+		const BOOL multi = (selected.size() > 1);
+		for (size_t k = 0; k < selected.size(); ++k)
+		{
+			const int idx = selected[k];
+			const GuElement* elem = scr->GetElement((size_t)idx);
+			if (elem == NULL)
+				continue;
+			DrawSelection(dc, elem->GetPosition(), scr->GetElementDesignLocked((size_t)idx),
+				multi ? FALSE : TRUE);
+		}
 	}
 	const int primSel = project.GetSelectedPrimitiveIndex();
 	if (primSel >= 0 && scr != NULL)
@@ -1986,7 +2002,8 @@ BOOL CChildView::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 // Запомнить состояние элемента в начале перетаскивания.
 // Дальнейшие перемещения считаются относительно этой стартовой геометрии,
 // поэтому ошибка округления не накапливается.
-void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, const CPoint& clientPt)
+void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex,
+	const CPoint& clientPt, BOOL collapseOnClick)
 {
 	m_dragMode = mode;
 	m_dragElementIndex = elementIndex;
@@ -2000,14 +2017,92 @@ void CChildView::BeginDrag(DragMode mode, int elementIndex, int cornerIndex, con
 	// (см. UpdateDrag). Иначе достаточно одного WM_MOUSEMOVE — и элемент с
 	// включённой привязкой к сетке перескакивает на ближайшие линии сетки.
 	m_dragActivated = FALSE;
+	m_dragGroupLocked = FALSE;
+	m_dragCollapseOnClick = FALSE;
+	m_dragClickedElement = elementIndex;
+	m_dragElementIndices.clear();
+	m_dragStartElementRects.clear();
 
-	GuScreen* scr = GuGetProject().GetActiveScreen();
+	GuProject& project = GuGetProject();
+	GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL)
+	{
+		m_dragMode = DragNone;
 		return;
+	}
 	GuElement* elem = scr->GetElement((size_t)elementIndex);
-	if (elem == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
+	if (elem == NULL)
+	{
+		m_dragMode = DragNone;
 		return;
+	}
+
+	if (mode == DragResizeCorner)
+	{
+		// Изменение размера — только одиночный незафиксированный элемент.
+		if (scr->GetElementDesignLocked((size_t)elementIndex))
+		{
+			m_dragMode = DragNone;
+			return;
+		}
+		m_dragStartRect = elem->GetPosition();
+		m_dragStartGroupBounds = elem->GetPosition();
+		m_dragElementIndices.assign(1, elementIndex);
+		m_dragStartElementRects.push_back(elem->GetPosition());
+		SetCapture();
+		return;
+	}
+
+	// Перемещение: если элемент входит в групповое выделение — тянем всю группу.
+	// Иначе двигаем только этот элемент (выделение уже схлопнуто в него вызывающим).
+	std::vector<int> use;
+	if (project.GetSelectionKind() == GuSelection_Element
+		&& project.GetSelectedElementCount() > 1
+		&& project.IsElementSelected(elementIndex))
+	{
+		use = project.GetSelectedElementIndices();
+	}
+	else
+	{
+		use.assign(1, elementIndex);
+	}
+
+	// Снимок геометрии всех тянемых элементов и общий габарит группы.
+	BOOL haveBounds = FALSE;
+	GuRect bounds(0, 0, 0, 0);
+	for (size_t i = 0; i < use.size(); ++i)
+	{
+		const int idx = use[i];
+		GuElement* e = scr->GetElement((size_t)idx);
+		if (e == NULL)
+			continue;
+		const GuRect& rc = e->GetPosition();
+		m_dragElementIndices.push_back(idx);
+		m_dragStartElementRects.push_back(rc);
+		if (scr->GetElementDesignLocked((size_t)idx))
+			m_dragGroupLocked = TRUE;
+		if (!haveBounds)
+		{
+			bounds = rc;
+			haveBounds = TRUE;
+		}
+		else
+		{
+			if (rc.left < bounds.left) bounds.left = rc.left;
+			if (rc.top < bounds.top) bounds.top = rc.top;
+			if (rc.right > bounds.right) bounds.right = rc.right;
+			if (rc.bottom > bounds.bottom) bounds.bottom = rc.bottom;
+		}
+	}
+	if (m_dragElementIndices.empty())
+	{
+		m_dragMode = DragNone;
+		return;
+	}
+	m_dragStartGroupBounds = bounds;
 	m_dragStartRect = elem->GetPosition();
+	// Схлопывание выделения при клике без движения — только для группы.
+	m_dragCollapseOnClick = (collapseOnClick && m_dragElementIndices.size() > 1) ? TRUE : FALSE;
 	SetCapture();
 }
 
@@ -2047,18 +2142,14 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 
 	GuProject& project = GuGetProject();
 	GuScreen* scr = project.GetActiveScreen();
-	if (scr == NULL)
-		return;
-	GuElement* elem = scr->GetElement((size_t)m_dragElementIndex);
-	if (elem == NULL)
+	if (scr == NULL || m_dragElementIndices.empty())
 		return;
 
-	// Прямоугольники, которые элемент занимает на кадре ДО правки: нужны для
-	// частичной инвалидации (union старого и нового), иначе на экране остался бы
-	// «след» от прежней позиции, а у надписи, выходящей за область текста, — ещё и
-	// «призрак» на старом месте (см. CollectElementVisualRects).
-	GuRect beforeRects[kMaxVisualRects];
-	const int beforeCount = CollectElementVisualRects(scr, m_dragElementIndex, beforeRects);
+	// Зафиксированный в группе блокирует перемещение: порог уже пройден
+	// (m_dragActivated = TRUE, поэтому отпускание не схлопнет выделение),
+	// но модель не меняется.
+	if (m_dragGroupLocked)
+		return;
 
 	// Стартовая точка в логических координатах (нужна для вычисления смещения).
 	int startLx = 0, startLy = 0;
@@ -2074,22 +2165,93 @@ void CChildView::UpdateDrag(const CPoint& clientPt)
 	const int dx = curLxFull - startLx;
 	const int dy = curLyFull - startLy;
 
-	GuRect rc = m_dragStartRect;
 	if (m_dragMode == DragMove)
 	{
-		// Перемещение: двигаются обе границы на одно смещение (инверсия невозможна).
-		rc.left = (INT16)((int)m_dragStartRect.left + dx);
-		rc.top = (INT16)((int)m_dragStartRect.top + dy);
-		rc.right = (INT16)((int)m_dragStartRect.right + dx);
-		rc.bottom = (INT16)((int)m_dragStartRect.bottom + dy);
+		// Полосы «до» по всем элементам группы: нужны для частичной инвалидации
+		// (union старого и нового), иначе останутся следы надписей/фонов.
+		std::vector<GuRect> bandBefore;
+		bandBefore.reserve(m_dragElementIndices.size() * kMaxVisualRects);
+		for (size_t i = 0; i < m_dragElementIndices.size(); ++i)
+		{
+			GuRect br[kMaxVisualRects];
+			const int bc = CollectElementVisualRects(scr, m_dragElementIndices[i], br);
+			for (int j = 0; j < bc; ++j)
+				bandBefore.push_back(br[j]);
+		}
 
-		// Привязка к сетке двигает только левый верхний угол, затем клэмп сдвигает
-		// прямоугольник целиком внутрь дисплея.
+		// Общий габарит группы двигается целиком: привязка к сетке по его левому
+		// верхнему углу и клэмп всей группы, затем один сдвиг на все элементы —
+		// так взаимные расстояния внутри группы не «плывут».
+		GuRect moved = m_dragStartGroupBounds;
+		moved.left = (INT16)((int)m_dragStartGroupBounds.left + dx);
+		moved.top = (INT16)((int)m_dragStartGroupBounds.top + dy);
+		moved.right = (INT16)((int)m_dragStartGroupBounds.right + dx);
+		moved.bottom = (INT16)((int)m_dragStartGroupBounds.bottom + dy);
 		if (project.IsGridSnapEnabled())
-			GuRectSnapMove(rc, (int)project.GetGridSize());
-		GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+			GuRectSnapMove(moved, (int)project.GetGridSize());
+		GuRectClampToDisplay(moved, project.GetDisplayWidth(), project.GetDisplayHeight());
+
+		const int shiftX = (int)moved.left - (int)m_dragStartGroupBounds.left;
+		const int shiftY = (int)moved.top - (int)m_dragStartGroupBounds.top;
+		if (shiftX == 0 && shiftY == 0)
+			return;
+
+		BOOL anyChanged = FALSE;
+		for (size_t i = 0; i < m_dragElementIndices.size(); ++i)
+		{
+			GuElement* e = scr->GetElement((size_t)m_dragElementIndices[i]);
+			if (e == NULL)
+				continue;
+			GuRect rc = m_dragStartElementRects[i];
+			rc.left = (INT16)((int)rc.left + shiftX);
+			rc.top = (INT16)((int)rc.top + shiftY);
+			rc.right = (INT16)((int)rc.right + shiftX);
+			rc.bottom = (INT16)((int)rc.bottom + shiftY);
+			GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+			if (!GuRectSame(e->GetPosition(), rc))
+			{
+				e->SetPosition(rc);
+				anyChanged = TRUE;
+			}
+		}
+		if (!anyChanged)
+			return;
+
+		const BOOL wasModified = project.IsModified();
+		project.SetModified(TRUE);
+
+		std::vector<GuRect> band = bandBefore;
+		for (size_t i = 0; i < m_dragElementIndices.size(); ++i)
+		{
+			GuRect ar[kMaxVisualRects];
+			const int ac = CollectElementVisualRects(scr, m_dragElementIndices[i], ar);
+			for (int j = 0; j < ac; ++j)
+				band.push_back(ar[j]);
+		}
+		if (!band.empty())
+			InvalidateLogicalBand(&band[0], (int)band.size());
+
+		RefreshDesignStatusBar();
+		if (!wasModified)
+		{
+			CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+			if (pFrame != NULL)
+				pFrame->UpdateWindowTitle();
+		}
+		return;
 	}
-	else if (m_dragMode == DragResizeCorner)
+
+	// Изменение размера — только одиночный элемент (ручек у группы нет).
+	GuElement* elem = scr->GetElement((size_t)m_dragElementIndex);
+	if (elem == NULL)
+		return;
+
+	// Прямоугольники, которые элемент занимает на кадре ДО правки.
+	GuRect beforeRects[kMaxVisualRects];
+	const int beforeCount = CollectElementVisualRects(scr, m_dragElementIndex, beforeRects);
+
+	GuRect rc = m_dragStartRect;
+	if (m_dragMode == DragResizeCorner)
 	{
 		// Изменение размера: ЯКОРНЫЙ (противоположный) угол неподвижен.
 		//
@@ -2495,7 +2657,8 @@ void CChildView::EndDrag(const CPoint& clientPt)
 	// Последнее положение объекта: рамка выделения и ручки рисуются вокруг него,
 	// поэтому перерисовываем полосу с запасом (см. InvalidateLogicalBand) —
 	// полный кадр холста для этого не нужен (fixes.md 2.2). Ветки взаимоисключающие:
-	// элемент и примитив живут в разных слоях.
+	// элемент и примитив живут в разных слоях. Для группы — объединяем полосы
+	// всех перетаскиваемых элементов.
 	const GuScreen* scr = GuGetProject().GetActiveScreen();
 	if (scr != NULL && IsPrimitiveDragActive())
 	{
@@ -2503,12 +2666,26 @@ void CChildView::EndDrag(const CPoint& clientPt)
 		const int bandCount = CollectPrimitiveVisualRects(scr, m_dragPrimitiveIndex, band);
 		InvalidateLogicalBand(band, bandCount);
 	}
-	else if (scr != NULL && m_dragElementIndex >= 0)
+	else if (scr != NULL && !m_dragElementIndices.empty())
 	{
-		GuRect band[kMaxVisualRects];
-		const int bandCount = CollectElementVisualRects(scr, m_dragElementIndex, band);
-		InvalidateLogicalBand(band, bandCount);
+		std::vector<GuRect> band;
+		band.reserve(m_dragElementIndices.size() * kMaxVisualRects);
+		for (size_t i = 0; i < m_dragElementIndices.size(); ++i)
+		{
+			GuRect br[kMaxVisualRects];
+			const int bc = CollectElementVisualRects(scr, m_dragElementIndices[i], br);
+			for (int j = 0; j < bc; ++j)
+				band.push_back(br[j]);
+		}
+		if (!band.empty())
+			InvalidateLogicalBand(&band[0], (int)band.size());
 	}
+
+	// Клик без движения по элементу внутри группы (без Ctrl) схлопывает
+	// выделение в этот элемент; при состоявшемся перетаскивании группа остаётся.
+	const BOOL collapse = (!m_dragActivated && m_dragCollapseOnClick
+		&& m_dragMode == DragMove && m_dragClickedElement >= 0);
+	const int clickedElement = m_dragClickedElement;
 
 	m_dragMode = DragNone;
 	m_dragElementIndex = -1;
@@ -2516,6 +2693,23 @@ void CChildView::EndDrag(const CPoint& clientPt)
 	m_dragPrimitiveIndex = -1;
 	m_dragPrimitiveHandle = -1;
 	m_dragActivated = FALSE;
+	m_dragGroupLocked = FALSE;
+	m_dragCollapseOnClick = FALSE;
+	m_dragClickedElement = -1;
+	m_dragElementIndices.clear();
+	m_dragStartElementRects.clear();
+
+	if (collapse)
+	{
+		GuProject& project = GuGetProject();
+		project.SetSelectedElementIndex(clickedElement);
+		Invalidate(FALSE);
+		RefreshDesignStatusBar();
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+			pFrame->RefreshPropertiesPane();	// и синхронизация дерева
+		return;
+	}
 	NotifyElementGeometryChanged();
 }
 
@@ -2542,8 +2736,8 @@ BOOL CChildView::NudgeSelectedElement(int dx, int dy, BOOL snapToGrid)
 
 	GuProject& project = GuGetProject();
 	GuScreen* scr = project.GetActiveScreen();
-	const int sel = project.GetSelectedElementIndex();
-	if (scr == NULL || sel < 0)
+	const std::vector<int>& selected = project.GetSelectedElementIndices();
+	if (scr == NULL || selected.empty())
 		return FALSE;
 	// Стрелки двигают элементы только в активном слое «Элементы» (строгий режим
 	// §2.5): в слое «Фон» элемент не редактируется, даже если остался выделенным
@@ -2551,53 +2745,107 @@ BOOL CChildView::NudgeSelectedElement(int dx, int dy, BOOL snapToGrid)
 	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
 		return FALSE;
 
-	GuElement* elem = scr->GetElement((size_t)sel);
-	if (elem == NULL)
+	// Зафиксированный элемент (или любой зафиксированный в группе) не двигается —
+	// как и при drag.
+	if (project.HasLockedSelectedElement())
 		return FALSE;
 
-	// Зафиксированный элемент не редактируется геометрией — как и при drag.
-	if (scr->GetElementDesignLocked((size_t)sel))
+	// Собираем элементы группы и её объединённый габарит: привязка/клэмп считаются
+	// по группе целиком, затем один сдвиг применяется всем (взаимные расстояния
+	// внутри группы сохраняются).
+	std::vector<GuElement*> elems;
+	elems.reserve(selected.size());
+	BOOL haveBounds = FALSE;
+	GuRect bounds(0, 0, 0, 0);
+	for (size_t i = 0; i < selected.size(); ++i)
+	{
+		GuElement* e = scr->GetElement((size_t)selected[i]);
+		if (e == NULL)
+			return FALSE;
+		elems.push_back(e);
+		const GuRect& rc = e->GetPosition();
+		if (!haveBounds)
+		{
+			bounds = rc;
+			haveBounds = TRUE;
+		}
+		else
+		{
+			if (rc.left < bounds.left) bounds.left = rc.left;
+			if (rc.top < bounds.top) bounds.top = rc.top;
+			if (rc.right > bounds.right) bounds.right = rc.right;
+			if (rc.bottom > bounds.bottom) bounds.bottom = rc.bottom;
+		}
+	}
+	if (elems.empty())
 		return FALSE;
 
-	// Полосы, которые элемент занимает ДО правки, — для частичной инвалидации:
-	// после сдвига нужно стереть и рамку, и надпись/фон на прежнем месте.
-	GuRect beforeRects[kMaxVisualRects];
-	const int beforeCount = CollectElementVisualRects(scr, sel, beforeRects);
+	// Полосы, которые группа занимает ДО правки, — для частичной инвалидации.
+	std::vector<GuRect> bandBefore;
+	bandBefore.reserve(selected.size() * kMaxVisualRects);
+	for (size_t i = 0; i < selected.size(); ++i)
+	{
+		GuRect br[kMaxVisualRects];
+		const int bc = CollectElementVisualRects(scr, selected[i], br);
+		for (int j = 0; j < bc; ++j)
+			bandBefore.push_back(br[j]);
+	}
 
 	// Шаг сетки ≤ 1 px делает привязку бессмысленной (линии идут через пиксель),
 	// поэтому в этом случае (как и без Shift) — обычный сдвиг.
 	const int gridStep = (int)project.GetGridSize();
-	GuRect rc = elem->GetPosition();
+	GuRect moved = bounds;
 	if (snapToGrid && gridStep > 1)
 	{
 		// Направление по каждой оси: знак смещения, 0 — ось не двигается.
 		const int dirX = (dx > 0) ? 1 : ((dx < 0) ? -1 : 0);
 		const int dirY = (dy > 0) ? 1 : ((dy < 0) ? -1 : 0);
-		GuRectSnapMoveDirection(rc, gridStep, dirX, dirY);
+		GuRectSnapMoveDirection(moved, gridStep, dirX, dirY);
 	}
 	else
 	{
-		rc.left = (INT16)((int)rc.left + dx);
-		rc.top = (INT16)((int)rc.top + dy);
-		rc.right = (INT16)((int)rc.right + dx);
-		rc.bottom = (INT16)((int)rc.bottom + dy);
+		moved.left = (INT16)((int)moved.left + dx);
+		moved.top = (INT16)((int)moved.top + dy);
+		moved.right = (INT16)((int)moved.right + dx);
+		moved.bottom = (INT16)((int)moved.bottom + dy);
 	}
-	GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+	GuRectClampToDisplay(moved, project.GetDisplayWidth(), project.GetDisplayHeight());
 
+	const int shiftX = (int)moved.left - (int)bounds.left;
+	const int shiftY = (int)moved.top - (int)bounds.top;
 	// Упёрлись в край дисплея — геометрия не изменилась. Клавишу всё равно считаем
 	// обработанной: иначе она ушла бы в CWnd::OnKeyDown и, например, стрелка
 	// «прокрутила» бы что-то ещё.
-	if (GuRectSame(rc, elem->GetPosition()))
+	if (shiftX == 0 && shiftY == 0)
 		return TRUE;
 
-	elem->SetPosition(rc);
+	for (size_t i = 0; i < elems.size(); ++i)
+	{
+		GuRect rc = elems[i]->GetPosition();
+		rc.left = (INT16)((int)rc.left + shiftX);
+		rc.top = (INT16)((int)rc.top + shiftY);
+		rc.right = (INT16)((int)rc.right + shiftX);
+		rc.bottom = (INT16)((int)rc.bottom + shiftY);
+		GuRectClampToDisplay(rc, project.GetDisplayWidth(), project.GetDisplayHeight());
+		elems[i]->SetPosition(rc);
+	}
 
 	// Заголовок окна обновляем только при ПЕРВОМ изменении документа (появляется
 	// «*») — как в UpdateDrag: SetWindowText на каждое нажатие стрелки не нужен.
 	const BOOL wasModified = project.IsModified();
 	project.SetModified(TRUE);
 
-	InvalidateElementVisualChange(scr, sel, beforeRects, beforeCount);
+	// Объединяем полосы «было + стало» всех элементов группы.
+	std::vector<GuRect> band = bandBefore;
+	for (size_t i = 0; i < selected.size(); ++i)
+	{
+		GuRect ar[kMaxVisualRects];
+		const int ac = CollectElementVisualRects(scr, selected[i], ar);
+		for (int j = 0; j < ac; ++j)
+			band.push_back(ar[j]);
+	}
+	if (!band.empty())
+		InvalidateLogicalBand(&band[0], (int)band.size());
 	NotifyElementGeometryChanged();
 
 	if (!wasModified)
@@ -2730,8 +2978,13 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	if (inDevice)
 		hit = HitTestElement(lx, ly);
 
+	const BOOL ctrlDown = (nFlags & MK_CONTROL) != 0;
+
 	// Сначала проверяем ручки выделенного элемента: они приоритетнее перемещения.
+	// Ручки есть только у одиночного выделения (групповой resize не поддерживается).
 	const int sel = project.GetSelectedElementIndex();
+	const int selCountBefore = project.GetSelectedElementCount();
+	const BOOL hadMultiBefore = (selCountBefore > 1);
 	GuScreen* activeScr = project.GetActiveScreen();
 
 	// Геометрия текущего выделения ДО смены: после выделения другого элемента
@@ -2740,7 +2993,7 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 	GuRect oldSelRects[kMaxVisualRects];
 	int oldSelCount = 0;
 
-	if (sel >= 0 && activeScr != NULL)
+	if (sel >= 0 && activeScr != NULL && selCountBefore == 1)
 	{
 		const GuElement* selElem = activeScr->GetElement((size_t)sel);
 		if (selElem != NULL)
@@ -2760,14 +3013,41 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 
 	if (hit >= 0)
 	{
-		// Выбрали элемент: выделяем; перемещение — только если не зафиксирован.
+		// Ctrl+клик — добавить/убрать элемент в множественном выделении.
+		// Перетаскивание по Ctrl+клику не начинается (жест — только выбор).
+		if (ctrlDown)
+		{
+			project.ToggleElementSelection(hit);
+			Invalidate(FALSE);
+			RefreshDesignStatusBar();
+			CMainFrame* pFrameCtrl = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+			if (pFrameCtrl != NULL)
+				pFrameCtrl->RefreshPropertiesPane();
+			return;
+		}
+
+		// Клик без Ctrl по элементу, уже входящему в группу: сохраняем группу
+		// (чтобы её можно было перетащить); если движение не началось, EndDrag
+		// схлопнет выделение в этот элемент.
+		if (hadMultiBefore && project.IsElementSelected(hit))
+		{
+			BeginDrag(DragMove, hit, -1, point, TRUE);
+			return;
+		}
+
+		// Выбрали один элемент: выделяем; перемещение — только если не зафиксирован.
+		// Прежняя группа при этом заменяется одиночным выделением.
 		project.SetSelectedElementIndex(hit);
 		const GuElement* hitElem = activeScr->GetElement((size_t)hit);
 		if (hitElem != NULL && !activeScr->GetElementDesignLocked((size_t)hit))
 			BeginDrag(DragMove, hit, -1, point);
 
-		// Выделение не изменилось — перерисовывать нечего (дальше работает drag).
-		if (hit != sel)
+		if (hadMultiBefore)
+		{
+			// Из группы в одиночный выбор — перерисовать весь кадр (рамок было много).
+			Invalidate(FALSE);
+		}
+		else if (hit != sel)
 		{
 			// Полоса = прежнее выделение (если было) + новое: элементы заполняются
 			// по факту, чтобы не инвалидировать «пустой» прямоугольник в (0,0).
@@ -2787,9 +3067,12 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 		return;
 	}
 
-	// Клик мимо элементов — снимаем выделение: стереть нужно только старую рамку.
+	// Клик мимо элементов — снимаем выделение: стереть нужно только старую рамку
+	// (для группы рамок было много — перерисовываем кадр целиком).
 	project.ClearSelection();
-	if (oldSelCount > 0)
+	if (hadMultiBefore)
+		Invalidate(FALSE);
+	else if (oldSelCount > 0)
 		InvalidateLogicalBand(oldSelRects, oldSelCount);
 	RefreshDesignStatusBar();
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
@@ -3069,12 +3352,16 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 	if (scr == NULL || elementIndex < 0)
 		return;
 
+	// Правый клик по элементу, входящему в групповое выделение, группу НЕ
+	// сбрасывает: меню относится ко всей группе. По остальным — как раньше,
+	// элемент под курсором становится единственным выделенным.
+	const BOOL groupClick = (project.GetSelectionKind() == GuSelection_Element
+		&& project.GetSelectedElementCount() > 1 && project.IsElementSelected(elementIndex));
+
 	// Индекс в size_t: элемент — часть модели экрана, индекс уже проверен моделью.
 	const size_t sel = (size_t)elementIndex;
 
-	// Перед меню выделяем элемент под курсором (иначе «Состояние отображения»
-	// поменяло бы отрисовку одного элемента, а панель свойств показывала бы другой).
-	if (project.GetSelectedElementIndex() != elementIndex)
+	if (!groupClick && project.GetSelectedElementIndex() != elementIndex)
 	{
 		project.SetSelectedElementIndex(elementIndex);
 		CMainFrame* pFrameSel = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
@@ -3087,47 +3374,97 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 			return;
 	}
 
+	// Список объектов, к которым относится меню: группа или один элемент.
+	std::vector<int> targetIndices;
+	if (groupClick)
+		targetIndices = project.GetSelectedElementIndices();
+	else
+		targetIndices.assign(1, elementIndex);
+	const BOOL isGroup = (targetIndices.size() > 1);
+
 	const size_t count = scr->GetElementCount();
-	// «Зафиксирован» разрешает правку только группы «Дизайн», поэтому фиксация —
-	// единственное, что можно менять у зафиксированного элемента (как в панели свойств).
-	const BOOL locked = scr->GetElementDesignLocked(sel);
-	// Текущее состояние предпросмотра — оно и помечается галочкой в подменю.
+	// «Зафиксирован» разрешает правку только группы «Дизайн» (одиночный элемент).
+	// Для группы: любой зафиксированный блокирует все операции, кроме снятия/
+	// установки самого флага «Зафиксирован».
+	BOOL anyLocked = FALSE;
+	BOOL allLocked = TRUE;
+	for (size_t gi = 0; gi < targetIndices.size(); ++gi)
+	{
+		const BOOL lk = scr->GetElementDesignLocked((size_t)targetIndices[gi]);
+		if (lk) anyLocked = TRUE;
+		else allLocked = FALSE;
+	}
+	if (targetIndices.empty())
+		allLocked = FALSE;
+	const BOOL locked = anyLocked;	// для одиночного элемента совпадает с его флагом
+
+	// Текущее состояние предпросмотра: у группы показываем галочку, только если
+	// оно одинаково у всех; при смешанном — ни одна radio-точка не ставится.
 	const GuVisualState state = scr->GetElementDesignPreviewState(sel);
-	// Порядок можно менять только когда есть куда двигать: у края списка пункт гаснет.
-	const BOOL canMoveUp = (sel > 0);
-	const BOOL canMoveDown = (sel + 1 < count);
+	BOOL stateCommon = TRUE;
+	for (size_t gi = 1; gi < targetIndices.size(); ++gi)
+	{
+		if (scr->GetElementDesignPreviewState((size_t)targetIndices[gi]) != state)
+		{
+			stateCommon = FALSE;
+			break;
+		}
+	}
+	// Порядок: для группы пошаговые «Вперёд/Назад» не используются (только на
+	// передний/задний план); крайние позиции проверяются по составу выделения.
+	const BOOL canMoveUp = (!isGroup && sel > 0);
+	const BOOL canMoveDown = (!isGroup && sel + 1 < count);
+	BOOL canToBack = (sel > 0);
+	BOOL canToFront = (sel + 1 < count);
+	if (isGroup)
+	{
+		const size_t groupCount = targetIndices.size();
+		BOOL allBottom = TRUE;
+		BOOL allTop = TRUE;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const BOOL isSel = (project.IsElementSelected((int)i) != FALSE);
+			if (i < groupCount && !isSel)
+				allBottom = FALSE;
+			if (i >= count - groupCount && !isSel)
+				allTop = FALSE;
+		}
+		canToBack = !allBottom;
+		canToFront = !allTop;
+	}
 
 	CMenu menu;
 	if (!menu.CreatePopupMenu())
 		return;
 
 	// 1) «Состояние отображения»: id = kCanvasElemCmdStateFirst + GuVisualState.
+	// Для группы пункты гаснут, если в ней есть зафиксированный.
 	CMenu stateMenu;
 	if (!stateMenu.CreatePopupMenu())
 		return;
+	const UINT stateFlags = MF_STRING | ((isGroup && anyLocked) ? MF_GRAYED : 0);
 	for (int vs = GuVisualState_En; vs < GuVisualState_Count; ++vs)
 	{
-		stateMenu.AppendMenu(MF_STRING,
+		stateMenu.AppendMenu(stateFlags,
 			kCanvasElemCmdStateFirst + (UINT)vs,
 			GuVisualStateDisplayName((GuVisualState)vs));
 	}
-	// Radio-галочка у текущего состояния: CheckMenuRadioItem ставит точку и
-	// снимает отметки у соседних пунктов группы (обычный MF_CHECKED выглядел бы
-	// как независимый флажок у каждого состояния).
-	stateMenu.CheckMenuRadioItem(kCanvasElemCmdStateFirst, kCanvasElemCmdStateLast,
-		kCanvasElemCmdStateFirst + (UINT)state, MF_BYCOMMAND);
+	// Radio-галочка у текущего состояния (у группы — только при общем значении).
+	if (stateCommon)
+	{
+		stateMenu.CheckMenuRadioItem(kCanvasElemCmdStateFirst, kCanvasElemCmdStateLast,
+			kCanvasElemCmdStateFirst + (UINT)state, MF_BYCOMMAND);
+	}
 	menu.AppendMenu(MF_POPUP, (UINT_PTR)stateMenu.Detach(), GU_PROP_STR_DESIGN_PREVIEW_STATE);
 
 	// 2) «Зафиксирован» — тот же флаг, что «Дизайн → Зафиксирован» в панели свойств.
-	// Подписи берём из общих строк панели свойств, чтобы меню холста и панель
-	// не разошлись при переименовании пункта.
-	menu.AppendMenu(MF_STRING | (locked ? MF_CHECKED : 0),
+	// У группы галочка — когда зафиксированы все; действие применяется ко всем.
+	menu.AppendMenu(MF_STRING | (allLocked ? MF_CHECKED : 0),
 		kCanvasElemCmdLocked, GU_PROP_STR_DESIGN_LOCKED);
 	menu.AppendMenu(MF_SEPARATOR);
 
-	// 3) «Порядок»: «Вперёд» — на строку ниже (позже в порядке отрисовки, то есть
-	// ближе к зрителю), «На передний план» — в конец списка. «Назад» и «На задний
-	// план» — наоборот. На краю списка сдвиг невозможен — пункты погашены.
+	// 3) «Порядок»: «Вперёд/Назад» доступны только одиночному элементу;
+	// «На передний/задний план» работают и для группы (стабильной перестановкой).
 	CMenu orderMenu;
 	if (!orderMenu.CreatePopupMenu())
 		return;
@@ -3135,42 +3472,40 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 		kCanvasElemCmdOrderForward, _T("Вперёд"));
 	orderMenu.AppendMenu(MF_STRING | (canMoveUp ? 0 : MF_GRAYED),
 		kCanvasElemCmdOrderBackward, _T("Назад"));
-	orderMenu.AppendMenu(MF_STRING | (canMoveDown ? 0 : MF_GRAYED),
+	orderMenu.AppendMenu(MF_STRING | (canToFront ? 0 : MF_GRAYED),
 		kCanvasElemCmdOrderToFront, _T("На передний план"));
-	orderMenu.AppendMenu(MF_STRING | (canMoveUp ? 0 : MF_GRAYED),
+	orderMenu.AppendMenu(MF_STRING | (canToBack ? 0 : MF_GRAYED),
 		kCanvasElemCmdOrderToBack, _T("На задний план"));
 	menu.AppendMenu(MF_POPUP, (UINT_PTR)orderMenu.Detach(), _T("Порядок"));
 	menu.AppendMenu(MF_SEPARATOR);
 
-	// 4) «Копировать стиль» / «Вставить стиль». Вставка доступна только при
-	// непустом буфере и незафиксированном элементе (зафиксированный правится
-	// лишь в группе «Дизайн»); копировать можно и с зафиксированного — это чтение.
-	const BOOL canPasteStyle = project.HasStyleClipboard() && !locked;
-	menu.AppendMenu(MF_STRING, kCanvasElemCmdCopyStyle, _T("Копировать стиль"));
+	// 4) «Копировать стиль» / «Вставить стиль». Для группы не работают (погашены).
+	const BOOL canPasteStyle = (!isGroup && project.HasStyleClipboard() && !locked);
+	menu.AppendMenu(MF_STRING | (isGroup ? MF_GRAYED : 0),
+		kCanvasElemCmdCopyStyle, _T("Копировать стиль"));
 	menu.AppendMenu(MF_STRING | (canPasteStyle ? 0 : MF_GRAYED),
 		kCanvasElemCmdPasteStyle, _T("Вставить стиль"));
 	menu.AppendMenu(MF_SEPARATOR);
 
-	// 4a) «Копировать» / «Вырезать» — снимок всего элемента (кроме флага
-	// «Зафиксирован» и функций-колбэков) в буфер проекта; «Вырезать» дополнительно
-	// удаляет элемент (зафиксированный не вырезается, как и не удаляется). Пункт
-	// «Вставить скопированный элемент» находится в меню экрана: вставка создаёт
-	// новый объект на экране, а не меняет элемент под курсором.
-	menu.AppendMenu(MF_STRING, kCanvasElemCmdCopyElement, _T("Копировать"));
-	menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+	// 4a) «Копировать» / «Вырезать» — для группы погашены (как и «Дублировать»).
+	menu.AppendMenu(MF_STRING | (isGroup ? MF_GRAYED : 0),
+		kCanvasElemCmdCopyElement, _T("Копировать"));
+	menu.AppendMenu(MF_STRING | ((isGroup || locked) ? MF_GRAYED : 0),
 		kCanvasElemCmdCutElement, _T("Вырезать"));
 
-	// 5) «Дублировать элемент» — то же, что пункт контекстного меню дерева
-	// (GuTreeCmd_DuplicateElement): копия вставляется сразу за исходным, то есть
-	// ниже строкой в дереве и поверх него в порядке отрисовки, и становится
-	// выделенной. Копия сохраняет настройки группы «Дизайн» (включая фиксацию),
-	// а имя уникализируется на экране — так же делает GuProject::DuplicateElement.
+	// 5) «Дублировать элемент» — только одиночный объект.
 	menu.AppendMenu(MF_SEPARATOR);
-	menu.AppendMenu(MF_STRING, kCanvasElemCmdDuplicate, _T("Дублировать элемент"));
-	// «Удалить элемент»: зафиксированный элемент не удаляется — как и в дереве.
-	// Подпись совпадает с пунктом контекстного меню дерева.
+	menu.AppendMenu(MF_STRING | (isGroup ? MF_GRAYED : 0),
+		kCanvasElemCmdDuplicate, _T("Дублировать элемент"));
+	// «Удалить»: у группы — «Удалить выбранные элементы (N)»; блокируется, если
+	// в группе есть зафиксированный (у одиночного — если он зафиксирован).
+	CString deleteLabel;
+	if (isGroup)
+		deleteLabel.Format(_T("Удалить выбранные элементы (%d)"), (int)targetIndices.size());
+	else
+		deleteLabel = _T("Удалить элемент");
 	menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
-		kCanvasElemCmdDelete, _T("Удалить элемент"));
+		kCanvasElemCmdDelete, deleteLabel);
 
 	CPoint screenPt = clientPt;
 	ClientToScreen(&screenPt);
@@ -3187,6 +3522,14 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 	if (cmd == 0)
 		return;
 
+	// Групповое удаление идёт общим путём с клавишей Delete: подтверждение,
+	// уведомления дерева и снятие выделения — в OnProjectDeleteElement.
+	if (isGroup && cmd == kCanvasElemCmdDelete)
+	{
+		OnProjectDeleteElement();
+		return;
+	}
+
 	// Модель могла измениться, пока меню было открыто (других правок в модальном
 	// цикле нет, но экран/выделение берём заново — по тому же принципу, что и в дереве).
 	GuProject& projectNow = GuGetProject();
@@ -3200,46 +3543,71 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 
 	if (cmd >= kCanvasElemCmdStateFirst && cmd <= kCanvasElemCmdStateLast)
 	{
-		// Состояние предпросмотра: холст через GetPreviewVisualState выведет элемент
-		// цветами выбранного состояния (Pressed без options.repaintonpress — Enabled).
-		scrNow->SetElementDesignPreviewState(sel,
-			(GuVisualState)(int)(cmd - kCanvasElemCmdStateFirst));
-		projectNow.SetModified(TRUE);
-		changed = TRUE;
+		// Для группы с зафиксированным состояние не правится (пункты погашены).
+		if (!(isGroup && anyLocked))
+		{
+			// Состояние предпросмотра: холст через GetPreviewVisualState выведет элемент
+			// цветами выбранного состояния (Pressed без options.repaintonpress — Enabled).
+			const GuVisualState newState = (GuVisualState)(int)(cmd - kCanvasElemCmdStateFirst);
+			for (size_t gi = 0; gi < targetIndices.size(); ++gi)
+				scrNow->SetElementDesignPreviewState((size_t)targetIndices[gi], newState);
+			projectNow.SetModified(TRUE);
+			changed = TRUE;
+		}
 	}
 	else if (cmd == kCanvasElemCmdLocked)
 	{
-		scrNow->SetElementDesignLocked(sel, !locked);
+		const BOOL newLocked = isGroup ? (allLocked ? FALSE : TRUE) : (!locked);
+		for (size_t gi = 0; gi < targetIndices.size(); ++gi)
+			scrNow->SetElementDesignLocked((size_t)targetIndices[gi], newLocked);
 		projectNow.SetModified(TRUE);
 		changed = TRUE;
 	}
 	else if (cmd >= kCanvasElemCmdOrderForward && cmd <= kCanvasElemCmdOrderToBack)
 	{
-		// Позиция вставки в модели (см. GuScreen::MoveElementToSlot): «вперёд» —
-		// сразу за следующим элементом, «назад» — на место предыдущего, «на передний
-		// план» — в конец списка (slot == count), «на задний» — в начало (slot == 0).
-		const size_t curCount = scrNow->GetElementCount();
-		size_t slot = (size_t)-1;
-		if (cmd == kCanvasElemCmdOrderForward)
-			slot = (sel + 1 < curCount) ? sel + 2 : (size_t)-1;
-		else if (cmd == kCanvasElemCmdOrderBackward)
-			slot = (sel > 0) ? sel - 1 : (size_t)-1;
-		else if (cmd == kCanvasElemCmdOrderToFront)
-			slot = (sel + 1 < curCount) ? curCount : (size_t)-1;
-		else
-			slot = (sel > 0) ? 0 : (size_t)-1;
-
-		// MoveElement сам пересчитает индекс выделения — перемещённый элемент
-		// останется выделенным, поэтому `sel` после вызова не используется.
-		if (slot != (size_t)-1 && projectNow.MoveElement(screenIndex, sel, slot))
+		if (isGroup)
 		{
-			// Порядок узлов дерева приводим к модели (из меню холста дерево о нём не знает).
-			if (pFrame != NULL)
-				pFrame->GetDesignHost().GetProjectTree().OnElementOrderChanged(screenIndex);
-			changed = TRUE;
+			// Группе доступны только крайние позиции; взаимный порядок сохраняется.
+			BOOL moved = FALSE;
+			if (cmd == kCanvasElemCmdOrderToFront)
+				moved = projectNow.MoveSelectedElementsToFront();
+			else if (cmd == kCanvasElemCmdOrderToBack)
+				moved = projectNow.MoveSelectedElementsToBack();
+			if (moved)
+			{
+				if (pFrame != NULL)
+					pFrame->GetDesignHost().GetProjectTree().OnElementOrderChanged(screenIndex);
+				changed = TRUE;
+			}
+		}
+		else
+		{
+			// Позиция вставки в модели (см. GuScreen::MoveElementToSlot): «вперёд» —
+			// сразу за следующим элементом, «назад» — на место предыдущего, «на передний
+			// план» — в конец списка (slot == count), «на задний» — в начало (slot == 0).
+			const size_t curCount = scrNow->GetElementCount();
+			size_t slot = (size_t)-1;
+			if (cmd == kCanvasElemCmdOrderForward)
+				slot = (sel + 1 < curCount) ? sel + 2 : (size_t)-1;
+			else if (cmd == kCanvasElemCmdOrderBackward)
+				slot = (sel > 0) ? sel - 1 : (size_t)-1;
+			else if (cmd == kCanvasElemCmdOrderToFront)
+				slot = (sel + 1 < curCount) ? curCount : (size_t)-1;
+			else
+				slot = (sel > 0) ? 0 : (size_t)-1;
+
+			// MoveElement сам пересчитает индекс выделения — перемещённый элемент
+			// останется выделенным, поэтому `sel` после вызова не используется.
+			if (slot != (size_t)-1 && projectNow.MoveElement(screenIndex, sel, slot))
+			{
+				// Порядок узлов дерева приводим к модели (из меню холста дерево о нём не знает).
+				if (pFrame != NULL)
+					pFrame->GetDesignHost().GetProjectTree().OnElementOrderChanged(screenIndex);
+				changed = TRUE;
+			}
 		}
 	}
-	else if (cmd == kCanvasElemCmdDuplicate)
+	else if (!isGroup && cmd == kCanvasElemCmdDuplicate)
 	{
 		// Копия вставляется сразу за исходным и становится выделенной
 		// (GuProject::DuplicateElement пересчитывает выделение на копию).
@@ -3251,24 +3619,24 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 			changed = TRUE;
 		}
 	}
-	else if (cmd == kCanvasElemCmdCopyStyle)
+	else if (!isGroup && cmd == kCanvasElemCmdCopyStyle)
 	{
 		// Снимок живёт в проекте; модель не меняется, перерисовка не нужна.
 		projectNow.CopyElementStyle(screenIndex, sel);
 	}
-	else if (cmd == kCanvasElemCmdPasteStyle)
+	else if (!isGroup && cmd == kCanvasElemCmdPasteStyle)
 	{
 		// Стиль применяется к элементу под курсором; имя, геометрия, текст,
 		// функции и «Дизайн» остаются прежними (см. GuElementStyle).
 		if (projectNow.PasteElementStyle(screenIndex, sel))
 			changed = TRUE;
 	}
-	else if (cmd == kCanvasElemCmdCopyElement)
+	else if (!isGroup && cmd == kCanvasElemCmdCopyElement)
 	{
 		// Снимок живёт в проекте; модель не меняется, перерисовка не нужна.
 		projectNow.CopyElement(screenIndex, sel);
 	}
-	else if (cmd == kCanvasElemCmdCutElement)
+	else if (!isGroup && cmd == kCanvasElemCmdCutElement)
 	{
 		// Снимок в буфер (как «Копировать»), затем удаление без подтверждения:
 		// элемент сохранён в буфере. Зафиксированный элемент не вырезается.
@@ -3283,7 +3651,7 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 			}
 		}
 	}
-	else if (cmd == kCanvasElemCmdDelete)
+	else if (!isGroup && cmd == kCanvasElemCmdDelete)
 	{
 		// Тот же диалог, что у контекстного меню дерева; после удаления индекс
 		// `sel` уже недействителен, поэтому панель строится по новому выделению.
@@ -3585,8 +3953,36 @@ void CChildView::OnProjectNextScreen()
 void CChildView::OnProjectDeleteElement()
 {
 	const GuProject& project = GuGetProject();
-	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return;
+
+	// Групповое удаление: один диалог подтверждения на всю группу, зафиксированный
+	// в группе блокирует операцию, после удаления выделение снимается полностью.
+	if (project.GetSelectedElementCount() > 1)
+	{
+		if (project.HasLockedSelectedElement())
+			return;
+		const size_t siDel = project.GetActiveScreenIndex();
+		const std::vector<int> indices = project.GetSelectedElementIndices();
+		if (!GuConfirmDeleteElements(project, siDel, indices))
+			return;
+		GuProject& projectDel = GuGetProject();
+		if (!projectDel.DeleteSelectedElements())
+			return;
+		Invalidate(FALSE);
+		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrame != NULL)
+		{
+			// Дерево удаляет узлы с конца: индексы выше уже удалённых не сдвигаются.
+			for (int i = (int)indices.size() - 1; i >= 0; --i)
+				pFrame->GetDesignHost().NotifyElementRemoved(siDel, (size_t)indices[i]);
+			pFrame->RefreshAfterSelectionChange();
+		}
+		return;
+	}
+
+	const int sel = project.GetSelectedElementIndex();
 	if (sel >= 0 && scr != NULL)
 	{
 		const GuElement* elem = scr->GetElement((size_t)sel);
@@ -3614,6 +4010,9 @@ void CChildView::OnProjectDeleteElement()
 void CChildView::OnProjectCopyStyle()
 {
 	GuProject& project = GuGetProject();
+	// При групповом выделении команды стиля не работают (как и копирование/дублирование).
+	if (project.GetSelectedElementCount() != 1)
+		return;
 	const int sel = project.GetSelectedElementIndex();
 	if (sel < 0)
 		return;
@@ -3626,6 +4025,8 @@ void CChildView::OnProjectCopyStyle()
 void CChildView::OnProjectPasteStyle()
 {
 	GuProject& project = GuGetProject();
+	if (project.GetSelectedElementCount() != 1)
+		return;
 	const int sel = project.GetSelectedElementIndex();
 	if (sel < 0)
 		return;
@@ -3645,8 +4046,10 @@ void CChildView::CopySelectedElement()
 {
 	GuProject& project = GuGetProject();
 	// Пока буфер элемента работает только в активном слое «Элементы» (в «Фоне»
-	// выделяются примитивы, а не элементы).
+	// выделяются примитивы, а не элементы). При групповом выделении не работает.
 	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return;
+	if (project.GetSelectedElementCount() != 1)
 		return;
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
@@ -3664,6 +4067,8 @@ BOOL CChildView::CutSelectedElement()
 {
 	GuProject& project = GuGetProject();
 	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return FALSE;
+	if (project.GetSelectedElementCount() != 1)
 		return FALSE;
 	const int sel = project.GetSelectedElementIndex();
 	GuScreen* scr = project.GetActiveScreen();
@@ -3757,7 +4162,8 @@ void CChildView::OnUpdateProjectCopyStyle(CCmdUI* pCmdUI)
 	const GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	const BOOL canCopy = (sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+	const BOOL canCopy = (project.GetSelectedElementCount() == 1
+		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
 	pCmdUI->Enable(canCopy);
 }
 
@@ -3768,7 +4174,8 @@ void CChildView::OnUpdateProjectPasteStyle(CCmdUI* pCmdUI)
 	const GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	BOOL canPaste = (sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL
+	BOOL canPaste = (project.GetSelectedElementCount() == 1
+		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL
 		&& project.HasStyleClipboard());
 	if (canPaste && scr->GetElementDesignLocked((size_t)sel))
 		canPaste = FALSE;
@@ -3804,6 +4211,7 @@ void CChildView::OnUpdateEditCopy(CCmdUI* pCmdUI)
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
 	const BOOL canCopy = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& project.GetSelectedElementCount() == 1
 		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
 	pCmdUI->Enable(canCopy);
 }
@@ -3816,6 +4224,7 @@ void CChildView::OnUpdateEditCut(CCmdUI* pCmdUI)
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
 	BOOL canCut = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& project.GetSelectedElementCount() == 1
 		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
 	if (canCut && scr->GetElementDesignLocked((size_t)sel))
 		canCut = FALSE;
@@ -3835,13 +4244,11 @@ void CChildView::OnUpdateEditPaste(CCmdUI* pCmdUI)
 void CChildView::OnUpdateProjectDeleteElement(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
-	const int sel = project.GetSelectedElementIndex();
-	BOOL canDelete = (sel >= 0);
+	BOOL canDelete = (project.GetSelectedElementCount() > 0);
 	if (canDelete)
 	{
-		const GuScreen* scr = project.GetActiveScreen();
-		const GuElement* elem = (scr != NULL) ? scr->GetElement((size_t)sel) : NULL;
-		if (elem != NULL && scr->GetElementDesignLocked((size_t)sel))
+		// Группа блокируется любым зафиксированным; одиночный — своим флагом.
+		if (project.HasLockedSelectedElement())
 			canDelete = FALSE;
 	}
 	pCmdUI->Enable(canDelete);

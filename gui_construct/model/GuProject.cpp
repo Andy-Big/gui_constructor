@@ -10,6 +10,7 @@
 #include "GuElementBgBmp.h"
 #include "GuResourceImport.h"
 #include "GuIdentifier.h"
+#include <algorithm>
 
 // Единственный проект приложения (синглтон на уровне модуля).
 static GuProject g_guProject;
@@ -28,6 +29,7 @@ GuProject::GuProject()
 	m_activeScreenIndex = 0;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 	// Активный слой — состояние инструмента: NewDocument его не сбрасывает,
 	// при запуске значение приходит из профиля приложения (Settings\ActiveCanvasLayer).
 	m_activeLayer = GuCanvasLayer_Elements;
@@ -45,6 +47,7 @@ void GuProject::SetDefaults()
 	m_activeScreenIndex = 0;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 	// Ресурсы проекта — только встроенные в .guip (v17): новый документ начинает пустым,
 	// внешних каталогов/путей нет.
 	m_resources.Clear();
@@ -373,6 +376,7 @@ void GuProject::SetActiveScreenIndex(size_t index)
 	m_activeScreenIndex = index;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 }
 
 // Активный экран для изменения; при необходимости создаёт экран по умолчанию.
@@ -412,6 +416,7 @@ size_t GuProject::InsertScreenAt(size_t insertIndex)
 	m_activeScreenIndex = insertIndex;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 	SetModified(TRUE);
 	return insertIndex;
 }
@@ -432,6 +437,7 @@ size_t GuProject::DuplicateScreen(size_t screenIndex)
 	m_activeScreenIndex = insertIndex;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 	SetModified(TRUE);
 	return insertIndex;
 }
@@ -467,6 +473,7 @@ BOOL GuProject::DeleteScreen(size_t index)
 	// Выделение элемента принадлежало экрану (возможно, удалённому) — сбрасываем.
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 	SetModified(TRUE);
 	return TRUE;
 }
@@ -483,6 +490,7 @@ BOOL GuProject::SelectPrevScreen()
 	{
 		m_selectionKind = GuSelection_None;
 		m_selectionIndex = -1;
+		m_selectedElements.clear();
 	}
 	return TRUE;
 }
@@ -498,6 +506,7 @@ BOOL GuProject::SelectNextScreen()
 	{
 		m_selectionKind = GuSelection_None;
 		m_selectionIndex = -1;
+		m_selectedElements.clear();
 	}
 	return TRUE;
 }
@@ -553,6 +562,7 @@ size_t GuProject::InsertElementOnScreen(
 	m_activeScreenIndex = screenIndex;
 	m_selectionKind = GuSelection_Element;
 	m_selectionIndex = (int)index;
+	m_selectedElements.assign(1, (int)index);
 	SetModified(TRUE);
 	return index;
 }
@@ -594,6 +604,7 @@ size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
 	m_activeScreenIndex = screenIndex;
 	m_selectionKind = GuSelection_Element;
 	m_selectionIndex = (int)newIndex;
+	m_selectedElements.assign(1, (int)newIndex);
 	SetModified(TRUE);
 	return newIndex;
 }
@@ -767,6 +778,7 @@ size_t GuProject::PasteElement(size_t screenIndex, int centerLogicalX, int cente
 	m_activeScreenIndex = screenIndex;
 	m_selectionKind = GuSelection_Element;
 	m_selectionIndex = (int)newIndex;
+	m_selectedElements.assign(1, (int)newIndex);
 	SetModified(TRUE);
 	return newIndex;
 }
@@ -794,6 +806,22 @@ BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
 
 	if (screenIndex == m_activeScreenIndex && m_selectionKind == GuSelection_Element)
 	{
+		// Пересчитать набор множественного выделения: удалённый убрать, индексы
+		// выше него сдвинуть на -1.
+		std::vector<int> updated;
+		updated.reserve(m_selectedElements.size());
+		for (size_t k = 0; k < m_selectedElements.size(); ++k)
+		{
+			int idx = m_selectedElements[k];
+			if (idx == (int)elementIndex)
+				continue;
+			if (idx > (int)elementIndex)
+				--idx;
+			if (idx >= 0)
+				updated.push_back(idx);
+		}
+		m_selectedElements.swap(updated);
+
 		int sel = m_selectionIndex;
 		if (sel > (int)elementIndex)
 			--sel;
@@ -803,9 +831,185 @@ BOOL GuProject::DeleteElement(size_t screenIndex, size_t elementIndex)
 			// выделенным не становился следующий/предыдущий элемент.
 			sel = -1;
 			m_selectionKind = GuSelection_None;
+			m_selectedElements.clear();
 		}
 		m_selectionIndex = sel;
 	}
+	SetModified(TRUE);
+	return TRUE;
+}
+
+// TRUE — элемент с индексом index входит в текущее одиночное/групповое выделение.
+BOOL GuProject::IsElementSelected(int index) const
+{
+	if (m_selectionKind != GuSelection_Element || index < 0)
+		return FALSE;
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+	{
+		if (m_selectedElements[i] == index)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// TRUE — хотя бы один из выбранных элементов зафиксирован. Нужно для блокировки
+// групповых операций (перемещение, удаление, правка свойств, кроме «Зафиксирован»).
+BOOL GuProject::HasLockedSelectedElement() const
+{
+	if (m_selectionKind != GuSelection_Element)
+		return FALSE;
+	const GuScreen* scr = GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+	{
+		if (scr->GetElementDesignLocked((size_t)m_selectedElements[i]))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// Ctrl+клик по элементу: переключить его участие в выделении.
+// Первый выбор создаёт одиночное выделение; снятие последнего снимает выделение;
+// primary — вновь добавленный элемент либо первый оставшийся в наборе.
+void GuProject::ToggleElementSelection(int index)
+{
+	const GuScreen* scr = GetActiveScreen();
+	if (scr == NULL || index < 0 || (size_t)index >= scr->GetElementCount())
+	{
+		if (m_selectionKind == GuSelection_Element)
+			ClearSelection();
+		return;
+	}
+
+	if (m_selectionKind != GuSelection_Element)
+	{
+		m_selectionKind = GuSelection_Element;
+		m_selectionIndex = index;
+		m_selectedElements.assign(1, index);
+		return;
+	}
+
+	std::vector<int>::iterator it = std::find(m_selectedElements.begin(), m_selectedElements.end(), index);
+	if (it != m_selectedElements.end())
+	{
+		m_selectedElements.erase(it);
+		if (m_selectedElements.empty())
+		{
+			m_selectionKind = GuSelection_None;
+			m_selectionIndex = -1;
+			return;
+		}
+		if (m_selectionIndex == index)
+			m_selectionIndex = m_selectedElements.front();
+		return;
+	}
+
+	m_selectedElements.push_back(index);
+	std::sort(m_selectedElements.begin(), m_selectedElements.end());
+	m_selectionIndex = index;
+}
+
+// Удалить все выбранные элементы активного экрана (групповое удаление).
+// Удаление идёт с конца списка, чтобы индексы ещё не удалённых не сдвигались.
+// Зафиксированный в группе блокирует операцию целиком; после успеха выделение снято.
+BOOL GuProject::DeleteSelectedElements()
+{
+	if (m_selectionKind != GuSelection_Element || m_selectedElements.empty())
+		return FALSE;
+	GuScreen* scr = GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+
+	// Проверка до любых изменений: невалидный индекс или фиксация — отказ без правок.
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+	{
+		const size_t idx = (size_t)m_selectedElements[i];
+		if (idx >= scr->GetElementCount())
+			return FALSE;
+		if (scr->GetElementDesignLocked(idx))
+			return FALSE;
+	}
+	for (size_t i = m_selectedElements.size(); i > 0; --i)
+	{
+		if (!scr->RemoveElement((size_t)m_selectedElements[i - 1]))
+			return FALSE;
+	}
+	m_selectionKind = GuSelection_None;
+	m_selectionIndex = -1;
+	m_selectedElements.clear();
+	SetModified(TRUE);
+	return TRUE;
+}
+
+// Переместить выбранные элементы на передний план (toFront = TRUE) или на задний.
+// Модель экрана стабильно переставляет группы; здесь обновляются индексы
+// и primary, чтобы выделение осталось на тех же элементах.
+BOOL GuProject::MoveSelectedElementsToFront()
+{
+	if (m_selectionKind != GuSelection_Element || m_selectedElements.empty())
+		return FALSE;
+	GuScreen* scr = GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+
+	// Снимок выделения ДО перестановки: по нему сопоставляем primary с новым индексом.
+	const int oldPrimary = m_selectionIndex;
+	std::vector<size_t> selected;
+	selected.reserve(m_selectedElements.size());
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+		selected.push_back((size_t)m_selectedElements[i]);
+
+	std::vector<size_t> newIndices;
+	if (!scr->ReorderElementsStable(selected, TRUE, &newIndices))
+		return FALSE;
+
+	// newIndices соответствуют selected в том же порядке (выбранные сохраняют
+	// взаимный порядок), поэтому новый primary ищем по той же позиции.
+	size_t primaryPos = 0;
+	for (; primaryPos < selected.size(); ++primaryPos)
+	{
+		if ((int)selected[primaryPos] == oldPrimary)
+			break;
+	}
+	m_selectedElements.clear();
+	for (size_t i = 0; i < newIndices.size(); ++i)
+		m_selectedElements.push_back((int)newIndices[i]);
+	if (primaryPos < newIndices.size())
+		m_selectionIndex = (int)newIndices[primaryPos];
+	SetModified(TRUE);
+	return TRUE;
+}
+
+BOOL GuProject::MoveSelectedElementsToBack()
+{
+	if (m_selectionKind != GuSelection_Element || m_selectedElements.empty())
+		return FALSE;
+	GuScreen* scr = GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+
+	const int oldPrimary = m_selectionIndex;
+	std::vector<size_t> selected;
+	selected.reserve(m_selectedElements.size());
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+		selected.push_back((size_t)m_selectedElements[i]);
+
+	std::vector<size_t> newIndices;
+	if (!scr->ReorderElementsStable(selected, FALSE, &newIndices))
+		return FALSE;
+
+	size_t primaryPos = 0;
+	for (; primaryPos < selected.size(); ++primaryPos)
+	{
+		if ((int)selected[primaryPos] == oldPrimary)
+			break;
+	}
+	m_selectedElements.clear();
+	for (size_t i = 0; i < newIndices.size(); ++i)
+		m_selectedElements.push_back((int)newIndices[i]);
+	if (primaryPos < newIndices.size())
+		m_selectionIndex = (int)newIndices[primaryPos];
 	SetModified(TRUE);
 	return TRUE;
 }
@@ -835,11 +1039,28 @@ BOOL GuProject::MoveElement(size_t screenIndex, size_t fromIndex, size_t slotInd
 	if (newIndex == (size_t)-1)
 		return FALSE;
 
-	// Выделение хранится как индекс в активном экране — сдвигаем его вслед за элементами:
+	// Выделение хранится как набор индексов активного экрана — сдвигаем каждый:
 	// удаление перемещаемого элемента сдвигает индексы выше него на -1, вставка на новое
 	// место — индексы от позиции вставки на +1.
 	if (screenIndex == m_activeScreenIndex && m_selectionKind == GuSelection_Element)
 	{
+		// Пересчёт одного индекса по той же формуле, что и у primary.
+		for (size_t k = 0; k < m_selectedElements.size(); ++k)
+		{
+			size_t idx = (size_t)m_selectedElements[k];
+			if (idx == fromIndex)
+				idx = newIndex;
+			else
+			{
+				if (idx > fromIndex)
+					--idx;
+				if (idx >= newIndex)
+					++idx;
+			}
+			m_selectedElements[k] = (int)idx;
+		}
+		std::sort(m_selectedElements.begin(), m_selectedElements.end());
+
 		size_t sel = (size_t)m_selectionIndex;
 		if (sel == fromIndex)
 			sel = newIndex;		// перемещённый элемент остаётся выделенным
@@ -1005,6 +1226,7 @@ size_t GuProject::InsertPrimitiveOnScreen(size_t screenIndex, GuPrimitiveKind ki
 	m_activeScreenIndex = screenIndex;
 	m_selectionKind = GuSelection_Primitive;
 	m_selectionIndex = (int)index;
+	m_selectedElements.clear();
 	SetModified(TRUE);
 	return index;
 }
@@ -1029,6 +1251,7 @@ size_t GuProject::DuplicatePrimitive(size_t screenIndex, size_t primitiveIndex)
 	m_activeScreenIndex = screenIndex;
 	m_selectionKind = GuSelection_Primitive;
 	m_selectionIndex = (int)index;
+	m_selectedElements.clear();
 	SetModified(TRUE);
 	return index;
 }
@@ -1116,11 +1339,14 @@ void GuProject::SetSelectedElementIndex(int index)
 		{
 			m_selectionKind = GuSelection_None;
 			m_selectionIndex = -1;
+			m_selectedElements.clear();
 		}
 		return;
 	}
 	m_selectionKind = GuSelection_Element;
 	m_selectionIndex = index;
+	// Одиночный выбор заменяет прежнюю группу целиком.
+	m_selectedElements.assign(1, index);
 }
 
 // Выделить примитив фона активного экрана; недопустимый индекс снимает выделение.
@@ -1138,6 +1364,7 @@ void GuProject::SelectPrimitive(int index)
 	}
 	m_selectionKind = GuSelection_Primitive;
 	m_selectionIndex = index;
+	m_selectedElements.clear();
 }
 
 // Снять выделение с объекта (экран остаётся активным).
@@ -1145,6 +1372,7 @@ void GuProject::ClearSelection()
 {
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 }
 
 // Выбрать узел «Настройки GUI» в дереве; холст показывает активный экран без выделения элемента.
@@ -1152,6 +1380,7 @@ void GuProject::SelectProjectConfig()
 {
 	m_selectionKind = GuSelection_Config;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 }
 
 // Сделать активным слой холста (элементы или фон).
@@ -1179,6 +1408,7 @@ void GuProject::AssignScreens(const std::vector<GuScreen>& screens, size_t activ
 		m_activeScreenIndex = m_screens.size() - 1;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
+	m_selectedElements.clear();
 	ClampElementsToDisplay();
 }
 

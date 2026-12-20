@@ -299,6 +299,87 @@ size_t GuScreen::MoveElementToSlot(size_t fromIndex, size_t slotIndex)
 	return toIndex;
 }
 
+// Стабильная групповая перестановка (порядок отрисовки).
+// Строится перестановка order[]: сначала/последними группы, внутри каждой —
+// исходный порядок; по ней копируются и элементы, и записи «Дизайн», поэтому
+// индексы остаются согласованными. newIndices заполняется по карте old→new.
+BOOL GuScreen::ReorderElementsStable(std::vector<size_t> selected, BOOL toFront,
+	std::vector<size_t>* newIndices)
+{
+	if (newIndices != NULL)
+		newIndices->clear();
+	const size_t count = m_elements.size();
+	if (count == 0 || selected.empty())
+		return FALSE;
+
+	// Отметки выбранных: невалидный индекс или дубликат — ошибка вызова.
+	std::vector<char> isSel(count, 0);
+	for (size_t i = 0; i < selected.size(); ++i)
+	{
+		const size_t idx = selected[i];
+		if (idx >= count || isSel[idx])
+			return FALSE;
+		isSel[idx] = 1;
+	}
+
+	// Итоговый порядок старых индексов: две группы, внутри — как было.
+	std::vector<size_t> order;
+	order.reserve(count);
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		// В первую очередь пишется группа, которая должна оказаться в начале.
+		const BOOL wantSelected = (toFront != FALSE) ? (pass == 1) : (pass == 0);
+		for (size_t i = 0; i < count; ++i)
+		{
+			if ((isSel[i] != 0) == (wantSelected != FALSE))
+				order.push_back(i);
+		}
+	}
+	if (order.size() != count)
+		return FALSE;
+
+	// Порядок уже целевой — модель не трогаем (вызывающий не пометит изменённым).
+	BOOL changed = FALSE;
+	for (size_t ni = 0; ni < count; ++ni)
+	{
+		if (order[ni] != ni)
+		{
+			changed = TRUE;
+			break;
+		}
+	}
+
+	// Карта old→new нужна и для выделения, и для возврата новых индексов.
+	std::vector<size_t> oldToNew(count, 0);
+	for (size_t ni = 0; ni < count; ++ni)
+		oldToNew[order[ni]] = ni;
+	if (newIndices != NULL)
+	{
+		for (size_t ni = 0; ni < count; ++ni)
+		{
+			if (isSel[order[ni]] != 0)
+				newIndices->push_back(ni);
+		}
+	}
+	if (!changed)
+		return FALSE;
+
+	std::vector<GuElement> newElems;
+	std::vector<GuElementDesignData> newDesign;
+	newElems.reserve(count);
+	newDesign.reserve(count);
+	for (size_t ni = 0; ni < count; ++ni)
+	{
+		const size_t oi = order[ni];
+		newElems.push_back(m_elements[oi]);
+		newDesign.push_back(m_elementDesign[oi]);
+	}
+	m_elements.swap(newElems);
+	m_elementDesign.swap(newDesign);
+	EnsureDesignSizeSync();
+	return TRUE;
+}
+
 GuVisualState GuScreen::GetElementDesignPreviewState(size_t index) const
 {
 	if (index >= m_elementDesign.size())

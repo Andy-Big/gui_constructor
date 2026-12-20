@@ -117,6 +117,29 @@ BOOL GuConfirmDeleteElement(const GuProject& project, size_t screenIndex, size_t
 	return AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
+// Подтверждение удаления группы выбранных элементов (множественное выделение).
+// В отличие от одиночного диалога, группа с любым зафиксированным элементом
+// не удаляется целиком (кнопка/пункт меню погашены, но проверка страхует вызов).
+BOOL GuConfirmDeleteElements(const GuProject& project, size_t screenIndex,
+	const std::vector<int>& indices)
+{
+	if (indices.empty())
+		return FALSE;
+	const GuScreen* scr = project.GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+	for (size_t i = 0; i < indices.size(); ++i)
+	{
+		const size_t idx = (size_t)indices[i];
+		if (idx >= scr->GetElementCount() || scr->GetElementDesignLocked(idx))
+			return FALSE;
+	}
+	CString msg;
+	msg.Format(_T("Удалить выбранные элементы (%d)?"), (int)indices.size());
+	// DEFBUTTON2: по Enter по умолчанию безопасный ответ «Нет».
+	return AfxMessageBox(msg, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+
 GuProjectTreeCtrl::GuProjectTreeCtrl()
 	: m_syncingSelection(FALSE)
 	, m_hConfigRoot(NULL)
@@ -134,6 +157,7 @@ GuProjectTreeCtrl::GuProjectTreeCtrl()
 }
 
 BEGIN_MESSAGE_MAP(GuProjectTreeCtrl, CTreeCtrl)
+	ON_WM_LBUTTONDOWN()
 	ON_NOTIFY_REFLECT(TVN_SELCHANGED, &GuProjectTreeCtrl::OnSelchanged)
 	// Перетаскивание элементов для смены порядка отрисовки на экране.
 	ON_NOTIFY_REFLECT(TVN_BEGINDRAG, &GuProjectTreeCtrl::OnBegindrag)
@@ -692,6 +716,9 @@ void GuProjectTreeCtrl::SyncSelectionFromProject()
 	else
 		SelectItem(m_hConfigRoot);
 	m_syncingSelection = FALSE;
+	// Подсветка остальных элементов группы рисуется в OnCustomDraw по модели,
+	// поэтому после смены выделения просим контрол перерисовать строки.
+	Invalidate();
 }
 
 // Обновить представление активного слоя во всех экранах: подписи-галочки веток
@@ -908,9 +935,10 @@ void GuProjectTreeCtrl::OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
 		&& kind != GuProjectTree_Element && kind != GuProjectTree_Primitive)
 		return;
 
+	const GuProject& project = GuGetProject();
 	// «Элементы» активны при GuCanvasLayer_Elements, «Фон» — наоборот.
 	const BOOL elementsActive =
-		(GuGetProject().GetActiveLayer() == GuCanvasLayer_Elements);
+		(project.GetActiveLayer() == GuCanvasLayer_Elements);
 	const BOOL belongsToElements =
 		(kind == GuProjectTree_ElementsBranch || kind == GuProjectTree_Element);
 	if (belongsToElements != elementsActive)
@@ -918,7 +946,55 @@ void GuProjectTreeCtrl::OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
 		pCD->clrText = ::GetSysColor(COLOR_GRAYTEXT);
 		// NEWFONT сообщает контролу, что clrText/iLevel изменены и их нужно применить.
 		*pResult = CDRF_NEWFONT;
+		return;
 	}
+
+	// Множественное выделение: нативный выделен primary-элемент (m_selectionIndex),
+	// остальные выбранные элементы подсвечиваем фоном, как в списке с мультивыбором.
+	if (kind == GuProjectTree_Element && elementIndex >= 0
+		&& project.GetSelectionKind() == GuSelection_Element
+		&& project.GetSelectedElementCount() > 1
+		&& project.IsElementSelected(elementIndex)
+		&& hItem != GetSelectedItem())
+	{
+		pCD->clrTextBk = RGB(204, 232, 255);
+		*pResult = CDRF_NEWFONT;
+	}
+}
+
+// Ctrl+клик по элементу дерева — переключить его в множественном выделении
+// (та же семантика, что Ctrl+клик на холсте). Обычный клик не перехватываем:
+// его обрабатывает CTreeCtrl → TVN_SELCHANGED → одиночный выбор.
+void GuProjectTreeCtrl::OnLButtonDown(UINT nFlags, CPoint point)
+{
+	if ((nFlags & MK_CONTROL) != 0 && !m_dragActive)
+	{
+		const HTREEITEM hItem = HitTest(point);
+		GuProjectTreeNodeKind kind;
+		size_t screenIndex = 0;
+		int elementIndex = -1;
+		if (hItem != NULL
+			&& GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex)
+			&& kind == GuProjectTree_Element && elementIndex >= 0)
+		{
+			GuProject& project = GuGetProject();
+			if (screenIndex < project.GetScreenCount())
+			{
+				// Клик по элементу другого экрана/слоя сначала активирует их
+				// (это сбрасывает выделение), затем элемент добавляется в набор.
+				ActivateScreenAndLayer(screenIndex, GuCanvasLayer_Elements);
+				project.ToggleElementSelection(elementIndex);
+				SetFocus();
+				CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+				if (pFrame != NULL)
+					pFrame->RefreshAfterSelectionChange();
+				else
+					SyncSelectionFromProject();
+				return;
+			}
+		}
+	}
+	CTreeCtrl::OnLButtonDown(nFlags, point);
 }
 
 // Начало перетаскивания узла дерева (уведомление TVN_BEGINDRAG).
@@ -947,6 +1023,9 @@ void GuProjectTreeCtrl::OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult)
 	{
 		// В слое «Фон» элементы видны, но неактивны (§2.5): перетаскивать их нельзя.
 		if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Elements)
+			return;
+		// Групповое выделение перетаскиванием одиночной строки не переставляем.
+		if (GuGetProject().GetSelectedElementCount() > 1)
 			return;
 	}
 	else if (kind == GuProjectTree_Primitive && elementIndex >= 0)
@@ -1394,6 +1473,16 @@ BOOL GuProjectTreeCtrl::DeleteSelectedItemByKeyboard()
 
 	if (kind == GuProjectTree_Element && elementIndex >= 0)
 	{
+		// Групповое выделение: Delete удаляет группу (если в ней есть зафиксированный —
+		// операция блокируется, клавишу считаем обработанной без диалога).
+		if (project.GetSelectedElementCount() > 1
+			&& project.IsElementSelected(elementIndex))
+		{
+			if (project.HasLockedSelectedElement())
+				return TRUE;
+			ExecuteContextCommand(GuTreeCmd_DeleteElement, kind, screenIndex, elementIndex);
+			return TRUE;
+		}
 		// Зафиксированный («замок» группы «Дизайн») элемент не удаляется.
 		const GuScreen* scr = project.GetScreen(screenIndex);
 		if (scr == NULL || scr->GetElementDesignLocked((size_t)elementIndex))
@@ -1446,6 +1535,9 @@ BOOL GuProjectTreeCtrl::MoveSelectedElementByKeyboard(int delta)
 		return FALSE;
 
 	GuProject& project = GuGetProject();
+	// При групповом выделении пошаговая перестановка одного элемента не выполняется.
+	if (project.GetSelectedElementCount() > 1)
+		return FALSE;
 	const GuScreen* scr = project.GetScreen(screenIndex);
 	if (scr == NULL)
 		return FALSE;
@@ -1548,20 +1640,38 @@ BOOL GuProjectTreeCtrl::MoveSelectedPrimitiveByKeyboard(int delta)
 // nFlags — состояние клавиш; point — точка нажатия в клиентских координатах.
 void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 {
-	CTreeCtrl::OnRButtonDown(nFlags, point);
+	// Правый клик по элементу, входящему в множественное выделение, группу не
+	// сбрасывает: нативное выделение CTreeCtrl схлопнуло бы выбор в один узел,
+	// поэтому для этого случая базовый обработчик не вызываем и SelectItem не делаем.
+	const HTREEITEM hItem = HitTest(point);
+	GuProjectTreeNodeKind kind;
+	size_t screenIndex = 0;
+	int elementIndex = -1;
+	BOOL groupCtx = FALSE;
+	if (hItem != NULL
+		&& GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex)
+		&& kind == GuProjectTree_Element && elementIndex >= 0)
+	{
+		const GuProject& projectCheck = GuGetProject();
+		if (projectCheck.GetActiveLayer() == GuCanvasLayer_Elements
+			&& screenIndex == projectCheck.GetActiveScreenIndex()
+			&& projectCheck.GetSelectedElementCount() > 1
+			&& projectCheck.IsElementSelected(elementIndex))
+		{
+			groupCtx = TRUE;
+		}
+	}
+	if (!groupCtx)
+		CTreeCtrl::OnRButtonDown(nFlags, point);
 
 	// Во время перетаскивания элемента меню не показываем: его модальный цикл
 	// конфликтует с захватом мыши и линией вставки.
 	if (m_dragActive)
 		return;
 
-	const HTREEITEM hItem = HitTest(point);
 	if (hItem == NULL)
 		return;
 
-	GuProjectTreeNodeKind kind;
-	size_t screenIndex = 0;
-	int elementIndex = -1;
 	if (!GuProjectTreeUnpackData((DWORD_PTR)GetItemData(hItem), kind, screenIndex, elementIndex))
 		return;
 
@@ -1578,7 +1688,9 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 	// меню применяются к тому объекту, на котором вызвано меню. Для ветки «Фон»
 	// SelectItem ещё и переключает слой/экран: без этого команда создания ушла бы
 	// в неактивную ветку, где примитив нельзя ни выделить, ни править.
-	SelectItem(hItem);
+	// Для группового контекста выделение уже в модели — узел не перевыбираем.
+	if (!groupCtx)
+		SelectItem(hItem);
 	SetFocus();
 
 	if (kind != GuProjectTree_Screen && kind != GuProjectTree_Element
@@ -1615,30 +1727,43 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 	else if (kind == GuProjectTree_Element)
 	{
 		menu.AppendMenu(MF_STRING, GuTreeCmd_InsertElement, _T("Вставить новый элемент"));
-		menu.AppendMenu(MF_STRING, GuTreeCmd_DuplicateElement, _T("Дублировать элемент"));
+		// При групповом выделении одиночные команды (дублирование, стиль,
+		// копирование/вырезание) не работают — пункты погашены.
+		menu.AppendMenu(MF_STRING | (groupCtx ? MF_GRAYED : 0),
+			GuTreeCmd_DuplicateElement, _T("Дублировать элемент"));
 		menu.AppendMenu(MF_SEPARATOR);
 		// Зафиксированный («замок» группы «Дизайн») элемент не удаляем —
 		// как и пункт меню «Проект → Удалить элемент». Он же не принимает стиль:
-		// у зафиксированного правится только группа «Дизайн».
+		// у зафиксированного правится только группа «Дизайн». Для группы
+		// блокировка действует, если зафиксирован хотя бы один элемент.
 		const GuScreen* scr = project.GetScreen(screenIndex);
 		const BOOL locked = (scr != NULL && elementIndex >= 0)
 			? scr->GetElementDesignLocked((size_t)elementIndex) : FALSE;
+		const BOOL anyLocked = groupCtx ? (project.HasLockedSelectedElement() != FALSE) : locked;
 		// «Копировать стиль» доступно всегда (чтение модели), «Вставить стиль» —
 		// только при непустом буфере и незафиксированном элементе.
-		menu.AppendMenu(MF_STRING, GuTreeCmd_CopyStyle, _T("Копировать стиль"));
-		menu.AppendMenu(MF_STRING | ((project.HasStyleClipboard() && !locked) ? 0 : MF_GRAYED),
+		menu.AppendMenu(MF_STRING | (groupCtx ? MF_GRAYED : 0),
+			GuTreeCmd_CopyStyle, _T("Копировать стиль"));
+		menu.AppendMenu(MF_STRING | ((!groupCtx && project.HasStyleClipboard() && !locked) ? 0 : MF_GRAYED),
 			GuTreeCmd_PasteStyle, _T("Вставить стиль"));
 		menu.AppendMenu(MF_SEPARATOR);
 		// «Копировать»/«Вырезать» — снимок всего элемента (кроме фиксации и колбэков)
 		// в буфер; «Вырезать» дополнительно удаляет элемент (зафиксированный не
 		// вырезается, как и не удаляется). «Вставить скопированный элемент» живёт
 		// в меню экрана (вставка создаёт новый объект, а не меняет элемент под курсором).
-		menu.AppendMenu(MF_STRING, GuTreeCmd_CopyElement, _T("Копировать"));
-		menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+		menu.AppendMenu(MF_STRING | (groupCtx ? MF_GRAYED : 0),
+			GuTreeCmd_CopyElement, _T("Копировать"));
+		menu.AppendMenu(MF_STRING | ((groupCtx || locked) ? MF_GRAYED : 0),
 			GuTreeCmd_CutElement, _T("Вырезать"));
 		menu.AppendMenu(MF_SEPARATOR);
-		menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
-			GuTreeCmd_DeleteElement, _T("Удалить элемент"));
+		CString deleteLabel;
+		if (groupCtx)
+			deleteLabel.Format(_T("Удалить выбранные элементы (%d)"),
+				project.GetSelectedElementCount());
+		else
+			deleteLabel = _T("Удалить элемент");
+		menu.AppendMenu(MF_STRING | (anyLocked ? MF_GRAYED : 0),
+			GuTreeCmd_DeleteElement, deleteLabel);
 	}
 	else if (kind == GuProjectTree_BackgroundBranch)
 	{
@@ -1833,6 +1958,29 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	{
 		if (kind != GuProjectTree_Element || elementIndex < 0)
 			return;
+
+		// Групповое удаление: если в модели множественное выделение и узел в нём,
+		// удаляем всю группу одним подтверждением (зафиксированный блокирует).
+		if (project.GetSelectedElementCount() > 1
+			&& screenIndex == project.GetActiveScreenIndex()
+			&& project.IsElementSelected(elementIndex))
+		{
+			if (project.HasLockedSelectedElement())
+				return;
+			const std::vector<int> indices = project.GetSelectedElementIndices();
+			if (!GuConfirmDeleteElements(project, screenIndex, indices))
+				return;
+			const size_t siDel = project.GetActiveScreenIndex();
+			if (!project.DeleteSelectedElements())
+				return;
+			if (host != NULL)
+			{
+				for (int i = (int)indices.size() - 1; i >= 0; --i)
+					host->NotifyElementRemoved(siDel, (size_t)indices[i]);
+			}
+			break;
+		}
+
 		// Текст вопроса и проверка «элемент зафиксирован» — в общем помощнике:
 		// тот же диалог показывает контекстное меню элемента на холсте.
 		if (!GuConfirmDeleteElement(project, screenIndex, (size_t)elementIndex))

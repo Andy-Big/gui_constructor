@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <vector>
 #include "../model/GuTypes.h"
 
 // Тип узла в дереве навигации редактора (не совпадает с prevscreen/childscreen tgui).
@@ -64,6 +65,9 @@ public:
 
 protected:
 	afx_msg void OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult);
+	// Ctrl+клик по элементу дерева — добавить/убрать его в множественном выделении
+	// (как Ctrl+клик на холсте); обычный клик — одиночный выбор через OnSelchanged.
+	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
 	// Начало перетаскивания узла (разрешено только для элементов экрана).
 	afx_msg void OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
@@ -194,3 +198,11 @@ BOOL GuConfirmDeleteScreen(const GuProject& project, size_t screenIndex);
 // Возвращает TRUE, если пользователь подтвердил удаление; FALSE — отказался,
 // элемента нет или он зафиксирован («замок» группы «Дизайн»).
 BOOL GuConfirmDeleteElement(const GuProject& project, size_t screenIndex, size_t elementIndex);
+
+// Подтверждение удаления группы выбранных элементов (множественное выделение).
+// project — документ (только чтение); screenIndex — активный экран;
+// indices — индексы выбранных элементов. Возвращает TRUE, если пользователь
+// подтвердил удаление; FALSE — отказался, набор пуст/невалиден или в нём есть
+// зафиксированный элемент (операция блокируется целиком).
+BOOL GuConfirmDeleteElements(const GuProject& project, size_t screenIndex,
+	const std::vector<int>& indices);
