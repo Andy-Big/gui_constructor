@@ -178,10 +178,14 @@ static BOOL GuPrimitiveHitTestPoint(const GuPrimitive& prim, int lx, int ly, int
 
 // Логические точки ручек примитива. Для Rect и Circle — четыре угла описанного
 // прямоугольника (порядок kCornerNW/NE/SW/SE, как у элемента): тяга угла меняет
-// пару границ, у круга — радиус. Для Line — два конца.
-// out — массив не менее 4 точек; возвращает число заполненных (2 или 4).
+// пару границ, у круга — радиус. Для Line — два конца. У Image ручек нет:
+// размеры примитива-картинки задаёт изображение (read only), двигать можно
+// только перемещением.
+// out — массив не менее 4 точек; возвращает число заполненных (0, 2 или 4).
 static int GuPrimitiveHandlePoints(const GuPrimitive& prim, CPoint out[4])
 {
+	if (prim.kind == GuPrim_Image)
+		return 0;
 	if (prim.kind == GuPrim_Line)
 	{
 		out[0] = CPoint((int)prim.x1, (int)prim.y1);
@@ -270,7 +274,8 @@ static BOOL GuPrimitiveSame(const GuPrimitive& a, const GuPrimitive& b)
 	return a.kind == b.kind && a.style == b.style && a.flags == b.flags
 		&& a.borderWidth == b.borderWidth && a.radius == b.radius
 		&& a.colorFill == b.colorFill && a.colorBorder == b.colorBorder
-		&& a.x1 == b.x1 && a.y1 == b.y1 && a.x2 == b.x2 && a.y2 == b.y2;
+		&& a.x1 == b.x1 && a.y1 == b.y1 && a.x2 == b.x2 && a.y2 == b.y2
+		&& a.imageIndex == b.imageIndex;
 }
 
 // Привязать ОДНО значение к ближайшей линии сетки (шаг step > 1), в том числе
@@ -1268,6 +1273,35 @@ void CChildView::DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits,
 		const GuPrimitive* prim = scr->GetPrimitive(i);
 		if (prim == NULL)
 			continue;
+
+		// Изображение — не фигура: пиксели берутся из ресурса IMAGE проекта
+		// (тот же кэш GDI+ → RGB565, что у фона элемента) и рисуются от левого
+		// верхнего угла (x1, y1) в натуральном размере, с обрезкой краем дисплея.
+		// Нет картинки/декодирование не удалось — шахматка-заглушка в габарите.
+		if (prim->kind == GuPrim_Image)
+		{
+			const GuImageResource* pImage =
+				roProject.GetResources().GetImage(prim->imageIndex);
+			const GuElementBgBmp* pBmp = NULL;
+			if (pImage != NULL)
+			{
+				GuElementBgBmpCache::GetOrLoad(prim->imageIndex, pImage->m_bytes,
+					roProject.GetResourcesRevision(), pBmp);
+			}
+			if (pBmp != NULL && pBmp->IsLoaded())
+			{
+				GuDrawElementBgBmpLogical(m_logicalSurface,
+					(int)prim->x1, (int)prim->y1, *pBmp);
+			}
+			else
+			{
+				const GuRect rc = prim->GetBoundsRect();
+				GuDrawRoundRectFillBorderLogical(m_logicalSurface, rc, 0, 0,
+					RGB(255, 255, 255), RGB(255, 255, 255),
+					GuLogicalFill_TransparencyChecker);
+			}
+			continue;
+		}
 
 		// Текст — не фигура: заливается регион цветом фона, затем надпись
 		// печатается портом _tgui_DrawStringInRect (выравнивание и переносы —
@@ -2489,6 +2523,10 @@ void CChildView::UpdatePrimitiveDrag(const CPoint& clientPt)
 	}
 	else if (m_dragMode == DragResizeCorner)
 	{
+		// Размеры изображения задаёт картинка (read only): resize не применяется,
+		// даже если ручка каким-то образом была нажата.
+		if (next.kind == GuPrim_Image)
+			return;
 		if (next.kind == GuPrim_Circle)
 		{
 			// Вершина описанного квадрата отстоит от центра ровно на радиус по

@@ -36,7 +36,7 @@
 | `GuProject` (`GuProject.*`, `GuProject.cpp`) | Корневой документ: размер дисплея, сетка, `TG_CONFIG`, список экранов, активный экран/слой, выделение, буферы элемента и стиля, ресурсы, загрузка/сохранение, операции над экранами/элементами/примитивами |
 | `GuScreen` (`GuScreen.*`) | Экран: имя, стиль (цвета, шрифт, индекс фона), функции, подложка «Дизайн», вектор элементов `m_elements`, параллельный массив «Дизайна» `m_elementDesign[]`, вектор примитивов `m_primitives` |
 | `GuElement` (`GuElement.*`) | Элемент (`TG_BUTTON`-подобная модель): геометрия, текст/область текста, цвета/шрифт/выравнивания/фон, граница, функции, `childscreen`, `button_id`/`group_id`, `repaintonpress`, группа «Дизайн» |
-| `GuPrimitive` (`GuPrimitive.*`) | Примитив фона: 20-байтное ядро + текст/шрифт/выравнивания (v20), `GuPrimitiveValidateAndClamp`, `GetBoundsRect()` |
+| `GuPrimitive` (`GuPrimitive.*`) | Примитив фона: 20-байтное ядро + текст/шрифт/выравнивания (v20) + индекс `IMAGE` для вида «Изображение» (v21), `GuPrimitiveValidateAndClamp`, `GetBoundsRect()` |
 | `GuElementStyle` (`GuElementStyle.*`) | Снимок визуального стиля элемента для буфера стиля |
 | `GuProjectResources` (`GuResources.*`) | Таблицы `FONT`/`IMAGE`/`UNDERLAY`, ревизия, добавление/замена/удаление/поиск по имени |
 | `GuResourceImport` (`GuResourceImport.cpp`) | Чтение файлов изображений/подложек (сигнатура, размеры), `GuResourceReadImageFile` |
@@ -46,7 +46,7 @@
 | `GuTypes.*` | Общие типы: `GuRect`, `GuFont`, состояния, выравнивания, привязка/клэмп/снап прямоугольников (`GuRectClampToDisplay`, `GuRectSnapMove`, `GuRectSnapResizeCorner`, `GuRectSnapMoveDirection`) |
 | `GuProjectPath.*` | `GuPathNormalizeGuipFilePath`, `GuPathGetExecutableDirectory` |
 | `GuFileTrace.*` | Диагностический журнал (при `GU_FILE_TRACE=1`) |
-| `GuElementBgBmp.*` | Декодирование байт `IMAGE` в растр RGB565 и кэш по «индекс + ревизия» |
+| `GuElementBgBmp.*` | Декодирование байт `IMAGE` в растр RGB565, чтение пиксельных размеров (`GuImageReadPixelSize`) и кэш по «индекс + ревизия» |
 
 ### Интерфейс (`view/`, `ChildView`, `MainFrm`)
 
@@ -98,7 +98,11 @@ GuProject
   абсолютный `textposition`, конверсия — при load/save. Флаг «Весь элемент»
   (`textFullElement`) синхронизирует область с элементом при `SetPosition`.
 - **Геометрия примитива:** четыре `INT16` + `radius`, смысл по виду (см.
-  [guip_format.md](guip_format.md)); `GetBoundsRect()` — производный.
+  [guip_format.md](guip_format.md)); `GetBoundsRect()` — производный. У вида
+  «Изображение» (v21) хранится `imageIndex` таблицы `IMAGE`, а ширина/высота
+  геометрии синхронизируются с пиксельным размером ресурса
+  (`GuProject::GetImagePixelSize`/`SyncImagePrimitiveGeometry`) при загрузке,
+  выборе картинки и замене ресурса; менять размер пользователю нельзя.
 - **Режим «Дизайн»:** `previewState` и `locked` хранятся параллельно элементам
   (`GuScreen::GetElementDesignData`); «Зафиксирован» запрещает move/resize,
   правку свойств (кроме «Дизайн») и удаление.
@@ -128,7 +132,9 @@ GuProject
    указывают на существующие экраны или пусты.
 5. **Ссылки-ресурсы:** индексы шрифта — `0xFF` или `< GetFontCount()`; индексы
    изображений/подложек — `0xFFFF` или `< count`; после удаления ресурса все
-   ссылки ремапятся/обнуляются одной операцией модели.
+   ссылки ремапятся/обнуляются одной операцией модели (включая `imageIndex`
+   примитивов «Изображение»: он входит в `CountImageReferences`, `DeleteImage`
+   и синхронизацию размеров при замене картинки).
 6. **Примитивы валидны:** каждый примитив удовлетворяет `GuPrimitiveValidateAndClamp`
    (полный перечень — [rendering.md](rendering.md)); при загрузке непригодные
    записи отбрасываются.

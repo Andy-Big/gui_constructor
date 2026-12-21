@@ -787,6 +787,11 @@ void GuPrimDrawPrimitive(GuLogicalSurface& surface, const GuPrimitive& prim)
 		// и надпись рисует CChildView::DrawPrimitives через GuLcdUiText
 		// (порт _tgui_DrawStringInRect), export — самой библиотечной функцией.
 		break;
+	case GuPrim_Image:
+		// Изображение рисуется не фигурой, а пикселями ресурса IMAGE: их берёт
+		// CChildView::DrawPrimitives через GuElementBgBmpCache и выводит
+		// GuDrawElementBgBmpLogical (как фон-BMP элемента).
+		break;
 	default:
 		// Неизвестный вид в модель не попадает (валидация при загрузке),
 		// но отрисовка не должна зависеть от этого инварианта.

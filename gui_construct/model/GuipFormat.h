@@ -98,6 +98,10 @@ struct GuipElementAttrsV3
 //      Строка пишется для КАЖДОГО примитива (у фигур пустая), поэтому раскладка
 //      записи не зависит от вида. Файлы v18/v19 читаются по-старому: у их
 //      примитивов текст пуст, шрифт 0xFF, выравнивание Left/Top.
+// v21: вид примитива GuPrim_Image (4). Запись примитива — GuipPrimitiveRecordV21
+//      (v20 + UINT16 imageIndex — индекс таблицы IMAGE, 0xFFFF — нет), за ней та
+//      же UTF-8 строка текста (у изображения пустая). Файлы v20 и ниже читаются
+//      с imageIndex = 0xFFFF.
 //
 // --- v17: встроенные ресурсы, внешних путей нет (§7.1–7.4) ---
 // Изменения в блоках экрана и элемента:
@@ -274,8 +278,8 @@ struct GuipPrimitiveRecordV20
 	UINT8  style;			// GuPrimStyle (у Text всегда Fill)
 	UINT8  flags;			// бит 0 — зафиксирован
 	UINT8  reserved;		// 0
-	UINT16 borderWidth;		// толщина контура/линии, px (у Text 0)
-	UINT16 radius;			// радиус RoundRect и Circle, px (у Text 0)
+	UINT16 borderWidth;		// толщина контура/линии, px (у Text/Image 0)
+	UINT16 radius;			// радиус RoundRect и Circle, px (у Text/Image 0)
 	UINT16 colorFill;		// RGB565 заливки (Text — цвет фона)
 	UINT16 colorBorder;		// RGB565 контура/линии (Text — цвет текста)
 	INT16  x1;				// геометрия/регион, смысл по kind
@@ -286,6 +290,30 @@ struct GuipPrimitiveRecordV20
 	UINT8  alignH;			// GuTextAlignH (Text)
 	UINT8  alignV;			// GuTextAlignV (Text)
 	UINT8  reserved2;		// резерв, 0
+};
+
+// Запись примитива v21: копия v20 (24 байта) + UINT16 imageIndex (индекс IMAGE
+// для вида GuPrim_Image; для остальных видов пишется 0xFFFF). Сразу за структурой
+// — прежняя UTF-8 строка текста.
+struct GuipPrimitiveRecordV21
+{
+	UINT8  kind;			// GuPrimitiveKind (3 — Text, 4 — Image)
+	UINT8  style;			// GuPrimStyle (у Text/Image всегда Fill)
+	UINT8  flags;			// бит 0 — зафиксирован
+	UINT8  reserved;		// 0
+	UINT16 borderWidth;		// толщина контура/линии, px (у Text/Image 0)
+	UINT16 radius;			// радиус RoundRect и Circle, px (у Text/Image 0)
+	UINT16 colorFill;		// RGB565 заливки (Text — цвет фона)
+	UINT16 colorBorder;		// RGB565 контура/линии (Text — цвет текста)
+	INT16  x1;				// геометрия/регион, смысл по kind
+	INT16  y1;
+	INT16  x2;
+	INT16  y2;
+	UINT8  font;			// GuFont: индекс таблицы шрифтов (Text)
+	UINT8  alignH;			// GuTextAlignH (Text)
+	UINT8  alignV;			// GuTextAlignV (Text)
+	UINT8  reserved2;		// резерв, 0
+	UINT16 imageIndex;		// индекс таблицы IMAGE (0xFFFF — нет), Image
 };
 
 #pragma pack(pop)
@@ -314,7 +342,7 @@ struct GuipImageRecordV17
 };
 #pragma pack(pop)
 
-static const UINT kGuipFormatVersion = 20;
+static const UINT kGuipFormatVersion = 21;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 // Размер базовой записи примитива фона (v18) — проверяется при чтении, чтобы
@@ -323,6 +351,8 @@ static const UINT kGuipPrimitiveRecordSize = 20;
 // Размер записи примитива v20 (20 базовых + 4 поля текста); UTF-8 строка
 // пишется отдельно сразу за структурой.
 static const UINT kGuipPrimitiveRecordSizeV20 = 24;
+// Размер записи примитива v21 (v20 + UINT16 imageIndex); строка текста — следом.
+static const UINT kGuipPrimitiveRecordSizeV21 = 26;
 
 // Проверить сигнатуру и поддерживаемую версию формата.
 // Возвращает TRUE, если файл можно пытаться читать.

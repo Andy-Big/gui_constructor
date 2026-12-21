@@ -119,6 +119,7 @@ enum GuPropUiId
 	GuPropUi_PrimLineWidth,			// «Толщина» линии
 	GuPropUi_PrimTextColor,			// «Цвет текста» текстового примитива
 	GuPropUi_PrimBackColor,			// «Цвет фона» региона текста
+	GuPropUi_PrimImage,				// «Изображение» примитива-картинки
 };
 
 // Вернуть текст подписи; для неизвестного id — пустая строка.
@@ -235,3 +236,5 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 // У текста две предметные подписи: цвет самой надписи и цвет залитого региона.
 #define GU_PROP_STR_PRIM_TEXT_COLOR     GuPropUiStr(GuPropUi_PrimTextColor)
 #define GU_PROP_STR_PRIM_BACK_COLOR     GuPropUiStr(GuPropUi_PrimBackColor)
+// Изображение примитива фона: выбор из таблицы IMAGE проекта.
+#define GU_PROP_STR_PRIM_IMAGE          GuPropUiStr(GuPropUi_PrimImage)

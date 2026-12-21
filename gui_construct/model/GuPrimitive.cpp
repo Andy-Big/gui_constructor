@@ -28,6 +28,7 @@ GuPrimitive::GuPrimitive()
 	, y1(0)
 	, x2(0)
 	, y2(0)
+	, imageIndex(kGuImageNone)
 	, text()
 	, font(kGuFontUnset)
 	, alignH(GuAlignH_Left)
@@ -68,6 +69,8 @@ LPCTSTR GuPrimitiveKindDisplayName(GuPrimitiveKind kind)
 		return _T("Линия");
 	case GuPrim_Text:
 		return _T("Текст");
+	case GuPrim_Image:
+		return _T("Изображение");
 	default:
 		return _T("(примитив)");
 	}
@@ -99,10 +102,50 @@ BOOL GuPrimitiveValidateAndClamp(GuPrimitive& prim, UINT displayWidth, UINT disp
 	// и не даёт старым/битым файлам отбросить текст как «ничего не рисует».
 	if (prim.kind == GuPrim_Text)
 		prim.style = GuPrimStyle_Fill;
+	// У изображения нет ни фигуры, ни контура: примитив целиком занят пикселями
+	// картинки. style = Fill сохраняет общее правило «style != 0», а поля
+	// геометрии контура/скругления обнуляются.
+	if (prim.kind == GuPrim_Image)
+		prim.style = GuPrimStyle_Fill;
 	// Неизвестные биты style отбрасываем, пустой style — примитив ничего не рисует.
 	prim.style &= (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
 	if (prim.style == 0)
 		return FALSE;
+
+	// --- Изображение: размер задаёт картинка, позиция прижимается к дисплею ---
+	// Таблицы ресурсов в этой функции нет (индекс IMAGE проверяет GuProject),
+	// поэтому здесь сохраняется уже записанный в модели размер: нормализуем углы
+	// и сдвигаем прямоугольник в дисплей БЕЗ уменьшения. Картинка больше дисплея
+	// обрезается краем при отрисовке, но её размеры остаются равны размеру
+	// изображения (требование примитива «Изображение»).
+	if (prim.kind == GuPrim_Image)
+	{
+		prim.radius = 0;
+		prim.borderWidth = 0;
+		GuRect rc(prim.x1, prim.y1, prim.x2, prim.y2);
+		GuRectNormalize(rc);
+		int rw = rc.Width() + 1;	// ширина включительно, px
+		int rh = rc.Height() + 1;	// высота включительно, px
+		// Защита от переполнения INT16 на битых координатах (реальные размеры
+		// изображений ограничены 4096 px в GuElementBgBmp).
+		if (rw > 0x7FFF)
+			rw = 0x7FFF;
+		if (rh > 0x7FFF)
+			rh = 0x7FFF;
+		if (rw < 1)
+			rw = 1;
+		if (rh < 1)
+			rh = 1;
+		// Если размер помещается в дисплей — сдвигаем внутрь; если больше —
+		// прижимаем к левому/верхнему краю, размер не трогаем.
+		const int left = (rw >= w) ? 0 : ClampInt((int)rc.left, 0, w - rw);
+		const int top = (rh >= h) ? 0 : ClampInt((int)rc.top, 0, h - rh);
+		prim.x1 = (INT16)left;
+		prim.y1 = (INT16)top;
+		prim.x2 = (INT16)(left + rw - 1);
+		prim.y2 = (INT16)(top + rh - 1);
+		return TRUE;
+	}
 
 	// --- Текст: регион (x1, y1)-(x2, y2) и выравнивание надписи ---
 	if (prim.kind == GuPrim_Text)

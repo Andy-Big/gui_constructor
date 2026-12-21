@@ -222,6 +222,8 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Цвет текста");
 	case GuPropUi_PrimBackColor:
 		return _T("Цвет фона");
+	case GuPropUi_PrimImage:
+		return _T("Изображение");
 	default:
 		return _T("");
 	}

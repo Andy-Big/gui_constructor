@@ -616,6 +616,7 @@ static void PreflightScreens(GuExportContext& ctx)
 	int primitiveTotal = 0;
 	int imageRefs = 0;
 	int imagePaintFallbacks = 0;
+	int imagePrimitiveTotal = 0;	// примитивы фона «Изображение» (v21)
 
 	// Сгенерированные идентификаторы кнопок (enum-константы индексов и счётчики):
 	// проверяются на коллизии без учёта регистра по всему проекту.
@@ -701,6 +702,18 @@ static void PreflightScreens(GuExportContext& ctx)
 		// Фоновое изображение экрана в E5 не выгружается, но ссылка считается.
 		if (scr->GetBgImageIndex() != kGuImageNone)
 			++imageRefs;
+
+		// Примитивы-изображения фона (v21): до E6 картинки не выгружаются,
+		// поэтому считаем их для отчёта/предупреждения и ссылки на IMAGE.
+		for (size_t p = 0; p < scr->GetPrimitiveCount(); ++p)
+		{
+			const GuPrimitive* prim = scr->GetPrimitive(p);
+			if (prim == NULL || prim->kind != GuPrim_Image)
+				continue;
+			++imagePrimitiveTotal;
+			if (prim->imageIndex != kGuImageNone)
+				++imageRefs;
+		}
 
 		for (size_t e = 0; e < scr->GetElementCount(); ++e)
 		{
@@ -802,6 +815,14 @@ static void PreflightScreens(GuExportContext& ctx)
 		CString msg;
 		msg.Format(_T("У %d элементов тип фона BGP_IMAGE: до E6 картинки не выгружаются, ")
 			_T("в generated записан BGP_FILL (сплошная заливка)."), imagePaintFallbacks);
+		ctx.Warning(msg);
+	}
+	if (imagePrimitiveTotal > 0)
+	{
+		CString msg;
+		msg.Format(_T("Примитивы фона «Изображение» (%d) до E6 не печатаются в generated: ")
+			_T("в таблице декора они есть, но TGUI_GeneratedDrawDecor их пропускает ")
+			_T("(кодирование cimg — этап E6)."), imagePrimitiveTotal);
 		ctx.Warning(msg);
 	}
 	if (imageRefs > 0)

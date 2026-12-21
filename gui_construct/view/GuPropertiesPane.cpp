@@ -2859,6 +2859,17 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 	pKind->AllowEdit(FALSE);
 	pKind->Enable(FALSE);
 	pPrim->AddSubItem(pKind);
+	// Изображение выбирается из таблицы IMAGE проекта — тем же списком, что
+	// фон элемента («(нет)» + имена импортированных картинок).
+	if (prim->kind == GuPrim_Image)
+	{
+		pPrim->AddSubItem(CreateImageListProperty(
+			GU_PROP_STR_PRIM_IMAGE,
+			prim->imageIndex,
+			PropPrimImage,
+			GuGetProject(),
+			FALSE));
+	}
 	pPrim->AddSubItem(NewListProperty(
 		GU_PROP_STR_DESIGN_LOCKED,
 		VariantFromBool(prim->IsLocked()),
@@ -2886,14 +2897,32 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 	}
 	else
 	{
-		// Rect: левый верхний угол + размер (правая/нижняя границы производные).
+		// Rect/Text/Image: левый верхний угол + размер (правая/нижняя границы
+		// производные). У изображения ширина и высота — свойство картинки,
+		// поэтому строки показываются только для чтения (серые, без ввода).
 		const GuRect bounds = prim->GetBoundsRect();
 		pGeom->AddSubItem(AddIntProp(_T("X"), (int)prim->x1, PropPrimX));
 		pGeom->AddSubItem(AddIntProp(_T("Y"), (int)prim->y1, PropPrimY));
-		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_WIDTH, bounds.Width() + 1, PropPrimW));
-		pGeom->AddSubItem(AddIntProp(GU_PROP_STR_HEIGHT, bounds.Height() + 1, PropPrimH));
+		CMFCPropertyGridProperty* pWidth = AddIntProp(
+			GU_PROP_STR_WIDTH, bounds.Width() + 1, PropPrimW);
+		CMFCPropertyGridProperty* pHeight = AddIntProp(
+			GU_PROP_STR_HEIGHT, bounds.Height() + 1, PropPrimH);
+		if (prim->kind == GuPrim_Image)
+		{
+			pWidth->AllowEdit(FALSE);
+			pWidth->Enable(FALSE);
+			pHeight->AllowEdit(FALSE);
+			pHeight->Enable(FALSE);
+		}
+		pGeom->AddSubItem(pWidth);
+		pGeom->AddSubItem(pHeight);
 	}
 	m_wndPropGrid.AddProperty(pGeom);
+
+	// У изображения нет ни текста, ни стиля заливки/контура: его вид целиком
+	// определяется картинкой, поэтому после геометрии строк больше нет.
+	if (prim->kind == GuPrim_Image)
+		return;
 
 	// --- Текст: надпись, шрифт, выравнивание, цвета ---
 	// У текста нет ни фигуры, ни стиля заливки/контура: это регион с надписью.
@@ -3057,10 +3086,10 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	if (pProp == NULL)
 		return FALSE;
 	const GuPropId id = (GuPropId)pProp->GetData();
-	// Диапазон расширяется вместе с набором строк примитива: PropPrimText и
-	// выравнивания идут сразу после геометрии линии. Новые id должны попадать
-	// сюда, иначе их правки молча отбрасывались бы.
-	if (id < PropPrimKind || id > PropPrimAlignV)
+	// Диапазон расширяется вместе с набором строк примитива: PropPrimText,
+	// выравнивания и изображение идут после геометрии линии. Новые id должны
+	// попадать сюда, иначе их правки молча отбрасывались бы.
+	if (id < PropPrimKind || id > PropPrimImage)
 		return FALSE;
 
 	GuScreen* scr = project.GetActiveScreen();
@@ -3149,6 +3178,19 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 			prim->alignV = GuAlignV_Top;
 		break;
 
+	case PropPrimImage:
+	{
+		// Изображение выбирается из таблицы IMAGE проекта; «(нет)» обнуляет
+		// ссылку (примитив остаётся заглушкой). После выбора размер примитива
+		// синхронизируется с размером картинки (ширина/высота только для чтения).
+		UINT16 imageIndex = kGuImageNone;
+		if (!project.ParseImageDisplayName(str, imageIndex))
+			return FALSE;
+		prim->imageIndex = imageIndex;
+		project.SyncImagePrimitiveGeometry(*prim);
+		break;
+	}
+
 	case PropPrimFillOn:
 	case PropPrimBorderOn:
 	{
@@ -3203,7 +3245,8 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	case PropPrimX:
 	{
 		const int value = VariantToInt(var, (int)prim->x1);
-		if (prim->kind == GuPrim_Rect || prim->kind == GuPrim_Text)
+		if (prim->kind == GuPrim_Rect || prim->kind == GuPrim_Text
+			|| prim->kind == GuPrim_Image)
 		{
 			// Прямоугольник и регион текста: X — это ПЕРЕМЕЩЕНИЕ левого края,
 			// а не правка угла.
@@ -3226,7 +3269,8 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	case PropPrimY:
 	{
 		const int value = VariantToInt(var, (int)prim->y1);
-		if (prim->kind == GuPrim_Rect || prim->kind == GuPrim_Text)
+		if (prim->kind == GuPrim_Rect || prim->kind == GuPrim_Text
+			|| prim->kind == GuPrim_Image)
 		{
 			// Симметрично X: Y двигает примитив, сохраняя высоту.
 			const int h = prim->GetBoundsRect().Height() + 1;
@@ -3242,6 +3286,9 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 
 	case PropPrimW:
 	{
+		// Размер изображения задаёт картинка — правка ширины запрещена.
+		if (prim->kind == GuPrim_Image)
+			return FALSE;
 		// Ширина включительно: правая граница = левый край + ширина - 1.
 		const int w = max(1, VariantToInt(var, prim->GetBoundsRect().Width() + 1));
 		prim->x2 = (INT16)((int)prim->x1 + w - 1);
@@ -3250,6 +3297,9 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 
 	case PropPrimH:
 	{
+		// Размер изображения задаёт картинка — правка высоты запрещена.
+		if (prim->kind == GuPrim_Image)
+			return FALSE;
 		const int h = max(1, VariantToInt(var, prim->GetBoundsRect().Height() + 1));
 		prim->y2 = (INT16)((int)prim->y1 + h - 1);
 		break;
@@ -3291,8 +3341,12 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 	}
 
 	// Клэмп мог подрезать введённые числа — показываем в панели фактическое
-	// значение поля (флаги и цвета помощник не трогает).
-	SyncPrimitiveIntProp(pProp, id);
+	// значение поля (флаги и цвета помощник не трогает). После смены картинки
+	// у изображения меняются сразу ширина и высота — обновляем всю геометрию.
+	if (prim->kind == GuPrim_Image)
+		SyncPrimitiveGeometryRows();
+	else
+		SyncPrimitiveIntProp(pProp, id);
 
 	project.SetModified(TRUE);
 	return TRUE;

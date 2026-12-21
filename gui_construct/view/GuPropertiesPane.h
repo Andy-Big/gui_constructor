@@ -136,6 +136,7 @@ private:
 		PropPrimFont,			// Text: шрифт (GuFont)
 		PropPrimAlignH,			// Text: горизонтальное выравнивание
 		PropPrimAlignV,			// Text: вертикальное выравнивание
+		PropPrimImage,			// Image: индекс изображения в таблице IMAGE
 		PropScreenName = 100,	// имя активного экрана
 		PropScreenBackColor,	// цвет фона экрана (RGB565)
 		PropScreenTextColor,	// цвет текста экрана (RGB565)

@@ -365,6 +365,16 @@ public:
 	int CountImageReferences(size_t index) const;
 	int CountUnderlayReferences(size_t index) const;
 
+	// Пиксельные размеры изображения таблицы IMAGE (для примитива «Изображение»).
+	// imageIndex — индекс IMAGE (0xFFFF — нет); outWidth/outHeight — пиксели
+	// (0 при ошибке). Возвращает FALSE, если ресурса нет или картинка не декодируется.
+	BOOL GetImagePixelSize(UINT16 imageIndex, UINT& outWidth, UINT& outHeight) const;
+	// Привести геометрию примитива-изображения к размеру его картинки:
+	// левый верхний угол (x1, y1) сохраняется, x2/y2 = x1+width-1 / y1+height-1.
+	// Битый/отсутствующий индекс IMAGE обнуляется в kGuImageNone, размеры при
+	// этом не меняются (заглушка). Для остальных видов — без действий.
+	void SyncImagePrimitiveGeometry(GuPrimitive& prim) const;
+
 	// Подписи ресурсов для property grid / панели ресурсов.
 	// Шрифт: "(не задан)" для 0xFF, имя ресурса, "id N (нет в таблице)" для битой ссылки.
 	CString GetFontDisplayName(GuFont fontId) const;

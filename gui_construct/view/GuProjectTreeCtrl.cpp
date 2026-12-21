@@ -198,7 +198,8 @@ enum GuProjectTreeContextCmd
 	// что в меню элемента на холсте и по Ctrl+C / Ctrl+V на холсте.
 	GuTreeCmd_CopyElement = 15,
 	GuTreeCmd_PasteElement = 16,
-	GuTreeCmd_CutElement = 17		// копировать элемент в буфер и удалить его
+	GuTreeCmd_CutElement = 17,		// копировать элемент в буфер и удалить его
+	GuTreeCmd_AddPrimitiveImage = 18	// примитив-изображение из таблицы IMAGE (v21)
 };
 
 static HTREEITEM InsertTreeChild(
@@ -1767,8 +1768,8 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 	}
 	else if (kind == GuProjectTree_BackgroundBranch)
 	{
-		// Единственная точка входа создания примитивов (§2.10). Три пункта —
-		// три вида; скругление задаётся потом свойством radius у прямоугольника.
+		// Единственная точка входа создания примитивов (§2.10). Пункты — виды;
+		// скругление задаётся потом свойством radius у прямоугольника.
 		CMenu submenu;
 		if (!submenu.CreatePopupMenu())
 			return;
@@ -1776,6 +1777,7 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveCircle, _T("Круг"));
 		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveLine, _T("Линия"));
 		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveText, _T("Текст"));
+		submenu.AppendMenu(MF_STRING, GuTreeCmd_AddPrimitiveImage, _T("Изображение"));
 		// Detach передаёт владение подменю родительскому menu; иначе деструктор
 		// CMenu уничтожил бы вложенное меню раньше, чем оно перестанет быть нужно.
 		menu.AppendMenu(MF_POPUP, (UINT_PTR)submenu.Detach(), _T("Добавить примитив"));
@@ -1995,6 +1997,7 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	case GuTreeCmd_AddPrimitiveCircle:
 	case GuTreeCmd_AddPrimitiveLine:
 	case GuTreeCmd_AddPrimitiveText:
+	case GuTreeCmd_AddPrimitiveImage:
 	{
 		// Создание разрешено только в активном слое «Фон»: меню по ветке уже
 		// переключает слой, но команда проверяет режим ещё раз (как InsertElement).
@@ -2007,6 +2010,8 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 			primKind = GuPrim_Line;
 		else if (cmd == GuTreeCmd_AddPrimitiveText)
 			primKind = GuPrim_Text;
+		else if (cmd == GuTreeCmd_AddPrimitiveImage)
+			primKind = GuPrim_Image;
 		// Центр вставки — центр дисплея, вставка в конец (поверх остальных).
 		// Габарит 20×20 и цвета из «Настроек GUI» задаёт GuProject (§3 этап 2b).
 		// Первый примитив заменит пользовательскую функцию отрисовки экрана на

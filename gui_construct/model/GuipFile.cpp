@@ -26,6 +26,9 @@ static_assert(sizeof(GuipPrimitiveRecordV18) == kGuipPrimitiveRecordSize,
 // фиксирован и тоже проверяется на этапе компиляции.
 static_assert(sizeof(GuipPrimitiveRecordV20) == kGuipPrimitiveRecordSizeV20,
 	"GuipPrimitiveRecordV20 must be 24 bytes");
+// v21 добавляет UINT16 imageIndex (индекс таблицы IMAGE для примитива-картинки).
+static_assert(sizeof(GuipPrimitiveRecordV21) == kGuipPrimitiveRecordSizeV21,
+	"GuipPrimitiveRecordV21 must be 26 bytes");
 
 // Длина строки в байтах UTF-8 без завершающего нуля.
 // Возвращает -1, если строку нельзя представить в UTF-8 (битая UTF-16 в CString).
@@ -248,9 +251,10 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 		const GuPrimitive* prim = scr.GetPrimitive(p);
 		if (prim == NULL)
 			return FALSE;
-		// v20: базовая запись + поля текста; строка пишется сразу за структурой
-		// и для фигур пустая, поэтому следующая запись всегда на известном месте.
-		GuipPrimitiveRecordV20 rec;
+		// v21: запись v20 + индекс IMAGE; строка текста по-прежнему пишется сразу
+		// за структурой и для фигур/изображений пустая, поэтому следующая запись
+		// всегда на известном месте.
+		GuipPrimitiveRecordV21 rec;
 		memset(&rec, 0, sizeof(rec));
 		rec.kind = prim->kind;
 		rec.style = prim->style;
@@ -266,6 +270,7 @@ static BOOL PutScreenBlock(GuipImageBuilder& buf, const GuScreen& scr)
 		rec.font = (UINT8)prim->font;
 		rec.alignH = (UINT8)prim->alignH;
 		rec.alignV = (UINT8)prim->alignV;
+		rec.imageIndex = (prim->kind == GuPrim_Image) ? prim->imageIndex : kGuImageNone;
 		buf.Put(rec);
 		// Предел длины (UINT16) проверяет GuipValidateProjectStrings до записи;
 		// здесь FALSE означает, что строку нельзя представить в UTF-8.
@@ -387,9 +392,37 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 			for (UINT32 p = 0; p < primCount; ++p)
 			{
 				GuPrimitive prim;
-				if (formatVersion >= 20)
+				if (formatVersion >= 21)
 				{
-					// v20: запись с полями текста, затем UTF-8 строка.
+					// v21: запись v20 + UINT16 imageIndex, затем UTF-8 строка.
+					GuipPrimitiveRecordV21 rec;
+					if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
+						return FALSE;
+					CString text;
+					if (!ReadUtf8String(file, text))
+						return FALSE;
+					prim.kind = rec.kind;
+					prim.style = rec.style;
+					prim.flags = rec.flags;
+					prim.reserved = rec.reserved;
+					prim.borderWidth = rec.borderWidth;
+					prim.radius = rec.radius;
+					prim.colorFill = rec.colorFill;
+					prim.colorBorder = rec.colorBorder;
+					prim.x1 = rec.x1;
+					prim.y1 = rec.y1;
+					prim.x2 = rec.x2;
+					prim.y2 = rec.y2;
+					prim.font = (GuFont)rec.font;
+					prim.alignH = (GuTextAlignH)rec.alignH;
+					prim.alignV = (GuTextAlignV)rec.alignV;
+					prim.imageIndex = rec.imageIndex;
+					prim.text = text;
+				}
+				else if (formatVersion >= 20)
+				{
+					// v20: запись с полями текста, затем UTF-8 строка; индекса
+					// изображения в формате ещё нет (0xFFFF).
 					GuipPrimitiveRecordV20 rec;
 					if (file.Read(&rec, sizeof(rec)) != sizeof(rec))
 						return FALSE;
@@ -411,6 +444,7 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 					prim.font = (GuFont)rec.font;
 					prim.alignH = (GuTextAlignH)rec.alignH;
 					prim.alignV = (GuTextAlignV)rec.alignV;
+					prim.imageIndex = kGuImageNone;
 					prim.text = text;
 				}
 				else
@@ -433,7 +467,12 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 					prim.y1 = rec.y1;
 					prim.x2 = rec.x2;
 					prim.y2 = rec.y2;
+					prim.imageIndex = kGuImageNone;
 				}
+				// Вид «Изображение» появился только в v21: в старых файлах kind=4
+				// считался неизвестным и отбрасывался — сохраняем это поведение.
+				if (formatVersion < 21 && prim.kind == GuPrim_Image)
+					continue;
 				// Валидация и кламп при загрузке обязательны (§2.8): битая запись
 				// отбрасывается, не портя остальные. Неизвестный kind, пустой style
 				// или круг, не помещающийся на дисплее, — FALSE.

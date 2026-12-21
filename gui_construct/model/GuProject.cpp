@@ -1095,8 +1095,61 @@ void GuProject::ApplyTguiConfigToPrimitive(GuPrimitive& primitive) const
 		primitive.font = m_tguiConfig.m_scrFont;				// scrfont
 		return;
 	}
+	// У изображения цвета TG_CONFIG не используются (оно рисуется картинкой),
+	// но заполнение безопасно: валидация всё равно не использует эти поля.
 	primitive.colorFill = m_tguiConfig.m_btnBackColorEn;	// btnbackcolor_en
 	primitive.colorBorder = m_tguiConfig.m_btnBorderColorEn;	// btnbordercolor_en
+}
+
+// Пиксельные размеры изображения ресурса IMAGE (ширина/высота, px).
+BOOL GuProject::GetImagePixelSize(UINT16 imageIndex, UINT& outWidth, UINT& outHeight) const
+{
+	outWidth = 0;
+	outHeight = 0;
+	if (GuImageIsNone(imageIndex))
+		return FALSE;
+	const GuImageResource* image = m_resources.GetImage((size_t)imageIndex);
+	if (image == NULL)
+		return FALSE;
+	UINT32 w = 0;
+	UINT32 h = 0;
+	if (!GuImageReadPixelSize(image->m_bytes, w, h))
+		return FALSE;
+	outWidth = (UINT)w;
+	outHeight = (UINT)h;
+	return TRUE;
+}
+
+// Синхронизировать геометрию примитива-изображения с размером его картинки.
+// x1/y1 — позиция (левый верх), x2/y2 — включительные правый/нижний края:
+// ширина = x2-x1+1, высота = y2-y1+1. Размер не редактируется пользователем.
+void GuProject::SyncImagePrimitiveGeometry(GuPrimitive& prim) const
+{
+	if (prim.kind != GuPrim_Image)
+		return;
+
+	// Ссылка на несуществующую запись таблицы IMAGE после загрузки/удаления:
+	// обнуляем её (инвариант ссылок-ресурсов), геометрию оставляем как есть.
+	if (!GuImageIsNone(prim.imageIndex)
+		&& (size_t)prim.imageIndex >= m_resources.GetImageCount())
+	{
+		prim.imageIndex = kGuImageNone;
+		return;
+	}
+
+	UINT imgW = 0;
+	UINT imgH = 0;
+	if (!GetImagePixelSize(prim.imageIndex, imgW, imgH))
+		return;
+
+	// Реальные размеры ограничены kMaxBmpDimensionPx (4096), поэтому в INT16
+	// помещаются; страховка на случай будущего увеличения предела.
+	const int w = (int)min(imgW, (UINT)0x7FFF);
+	const int h = (int)min(imgH, (UINT)0x7FFF);
+	const int left = (int)prim.x1;
+	const int top = (int)prim.y1;
+	prim.x2 = (INT16)min(left + w - 1, 0x7FFF);
+	prim.y2 = (INT16)min(top + h - 1, 0x7FFF);
 }
 
 // Собрать примитив вида kind с центром (centerX, centerY).
@@ -1111,14 +1164,32 @@ GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, i
 	const int sz = kNewPrimitiveSize;
 
 	// Квадрат вокруг точки вставки (границы включительные: правая = left + sz - 1).
-	// Исключение — текст: в квадрат 20×20 не влезает даже короткая надпись,
-	// поэтому регион по умолчанию шире (80×20, но не больше дисплея).
+	// Исключения:
+	//   * текст: в квадрат 20×20 не влезает даже короткая надпись, поэтому
+	//     регион по умолчанию шире (80×20, но не больше дисплея);
+	//   * изображение: размер равен размеру выбранной картинки (первая запись
+	//     таблицы IMAGE; если картинок нет — квадрат 20×20 как заглушка).
 	int szW = sz;
 	int szH = sz;
+	UINT16 imageIndex = kGuImageNone;
 	if (kind == GuPrim_Text)
 	{
 		szW = min(kNewTextPrimitiveWidth, max(1, (int)m_displayWidth));
 		szH = min(sz, max(1, (int)m_displayHeight));
+	}
+	else if (kind == GuPrim_Image)
+	{
+		if (m_resources.GetImageCount() > 0)
+		{
+			imageIndex = 0;
+			UINT imgW = 0;
+			UINT imgH = 0;
+			if (GetImagePixelSize(imageIndex, imgW, imgH))
+			{
+				szW = (int)min(imgW, (UINT)0x7FFF);
+				szH = (int)min(imgH, (UINT)0x7FFF);
+			}
+		}
 	}
 	GuRect rc;
 	rc.left = (INT16)(centerX - szW / 2);
@@ -1130,16 +1201,42 @@ GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, i
 	// свойство примитива. Шаг 0/1 не даёт meaningful-линий, поэтому не применяется.
 	if (m_gridSnapEnabled && m_gridSize > 1)
 		GuRectSnapMove(rc, (int)m_gridSize);
-	GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
+
+	if (kind == GuPrim_Image)
+	{
+		// Размер изображения не уменьшается под дисплей: двигаем только позицию
+		// (если картинка больше дисплея — прижимаем к левому/верхнему краю).
+		const int dispW = max(1, (int)m_displayWidth);
+		const int dispH = max(1, (int)m_displayHeight);
+		const int maxLeft = (szW < dispW) ? (dispW - szW) : 0;
+		const int maxTop = (szH < dispH) ? (dispH - szH) : 0;
+		int left = (int)rc.left;
+		int top = (int)rc.top;
+		if (left < 0)
+			left = 0;
+		if (left > maxLeft)
+			left = maxLeft;
+		if (top < 0)
+			top = 0;
+		if (top > maxTop)
+			top = maxTop;
+		rc.left = (INT16)left;
+		rc.top = (INT16)top;
+		rc.right = (INT16)(left + szW - 1);
+		rc.bottom = (INT16)(top + szH - 1);
+	}
+	else
+		GuRectClampToDisplay(rc, m_displayWidth, m_displayHeight);
 
 	GuPrimitive prim;
 	prim.kind = (UINT8)kind;
 	// У линии заливки нет (FillLine в библиотеке не существует), у остальных
 	// фигур новый примитив сразу виден: заливка + контур 1 px. У текста
-	// «фигуры» нет — только залитый регион, поэтому style = Fill.
+	// «фигуры» нет — только залитый регион, поэтому style = Fill. У изображения
+	// тоже нет контура/скругления: style = Fill (валидация обнуляет остальное).
 	if (kind == GuPrim_Line)
 		prim.style = (UINT8)GuPrimStyle_Border;
-	else if (kind == GuPrim_Text)
+	else if (kind == GuPrim_Text || kind == GuPrim_Image)
 		prim.style = (UINT8)GuPrimStyle_Fill;
 	else
 		prim.style = (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
@@ -1147,6 +1244,7 @@ GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, i
 	prim.reserved = 0;
 	prim.borderWidth = 1;	// толщина контура по умолчанию, px
 	prim.radius = 0;
+	prim.imageIndex = imageIndex;
 	ApplyTguiConfigToPrimitive(prim);
 
 	// Видовая геометрия из общего квадрата.
@@ -1163,6 +1261,17 @@ GuPrimitive GuProject::MakeDefaultPrimitive(GuPrimitiveKind kind, int centerX, i
 		prim.alignH = GuAlignH_Left;
 		prim.alignV = GuAlignV_Top;
 		prim.borderWidth = 0;
+		break;
+	case GuPrim_Image:
+		// Изображение: левый верх и размер картинки; ширину/высоту пользователь
+		// не меняет (read only), поэтому x2/y2 всегда производны от пикселей.
+		prim.x1 = rc.left;
+		prim.y1 = rc.top;
+		prim.x2 = rc.right;
+		prim.y2 = rc.bottom;
+		prim.borderWidth = 0;
+		prim.imageIndex = imageIndex;
+		SyncImagePrimitiveGeometry(prim);
 		break;
 	case GuPrim_Circle:
 	{
@@ -1439,6 +1548,12 @@ void GuProject::ClampElementsToDisplay()
 			GuPrimitive* prim = scr->GetPrimitive(p);
 			if (prim == NULL)
 				continue;
+			// Примитив-изображение: индекс IMAGE мог оказаться битым после чтения
+			// файла или удаления ресурса, а размеры обязаны совпадать с картинкой
+			// (после загрузки ресурсы уже прочитаны: AssignResources вызывается
+			// до AssignScreens в GuipLoadFile).
+			if (prim->kind == GuPrim_Image)
+				SyncImagePrimitiveGeometry(*prim);
 			GuPrimitiveValidateAndClamp(*prim, m_displayWidth, m_displayHeight);
 		}
 	}
@@ -1705,6 +1820,23 @@ size_t GuProject::ImportImage(const GuImageResource& image, BOOL allowReplace,
 	GuImageResource replacement = image;
 	replacement.m_name = current != NULL ? current->m_name : image.m_name;
 	m_resources.ReplaceImage((size_t)existing, replacement);
+	// У примитивов-изображений, ссылающихся на заменённую запись, размеры
+	// обязаны следовать за новым содержимым картинки (её пиксельный размер).
+	for (size_t si = 0; si < m_screens.size(); ++si)
+	{
+		GuScreen* scr = GetScreen(si);
+		if (scr == NULL)
+			continue;
+		for (size_t pi = 0; pi < scr->GetPrimitiveCount(); ++pi)
+		{
+			GuPrimitive* prim = scr->GetPrimitive(pi);
+			if (prim == NULL || prim->kind != GuPrim_Image
+				|| prim->imageIndex != (UINT16)existing)
+				continue;
+			SyncImagePrimitiveGeometry(*prim);
+			GuPrimitiveValidateAndClamp(*prim, m_displayWidth, m_displayHeight);
+		}
+	}
 	outReplaced = TRUE;
 	SetModified(TRUE);
 	return (size_t)existing;
@@ -1786,7 +1918,8 @@ int GuProject::CountFontReferences(size_t index) const
 	return count;
 }
 
-// Сколько ссылок на изображение index (фон экрана + 4 фона каждого элемента).
+// Сколько ссылок на изображение index (фон экрана + 4 фона каждого элемента +
+// примитивы фона «Изображение»).
 int GuProject::CountImageReferences(size_t index) const
 {
 	if (index >= m_resources.GetImageCount())
@@ -1810,6 +1943,14 @@ int GuProject::CountImageReferences(size_t index) const
 			if (elem->GetBgImageDisIndex() == image)
 				++count;
 			if (elem->GetBgImageActIndex() == image)
+				++count;
+		}
+		// Примитивам-изображениям ссылка обязана попасть в счётчик: иначе при
+		// удалении ресурса пользователь увидит меньше ссылок, чем будет обнулено.
+		for (size_t pi = 0; pi < scr.GetPrimitiveCount(); ++pi)
+		{
+			const GuPrimitive* prim = scr.GetPrimitive(pi);
+			if (prim != NULL && prim->kind == GuPrim_Image && prim->imageIndex == image)
 				++count;
 		}
 	}
@@ -1901,6 +2042,15 @@ BOOL GuProject::DeleteImage(size_t index)
 			elem->SetBgImagePressIndex(press);
 			elem->SetBgImageDisIndex(dis);
 			elem->SetBgImageActIndex(act);
+		}
+		// Примитивы фона «Изображение»: ссылка на удалённую запись обнуляется
+		// (примитив остаётся заглушкой), последующие индексы сдвигаются.
+		for (size_t pi = 0; pi < scr.GetPrimitiveCount(); ++pi)
+		{
+			GuPrimitive* prim = scr.GetPrimitive(pi);
+			if (prim == NULL || prim->kind != GuPrim_Image)
+				continue;
+			ShiftImageRefAfterDelete(prim->imageIndex, index);
 		}
 	}
 

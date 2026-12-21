@@ -189,6 +189,42 @@ BOOL GuElementBgBmp::LoadFromBytes(const std::vector<BYTE>& bytes)
 	return TRUE;
 }
 
+// Прочитать размеры изображения без конвертации пикселей: GDI+ Bitmap::FromStream
+// читает заголовок и отдаёт GetWidth/GetHeight. Используется примитивом
+// «Изображение» (синхронизация геометрии с размером картинки).
+BOOL GuImageReadPixelSize(const std::vector<BYTE>& bytes, UINT32& outWidth, UINT32& outHeight)
+{
+	outWidth = 0;
+	outHeight = 0;
+	if (bytes.empty())
+		return FALSE;
+
+	IStream* stream = CreateStreamFromBytes(bytes);
+	if (stream == NULL)
+		return FALSE;
+
+	Bitmap* pSrc = Bitmap::FromStream(stream);
+	if (pSrc == NULL || pSrc->GetLastStatus() != Ok)
+	{
+		delete pSrc;
+		stream->Release();
+		return FALSE;
+	}
+
+	const UINT w = pSrc->GetWidth();
+	const UINT h = pSrc->GetHeight();
+	delete pSrc;
+	stream->Release();
+
+	// Те же ограничения, что при декодировании растра: «бомба» не должна
+	// становиться размером примитива.
+	if (w == 0 || h == 0 || w > kMaxBmpDimensionPx || h > kMaxBmpDimensionPx)
+		return FALSE;
+	outWidth = w;
+	outHeight = h;
+	return TRUE;
+}
+
 BOOL GuElementBgBmpCache::GetOrLoad(UINT16 imageIndex, const std::vector<BYTE>& bytes,
 	UINT32 resourcesRevision, const GuElementBgBmp*& outBmp)
 {

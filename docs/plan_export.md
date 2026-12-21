@@ -84,7 +84,9 @@
 
 - тип декора `TguiGeneratedPrimitive` (kind/style/borderWidth/radius/colorFill/
   colorBorder + четыре `INT16` геометрии; для вида «Текст» — `const char *text`
-  (UTF-8, у фигур `NULL`), `font` (`GUIFNT_*`), `alignH`/`alignV` (`HTA_*`/`VTA_*`));
+  (UTF-8, у фигур `NULL`), `font` (`GUIFNT_*`), `alignH`/`alignV` (`HTA_*`/`VTA_*`);
+  вид `kind = 4` зарезервирован под «Изображение» — до E6 не печатается, см.
+  правила печати примитивов ниже);
 - `extern TG_SCREEN tguiScreen<Screen>`, `extern TG_BUTTON
   tguiScr<Screen>Buttons[]`, `extern const TguiGeneratedPrimitive
   tguiScr<Screen>Decor[]` для всех экранов (при необходимости);
@@ -150,6 +152,7 @@
 | `Circle` | Fill / Border / Fill \| Border | `FillCircle(r)` / `DrawCircle(r, w)` / `DrawFillCircle(r, w)` |
 | `Line` | Border | `DrawLine(w)` |
 | `Text` | Fill | `FillRect` (цвет фона региона) → `SetFont`/`SetColor` → `_tgui_DrawStringInRect(text, rect, opt, LCDUI_TEXT_REGULAR)` |
+| `Image` (v21) | Fill | до E6 не печатается: элемент таблицы декора (`kind = 4`) есть, `TGUI_GeneratedDrawDecor` пропускает его через `default`; preflight предупреждает, что примитивы-изображения не выгружаются |
 
 `borderWidth` печатается только при `style & Border` (при одной заливке поле
 хранится, чтобы переключение не теряло толщину); у `Line` заливки нет; `radius` —
@@ -268,6 +271,8 @@
 - неиспользуемые импортированные шрифты;
 - `BGP_IMAGE` → `BGP_FILL`;
 - ссылки на изображения не выгружаются (E5; в проекте N изображений);
+- примитивы фона «Изображение» (v21) до E6 не печатаются в generated (счётчик
+  в предупреждении, в т.ч. если картинка ещё не выбрана);
 - прочие мягкие расхождения (например, отсутствие шрифта у текстового
   примитива — разрешается тем же каскадом).
 
