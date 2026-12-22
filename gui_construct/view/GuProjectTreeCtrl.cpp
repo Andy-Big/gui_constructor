@@ -1741,11 +1741,13 @@ void GuProjectTreeCtrl::OnRButtonDown(UINT nFlags, CPoint point)
 		const BOOL locked = (scr != NULL && elementIndex >= 0)
 			? scr->GetElementDesignLocked((size_t)elementIndex) : FALSE;
 		const BOOL anyLocked = groupCtx ? (project.HasLockedSelectedElement() != FALSE) : locked;
-		// «Копировать стиль» доступно всегда (чтение модели), «Вставить стиль» —
-		// только при непустом буфере и незафиксированном элементе.
+		// «Копировать стиль» — только одиночному элементу (чтение модели), для
+		// группы погашено. «Вставить стиль» доступно и группе (стиль применяется
+		// ко всем выделенным), если буфер не пуст и среди выделенных нет
+		// зафиксированного.
 		menu.AppendMenu(MF_STRING | (groupCtx ? MF_GRAYED : 0),
 			GuTreeCmd_CopyStyle, _T("Копировать стиль"));
-		menu.AppendMenu(MF_STRING | ((!groupCtx && project.HasStyleClipboard() && !locked) ? 0 : MF_GRAYED),
+		menu.AppendMenu(MF_STRING | ((project.HasStyleClipboard() && !anyLocked) ? 0 : MF_GRAYED),
 			GuTreeCmd_PasteStyle, _T("Вставить стиль"));
 		menu.AppendMenu(MF_SEPARATOR);
 		// «Копировать»/«Вырезать» — снимок всего элемента (кроме фиксации и колбэков)
@@ -1903,10 +1905,20 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 	{
 		if (kind != GuProjectTree_Element || elementIndex < 0)
 			return;
+		// Групповой контекст: выделено больше одного элемента и узел под курсором
+		// входит в группу — стиль применяется ко всей группе. Иначе — только к
+		// элементу узла (как одиночная команда).
+		const BOOL groupPaste = (project.GetSelectedElementCount() > 1
+			&& project.IsElementSelected(elementIndex) != FALSE);
 		// Отказ модели (пустой буфер, фиксация) — без обновления панелей.
 		// При успехе стиль применён; дерево не перестраиваем — имя и состав
 		// элементов не изменились, обновление панелей выполняется ниже.
-		if (!project.PasteElementStyle(screenIndex, (size_t)elementIndex))
+		if (groupPaste)
+		{
+			if (!project.PasteElementStyleToSelectedElements())
+				return;
+		}
+		else if (!project.PasteElementStyle(screenIndex, (size_t)elementIndex))
 			return;
 		break;
 	}

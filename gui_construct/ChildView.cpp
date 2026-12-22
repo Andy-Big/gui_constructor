@@ -3550,8 +3550,10 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 	menu.AppendMenu(MF_POPUP, (UINT_PTR)orderMenu.Detach(), _T("Порядок"));
 	menu.AppendMenu(MF_SEPARATOR);
 
-	// 4) «Копировать стиль» / «Вставить стиль». Для группы не работают (погашены).
-	const BOOL canPasteStyle = (!isGroup && project.HasStyleClipboard() && !locked);
+	// 4) «Копировать стиль» / «Вставить стиль». Копирование — только одиночному
+	// элементу; вставка доступна и группе (стиль применяется ко всем выделенным),
+	// если буфер не пуст и в группе нет зафиксированного.
+	const BOOL canPasteStyle = (project.HasStyleClipboard() && !locked);
 	menu.AppendMenu(MF_STRING | (isGroup ? MF_GRAYED : 0),
 		kCanvasElemCmdCopyStyle, _T("Копировать стиль"));
 	menu.AppendMenu(MF_STRING | (canPasteStyle ? 0 : MF_GRAYED),
@@ -3695,11 +3697,11 @@ void CChildView::ShowCanvasElementContextMenu(int elementIndex, const CPoint& cl
 		// Снимок живёт в проекте; модель не меняется, перерисовка не нужна.
 		projectNow.CopyElementStyle(screenIndex, sel);
 	}
-	else if (!isGroup && cmd == kCanvasElemCmdPasteStyle)
+	else if (cmd == kCanvasElemCmdPasteStyle)
 	{
-		// Стиль применяется к элементу под курсором; имя, геометрия, текст,
-		// функции и «Дизайн» остаются прежними (см. GuElementStyle).
-		if (projectNow.PasteElementStyle(screenIndex, sel))
+		// Стиль применяется к выделенному элементу или ко всей выделенной группе;
+		// имя, геометрия, текст, функции и «Дизайн» остаются прежними (см. GuElementStyle).
+		if (projectNow.PasteElementStyleToSelectedElements())
 			changed = TRUE;
 	}
 	else if (!isGroup && cmd == kCanvasElemCmdCopyElement)
@@ -4090,18 +4092,14 @@ void CChildView::OnProjectCopyStyle()
 	project.CopyElementStyle(project.GetActiveScreenIndex(), (size_t)sel);
 }
 
-// «Вставить стиль» в выделенный элемент (Ctrl+Shift+V, контекстные меню холста
-// и дерева). Меняет цвета/шрифт/фон/границу и флаг «Весь элемент», не трогая имя,
-// геометрию, текст, функции, button_id/group_id, childscreen и «Дизайн».
+// «Вставить стиль» в выделенный элемент или группу (Ctrl+Shift+V, контекстные
+// меню холста и дерева). Меняет цвета/шрифт/фон/границу и флаг «Весь элемент»,
+// не трогая имя, геометрию, текст, функции, button_id/group_id, childscreen и
+// «Дизайн»; у группы стиль применяется ко всем выделенным элементам.
 void CChildView::OnProjectPasteStyle()
 {
 	GuProject& project = GuGetProject();
-	if (project.GetSelectedElementCount() != 1)
-		return;
-	const int sel = project.GetSelectedElementIndex();
-	if (sel < 0)
-		return;
-	if (!project.PasteElementStyle(project.GetActiveScreenIndex(), (size_t)sel))
+	if (!project.PasteElementStyleToSelectedElements())
 		return;
 	// Полный кадр и перестройка панели свойств: могли измениться цвета, шрифт,
 	// фон-изображения и граница; имя и геометрия не менялись, дерево не трогаем.
@@ -4238,18 +4236,17 @@ void CChildView::OnUpdateProjectCopyStyle(CCmdUI* pCmdUI)
 	pCmdUI->Enable(canCopy);
 }
 
-// Команда «Вставить стиль»: нужен выделенный незафиксированный элемент и
-// непустой буфер стиля (у зафиксированного правится только группа «Дизайн»).
+// Команда «Вставить стиль»: нужен непустой буфер стиля и выделенные элементы
+// активного экрана без зафиксированных (у зафиксированного правится только
+// группа «Дизайн»); для группы стиль применяется ко всем выделенным.
 void CChildView::OnUpdateProjectPasteStyle(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
-	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	BOOL canPaste = (project.GetSelectedElementCount() == 1
-		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL
-		&& project.HasStyleClipboard());
-	if (canPaste && scr->GetElementDesignLocked((size_t)sel))
-		canPaste = FALSE;
+	const BOOL canPaste = (scr != NULL
+		&& project.GetSelectedElementCount() > 0
+		&& project.HasStyleClipboard()
+		&& !project.HasLockedSelectedElement());
 	pCmdUI->Enable(canPaste);
 }
 

@@ -691,6 +691,40 @@ BOOL GuProject::PasteElementStyle(size_t screenIndex, size_t elementIndex)
 	return TRUE;
 }
 
+// Применить стиль из буфера ко всем выделенным элементам активного экрана.
+// Сначала проверяются все индексы и фиксация: при отказе модель не меняется
+// частично (инвариант групповых команд). Само применение идёт через
+// PasteElementStyle — с проверкой ссылок на ресурсы и SameAs для SetModified.
+BOOL GuProject::PasteElementStyleToSelectedElements()
+{
+	if (!m_styleClipboardValid)
+		return FALSE;
+	if (m_selectionKind != GuSelection_Element || m_selectedElements.empty())
+		return FALSE;
+	GuScreen* scr = GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+
+	// Проверка до любых правок: невалидный индекс или зафиксированный в группе —
+	// отказ целиком (у зафиксированного правится только группа «Дизайн»).
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+	{
+		const size_t idx = (size_t)m_selectedElements[i];
+		if (idx >= scr->GetElementCount())
+			return FALSE;
+		if (scr->GetElementDesignLocked(idx))
+			return FALSE;
+	}
+
+	const size_t screenIndex = m_activeScreenIndex;
+	for (size_t i = 0; i < m_selectedElements.size(); ++i)
+	{
+		if (!PasteElementStyle(screenIndex, (size_t)m_selectedElements[i]))
+			return FALSE;
+	}
+	return TRUE;
+}
+
 // Очистить буфер стиля элемента.
 void GuProject::ClearStyleClipboard()
 {
