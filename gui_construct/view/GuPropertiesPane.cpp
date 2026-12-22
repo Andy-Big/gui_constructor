@@ -2918,8 +2918,10 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 	else
 	{
 		// Rect/Text/Image: левый верхний угол + размер (правая/нижняя границы
-		// производные). У изображения ширина и высота — свойство картинки,
-		// поэтому строки показываются только для чтения (серые, без ввода).
+		// производные). У изображения С КАРТИНКОЙ ширина и высота — свойство
+		// картинки, поэтому строки только для чтения (серые, без ввода).
+		// Изображение без картинки — заглушка произвольного размера: размер
+		// редактируется как у обычного примитива.
 		const GuRect bounds = prim->GetBoundsRect();
 		pGeom->AddSubItem(AddIntProp(_T("X"), (int)prim->x1, PropPrimX));
 		pGeom->AddSubItem(AddIntProp(_T("Y"), (int)prim->y1, PropPrimY));
@@ -2927,7 +2929,7 @@ void CGuPropertiesPane::RebuildPrimitiveGrid(const GuScreen* scr, size_t primiti
 			GU_PROP_STR_WIDTH, bounds.Width() + 1, PropPrimW);
 		CMFCPropertyGridProperty* pHeight = AddIntProp(
 			GU_PROP_STR_HEIGHT, bounds.Height() + 1, PropPrimH);
-		if (prim->kind == GuPrim_Image)
+		if (prim->kind == GuPrim_Image && !GuImageIsNone(prim->imageIndex))
 		{
 			pWidth->AllowEdit(FALSE);
 			pWidth->Enable(FALSE);
@@ -3306,8 +3308,9 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 
 	case PropPrimW:
 	{
-		// Размер изображения задаёт картинка — правка ширины запрещена.
-		if (prim->kind == GuPrim_Image)
+		// Размер изображения с картинкой задаёт картинка — правка ширины запрещена.
+		// У изображения без картинки (заглушка) ширина редактируется как обычная.
+		if (prim->kind == GuPrim_Image && !GuImageIsNone(prim->imageIndex))
 			return FALSE;
 		// Ширина включительно: правая граница = левый край + ширина - 1.
 		const int w = max(1, VariantToInt(var, prim->GetBoundsRect().Width() + 1));
@@ -3317,8 +3320,8 @@ BOOL CGuPropertiesPane::ApplyPrimitivePropertyChange(CMFCPropertyGridProperty* p
 
 	case PropPrimH:
 	{
-		// Размер изображения задаёт картинка — правка высоты запрещена.
-		if (prim->kind == GuPrim_Image)
+		// Размер изображения с картинкой задаёт картинка — правка высоты запрещена.
+		if (prim->kind == GuPrim_Image && !GuImageIsNone(prim->imageIndex))
 			return FALSE;
 		const int h = max(1, VariantToInt(var, prim->GetBoundsRect().Height() + 1));
 		prim->y2 = (INT16)((int)prim->y1 + h - 1);
@@ -3559,5 +3562,10 @@ LRESULT CGuPropertiesPane::OnPropertyChanged(WPARAM /*wParam*/, LPARAM lParam)
 			pFrame->RefreshAfterSelectionChange();
 		}
 	}
+	// Смена картинки примитива-изображения меняет доступность строк «Ширина»/
+	// «Высота» (с картинкой они только для чтения, без картинки — редактируются)
+	// и их значения — перестраиваем панель по текущему выделению.
+	if (changedId == PropPrimImage && GuGetProject().GetSelectionKind() == GuSelection_Primitive)
+		RefreshFromSelection();
 	return 0;
 }

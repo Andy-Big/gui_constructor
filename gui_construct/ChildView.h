@@ -30,6 +30,32 @@ public:
 	// Логические координаты под курсором (FALSE — курсор вне дисплея).
 	BOOL GetCanvasCursor(int& logicalX, int& logicalY) const;
 
+	// --- Активный инструмент холста (панель «Инструменты») ---
+	// «Выделение» — обычный режим холста (выбор/перетаскивание/ручки). Остальные
+	// инструменты рисуют примитивы фона протяжкой и доступны только в слое «Фон»
+	// (в слое «Элементы» кнопки погашены, слой сам не переключается).
+	enum CanvasTool
+	{
+		ToolSelect = 0,		// режим выделения (по умолчанию, активен в обоих слоях)
+		ToolPrimRect,		// рисовать прямоугольник фона
+		ToolPrimCircle,		// рисовать круг фона
+		ToolPrimLine,		// рисовать линию фона
+		ToolPrimText,		// рисовать текстовый регион фона
+		ToolPrimImage,		// рисовать изображение фона (без картинки, заглушка)
+		ToolCount			// число инструментов (не значение)
+	};
+	// Текущий инструмент холста.
+	CanvasTool GetActiveTool() const { return m_activeTool; }
+	// Выбрать инструмент. Инструмент фигуры в слое «Элементы» игнорируется
+	// (слой автоматически не переключается). Активная протяжка отменяется.
+	void SetActiveTool(CanvasTool tool);
+	// Сбросить инструмент на «Выделение» (Esc, смена слоя в дереве).
+	// TRUE — до вызова был активен инструмент фигуры.
+	BOOL CancelActiveTool();
+	// TRUE — активен инструмент рисования фигуры (не «Выделение»).
+	// (CancelActiveTool/SetActiveTool объявлены рядом.)
+	BOOL IsDrawingToolActive() const { return m_activeTool != ToolSelect; }
+
 	// «Копировать» выделенный элемент активного экрана в буфер проекта (Ctrl+C,
 	// «Правка → Копировать»). Нужен главному окну: клавиатура обрабатывается в
 	// CMainFrame::PreTranslateMessage, когда фокус на холсте, а не в полях ввода.
@@ -49,6 +75,35 @@ public:
 	// если курсор над дисплеем холста — центром в логическую точку под курсором,
 	// иначе (курсор вне холста/дисплея) — в центр дисплея. FALSE — не вставлено.
 	BOOL PasteElementAtCursor();
+
+	// «Правка → Копировать/Вырезать/Вставить» по АКТИВНОМУ слою: в слое
+	// «Элементы» работают с элементами (буфер элемента), в слое «Фон» — с
+	// примитивами (буфер примитивов). Обработчики главного меню, панели
+	// «Правка» и Ctrl+X/C/V на холсте вызывают именно эти методы.
+	void CopySelectedObject();
+	BOOL CutSelectedObject();
+	BOOL PasteObjectAtCursor();
+	// Delete на холсте по АКТИВНОМУ слою: в слое «Элементы» — удалить выделенный
+	// элемент (или группу) общим путём OnProjectDeleteElement, в слое «Фон» —
+	// удалить выделенный незафиксированный примитив (OnCanvasDeletePrimitive).
+	// Вызывается из PreTranslateMessage при фокусе строго на холсте (иначе
+	// акселератор VK_DELETE вёл бы только в команду удаления элемента) и из
+	// OnKeyDown как дублирующий путь.
+	void DeleteSelectedObject();
+
+	// Копировать выделенный примитив активного экрана в буфер примитивов.
+	void CopySelectedPrimitive();
+	// Вырезать выделенный незафиксированный примитив: копирует в буфер и удаляет
+	// без подтверждения. FALSE — активный слой не «Фон», примитив не выделен или
+	// зафиксирован.
+	BOOL CutSelectedPrimitive();
+	// Вставить примитив из буфера с центром габарита в логической точке.
+	BOOL PastePrimitiveAt(int logicalX, int logicalY);
+	// Вставить примитив из буфера в центр дисплея.
+	BOOL PastePrimitiveAtCenter();
+	// Вставить примитив из буфера под курсором (как PasteElementAtCursor: над
+	// дисплеем — в точку под курсором, иначе — в центр дисплея).
+	BOOL PastePrimitiveAtCursor();
 
 	// «Заморозить» кадр на время перетаскивания разделителя панелей.
 	// Снимает копию клиента в память; пока заморозка активна, OnPaint выводит
@@ -111,6 +166,26 @@ protected:
 	afx_msg void OnUpdateEditPaste(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateProjectPrevScreen(CCmdUI* pCmdUI);
 	afx_msg void OnUpdateProjectNextScreen(CCmdUI* pCmdUI);
+
+	// --- Команды панели «Инструменты» (диапазон ID_TOOL_*) ---
+	afx_msg void OnToolCommand(UINT nID);
+	afx_msg void OnUpdateToolCommand(CCmdUI* pCmdUI);
+
+	// --- Команды панели «Элементы» ---
+	afx_msg void OnProjectOrderElement(UINT nID);
+	afx_msg void OnUpdateProjectOrderElement(CCmdUI* pCmdUI);
+
+	// --- Команды панели «Фон» ---
+	afx_msg void OnProjectDuplicatePrimitive();
+	afx_msg void OnProjectDeletePrimitive();
+	afx_msg void OnProjectCopyPrimitiveStyle();
+	afx_msg void OnProjectPastePrimitiveStyle();
+	afx_msg void OnProjectOrderPrimitive(UINT nID);
+	afx_msg void OnUpdateProjectDuplicatePrimitive(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateProjectDeletePrimitive(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateProjectCopyPrimitiveStyle(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateProjectPastePrimitiveStyle(CCmdUI* pCmdUI);
+	afx_msg void OnUpdateProjectOrderPrimitive(CCmdUI* pCmdUI);
 	DECLARE_MESSAGE_MAP()
 
 private:
@@ -257,6 +332,68 @@ private:
 	// Delete на холсте в слое «Фон»: удалить выделенный примитив (без диалога,
 	// как Delete элемента; подтверждение есть только в дереве).
 	void OnCanvasDeletePrimitive();
+
+	// --- Инструменты рисования примитивов протяжкой ---
+	// Начать/продолжить/завершить протяжку активным инструментом фигуры.
+	void BeginPrimitiveDraw(const CPoint& clientPt, int logicalX, int logicalY);
+	void UpdatePrimitiveDraw(const CPoint& clientPt);
+	void FinishPrimitiveDraw(const CPoint& clientPt);
+	// Взять текущую точку протяжки в логических координатах (с привязкой к сетке
+	// и клэмпом к дисплею, если привязка включена). Возвращает FALSE, если
+	// инструмент не фигура.
+	BOOL GetDrawPoint(int rawLx, int rawLy, int& snappedX, int& snappedY) const;
+	// Нарисовать пунктирный предпросмотр фигуры в кадре (DrawDesignCanvas).
+	void DrawPrimitiveDrawPreview(CDC& dc) const;
+	// Подтверждение добавления первого примитива в экран с пользовательской
+	// функцией отрисовки (как в контекстном меню дерева). FALSE — пользователь
+	// отказался. Используется всеми путями создания примитивов с холста.
+	BOOL ConfirmAddPrimitiveAllowed() const;
+	// Создать примитив дефолтного размера в логической точке (клик инструментом
+	// без протяжки, «Добавить примитив» контекстного меню фона). FALSE — не слой
+	// «Фон», отказ подтверждения или модель не смогла создать запись.
+	BOOL AddNewPrimitiveAt(GuPrimitiveKind kind, int logicalX, int logicalY);
+
+	// --- Команды порядка/примитивов ---
+	// Действие порядка отрисовки: на шаг назад/вперёд, на задний/передний план.
+	enum OrderAction
+	{
+		OrderBack = 0,	// на шаг назад (раньше в списке, ниже)
+		OrderForward,	// на шаг вперёд (позже в списке, выше)
+		OrderToBack,	// на задний план (в начало списка)
+		OrderToFront	// на передний план (в конец списка)
+	};
+	// Доступность команд порядка для выделенных элементов (с учётом группы).
+	void GetElementOrderAvailability(BOOL& canBack, BOOL& canForward,
+		BOOL& canToBack, BOOL& canToFront) const;
+	// Доступность команд порядка для выделенного примитива.
+	void GetPrimitiveOrderAvailability(BOOL& canBack, BOOL& canForward,
+		BOOL& canToBack, BOOL& canToFront) const;
+	// Выполнить команду порядка для элементов; TRUE — порядок изменился.
+	BOOL PerformElementOrder(OrderAction action);
+	// Выполнить команду порядка для примитива; TRUE — порядок изменился.
+	BOOL PerformPrimitiveOrder(OrderAction action);
+	// Дублировать выделенный примитив (панель «Фон», контекстное меню).
+	void DuplicateSelectedPrimitive();
+	// Удалить выделенный примитив с подтверждением (контекстное меню).
+	void DeleteSelectedPrimitiveWithConfirm();
+
+	// --- Контекстное меню холста в слое «Фон» ---
+	// Меню пустого фона: «Добавить примитив ▸ 5 видов», «Вставить скопированный
+	// примитив», подменю «Сетка» (по аналогии с меню экрана слоя «Элементы»).
+	void ShowCanvasBackgroundContextMenu(const CPoint& clientPt, int logicalX, int logicalY, BOOL inDevice);
+	// Меню примитива (правый клик по примитиву): фиксация, порядок, стиль,
+	// копировать/вырезать, дублировать, удалить — по аналогии с меню элемента.
+	void ShowCanvasPrimitiveContextMenu(int primitiveIndex, const CPoint& clientPt);
+
+	// --- Состояние инструмента и протяжки ---
+	CanvasTool m_activeTool;		// активный инструмент (по умолчанию ToolSelect)
+	BOOL m_drawingPrimitive;		// TRUE — идёт протяжка активным инструментом фигуры
+	BOOL m_drawingDragged;			// TRUE — порог протяжки пройден (не клик)
+	CPoint m_drawStartClient;		// точка нажатия в координатах клиента (порог)
+	int m_drawStartX;				// стартовая точка протяжки, логические px
+	int m_drawStartY;
+	int m_drawCurX;					// текущая точка протяжки, логические px
+	int m_drawCurY;
 
 	int m_zoomPercent;							// текущий масштаб холста, %
 	static const int kZoomMinPercent = 25;		// минимальный масштаб, %

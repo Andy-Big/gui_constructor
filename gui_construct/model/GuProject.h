@@ -272,6 +272,55 @@ public:
 	// на перемещённом объекте.
 	BOOL MovePrimitive(size_t screenIndex, size_t fromIndex, size_t slotIndex);
 
+	// Создать примитив вида kind по протяжке/прямоугольнику (x1, y1)-(x2, y2) в
+	// логических пикселях. Для Line это концы отрезка (направление сохраняется),
+	// для остальных видов — углы габарита (normalize внутри). Круг вписывается
+	// в меньшую сторону габарита (центр — центр габарита). Для Image картинка НЕ
+	// назначается (imageIndex = kGuImageNone): до назначения картинки допустим
+	// произвольный размер (шахматка-заглушка), при назначении размер подгонит
+	// SyncImagePrimitiveGeometry. Привязка к сетке выполняется вызывающим холстом
+	// (точки уже привязаны) — здесь только видовая нормализация
+	// GuPrimitiveValidateAndClamp. Новый примитив становится выделенным, экран —
+	// активным, документ — изменённым. Возвращает индекс или (size_t)-1.
+	size_t InsertPrimitiveFromDragOnScreen(size_t screenIndex, GuPrimitiveKind kind,
+		int x1, int y1, int x2, int y2, size_t insertIndex);
+
+	// --- Буфер примитивов (сессионный, в .guip не пишется) ---
+	// Отдельный от буфера элементов общий на проект буфер «Копировать/Вырезать/
+	// Вставить» для примитивов слоя «Фон». Хранит снимок GuPrimitive целиком
+	// (включая геометрию и imageIndex); при вставке фиксация снимается, ссылка
+	// на IMAGE и шрифт проверяются по таблицам проекта, позиция центрируется в
+	// переданной точке с привязкой к сетке и клэмпом.
+	// Снять копию примитива; FALSE — такого экрана/примитива нет.
+	BOOL CopyPrimitive(size_t screenIndex, size_t primitiveIndex);
+	// Вставить примитив из буфера на экран screenIndex с центром габарита в
+	// (centerLogicalX, centerLogicalY), в конец списка (поверх остальных).
+	// Новый примитив выделяется, экран становится активным, документ — изменённым.
+	// Возвращает индекс или (size_t)-1 (буфер пуст или экрана нет).
+	size_t PastePrimitive(size_t screenIndex, int centerLogicalX, int centerLogicalY);
+	// TRUE — в буфере есть скопированный примитив.
+	BOOL HasPrimitiveClipboard() const { return m_primitiveClipboardValid; }
+	// Очистить буфер примитивов (новый документ, загрузка проекта).
+	void ClearPrimitiveClipboard();
+
+	// --- Буфер стиля примитивов (сессионный, в .guip не пишется) ---
+	// Отдельный от стиля элементов буфер. Копируется только визуальный стиль
+	// вида (GuPrimitiveStyle); переносится только на примитив того же вида.
+	// У вида Image стиля нет — копирование/вставка для него недоступны.
+	// Снять стиль примитива; FALSE — экрана/примитива нет или это Image.
+	BOOL CopyPrimitiveStyle(size_t screenIndex, size_t primitiveIndex);
+	// Применить стиль из буфера к примитиву того же вида; зафиксированный
+	// примитив не меняется, геометрия и текст остаются прежними.
+	// FALSE — буфер пуст, вида нет/он не совпадает, примитив зафиксирован.
+	BOOL PastePrimitiveStyle(size_t screenIndex, size_t primitiveIndex);
+	// TRUE — в буфере есть снятый стиль примитива.
+	BOOL HasPrimitiveStyleClipboard() const { return m_primitiveStyleClipboardValid; }
+	// Снимок стиля примитива в буфере (действителен при HasPrimitiveStyleClipboard).
+	// Нужен панели/меню для проверки совпадения вида с выделенным примитивом.
+	const GuPrimitiveStyle& GetPrimitiveStyleClipboard() const { return m_primitiveStyleClipboard; }
+	// Очистить буфер стиля примитивов (новый документ, загрузка проекта).
+	void ClearPrimitiveStyleClipboard();
+
 	// Текущее выделение: вид + primary-индекс одной парой. Два независимых флага
 	// (элемент / настройки GUI) допускали противоречивое состояние «выделены оба»,
 	// а с появлением примитивов фона флагов стало бы три. Индекс относится
@@ -488,6 +537,10 @@ private:
 	GuElement m_elementClipboard;	// копия элемента для «Вставить» (сессия, не .guip)
 	GuVisualState m_elementClipboardPreviewState;	// «Состояние отображения» скопированного элемента
 	BOOL m_elementClipboardValid;	// TRUE — в буфере есть скопированный элемент
+	GuPrimitive m_primitiveClipboard;	// копия примитива фона для «Вставить» (сессия, не .guip)
+	BOOL m_primitiveClipboardValid;	// TRUE — в буфере есть скопированный примитив
+	GuPrimitiveStyle m_primitiveStyleClipboard;	// снимок стиля примитива для «Вставить стиль»
+	BOOL m_primitiveStyleClipboardValid;	// TRUE — в снимке есть стиль примитива
 };
 
 // Глобальный (на приложение) экземпляр проекта.

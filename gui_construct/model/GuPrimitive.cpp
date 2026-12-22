@@ -56,6 +56,81 @@ GuRect GuPrimitive::GetBoundsRect() const
 	return rc;
 }
 
+// --- Снимок визуального стиля примитива ---
+
+// Конструктор: пустой снимок прямоугольника со стилем заливки и контура 1 px.
+GuPrimitiveStyle::GuPrimitiveStyle()
+	: kind((UINT8)GuPrim_Rect)
+	, style((UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border))
+	, borderWidth(1)
+	, radius(0)
+	, colorFill(0)
+	, colorBorder(0)
+	, font(kGuFontUnset)
+	, alignH(GuAlignH_Left)
+	, alignV(GuAlignV_Top)
+{
+}
+
+// Снять стиль с примитива: копируются только визуальные поля вида, без геометрии,
+// текста надписи, фиксации и ссылки на картинку.
+void GuPrimitiveStyle::CaptureFrom(const GuPrimitive& prim)
+{
+	kind = prim.kind;
+	style = prim.style;
+	borderWidth = prim.borderWidth;
+	radius = prim.radius;
+	colorFill = prim.colorFill;
+	colorBorder = prim.colorBorder;
+	// Шрифт и выравнивание имеют смысл только у текста; у остальных видов
+	// оставляем дефолты, чтобы SameAs не зависел от неиспользуемых полей.
+	if (prim.kind == GuPrim_Text)
+	{
+		font = prim.font;
+		alignH = prim.alignH;
+		alignV = prim.alignV;
+	}
+	else
+	{
+		font = kGuFontUnset;
+		alignH = GuAlignH_Left;
+		alignV = GuAlignV_Top;
+	}
+}
+
+// Применить стиль к примитиву: вид и геометрия не меняются; вызывающий уже
+// проверил совпадение kind и незафиксированность цели.
+void GuPrimitiveStyle::ApplyTo(GuPrimitive& prim) const
+{
+	prim.style = style;
+	prim.borderWidth = borderWidth;
+	prim.radius = radius;
+	prim.colorFill = colorFill;
+	prim.colorBorder = colorBorder;
+	if (kind == GuPrim_Text)
+	{
+		prim.font = font;
+		prim.alignH = alignH;
+		prim.alignV = alignV;
+	}
+}
+
+// TRUE — все переносимые поля совпадают (вид обязан совпадать).
+BOOL GuPrimitiveStyle::SameAs(const GuPrimitiveStyle& other) const
+{
+	if (kind != other.kind || style != other.style
+		|| borderWidth != other.borderWidth || radius != other.radius
+		|| colorFill != other.colorFill || colorBorder != other.colorBorder)
+	{
+		return FALSE;
+	}
+	if (kind == GuPrim_Text)
+	{
+		return font == other.font && alignH == other.alignH && alignV == other.alignV;
+	}
+	return TRUE;
+}
+
 // Подпись вида для дерева/панели свойств; неизвестный вид — нейтральное «(примитив)».
 LPCTSTR GuPrimitiveKindDisplayName(GuPrimitiveKind kind)
 {

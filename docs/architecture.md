@@ -33,7 +33,7 @@
 
 | Класс / файлы | Назначение |
 |---------------|------------|
-| `GuProject` (`GuProject.*`, `GuProject.cpp`) | Корневой документ: размер дисплея, сетка, `TG_CONFIG`, список экранов, активный экран/слой, выделение, буферы элемента и стиля, ресурсы, загрузка/сохранение, операции над экранами/элементами/примитивами |
+| `GuProject` (`GuProject.*`, `GuProject.cpp`) | Корневой документ: размер дисплея, сетка, `TG_CONFIG`, список экранов, активный экран/слой, выделение, буферы элемента/стиля и примитива/стиля примитива, ресурсы, загрузка/сохранение, операции над экранами/элементами/примитивами (включая создание по протяжке `InsertPrimitiveFromDragOnScreen`) |
 | `GuScreen` (`GuScreen.*`) | Экран: имя, стиль (цвета, шрифт, индекс фона), функции, подложка «Дизайн», вектор элементов `m_elements`, параллельный массив «Дизайна» `m_elementDesign[]`, вектор примитивов `m_primitives` |
 | `GuElement` (`GuElement.*`) | Элемент (`TG_BUTTON`-подобная модель): геометрия, текст/область текста, цвета/шрифт/выравнивания/фон, граница, функции, `childscreen`, `button_id`/`group_id`, `repaintonpress`, группа «Дизайн» |
 | `GuPrimitive` (`GuPrimitive.*`) | Примитив фона: 20-байтное ядро + текст/шрифт/выравнивания (v20) + индекс `IMAGE` для вида «Изображение» (v21), `GuPrimitiveValidateAndClamp`, `GetBoundsRect()` |
@@ -64,7 +64,7 @@
 | `GuLcdUiText.*` | Порт `DrawChar`/`DrawText`/`_tgui_DrawStringInRect`, кэш раскладки, измерение области |
 | `GuDesignUnderlayDraw.*` | Подготовка и вывод подложки «Дизайн» (`AlphaBlend`), фонового изображения экрана (`GuDrawScreenBgImage`) |
 | `GuLogicalPixelDraw.*` | Только полупрозрачная (alpha ≈ 30 %) шахматка прозрачности (`GuLogicalFill_TransparencyChecker`) |
-| `CMainFrame` (`MainFrm.*`) | Главное окно, меню, акселераторы, MRU, сохранение/восстановление layout, команды импорта/экспорта, `PreTranslateMessage` |
+| `CMainFrame` (`MainFrm.*`) | Главное окно, меню, акселераторы, MRU, сохранение/восстановление layout (окно и панели инструментов), пять фиксированных панелей `CToolBar` и их раскладка (`LayoutToolBars`), команды импорта/экспорта, `PreTranslateMessage` |
 | `Cgui_constructApp` (`gui_construct.cpp`) | Точка входа, профиль, восстановление layout до `ShowWindow`, запуск/останов журнала |
 | Диалоги (`view/Gu*Dlg.*`) | Выбор цвета, размер сетки, подтверждения удаления (`GuConfirmDeleteScreen/Element`/примитива) |
 
@@ -116,7 +116,10 @@ GuProject
 - **Буферы:** `m_elementClipboard` и `m_styleClipboard` — сессионные, в `.guip`
   не пишутся; сбрасываются в `SetDefaults` (новый документ и загрузка проекта).
   Буфер элемента не копирует «Зафиксирован» и колбэки `funcs.*`; буфер стиля —
-  только визуальные поля и флаг «Весь элемент».
+  только визуальные поля и флаг «Весь элемент». Для слоя «Фон» есть отдельные
+  общие на проект `m_primitiveClipboard` (снимок `GuPrimitive` целиком) и
+  `m_primitiveStyleClipboard` (`GuPrimitiveStyle` — только визуальный стиль вида,
+  переносится только на примитив того же вида; у `Image` стиля нет).
 
 ## Инварианты модели (обязательные)
 
@@ -227,6 +230,9 @@ GuProject
 - `Layout\MainFrame` — бинарная структура `MainFrameLayout` (версия 1: флаги
   maximized, нормальные границы из `GetWindowPlacement`); восстановление до
   `ShowWindow`, сохранение в `OnClose`;
+- `Layout\ToolBarVersion`, `Layout\ToolBarVisibleMask`,
+  `Layout\ToolBarOrder0..4` — видимость и порядок фиксированных панелей
+  инструментов (см. [editor_ui.md](editor_ui.md));
 - `Layout\ResourcePaneHeight`, ширина дерева (в `DesignHostWnd`),
   `Resources\ActiveTab`;
 - MRU последних проектов (`LoadStdProfileSettings(10)`, меню «Файл → Открыть

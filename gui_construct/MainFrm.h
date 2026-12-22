@@ -64,6 +64,11 @@ public:
 	virtual BOOL PreTranslateMessage(MSG* pMsg);
 	virtual BOOL OnCmdMsg(UINT nID, int nCode, void* pExtra, AFX_CMDHANDLERINFO* pHandlerInfo);
 	virtual void ActivateFrame(int nCmdShow = -1);
+	// Пересчёт раскладки: сначала базовый (дочерняя область конструктора), затем
+	// собственная раскладка фиксированных панелей инструментов и сдвиг области
+	// конструктора вниз под них. Штатный RepositionBars панели не расставляет —
+	// они не докингуются (CBRS_ALIGN_* не заданы), поэтому двигаем вручную.
+	virtual void RecalcLayout(BOOL bNotify = TRUE);
 
 public:
 	virtual ~CMainFrame();
@@ -73,7 +78,25 @@ public:
 #endif
 
 protected:
-	CToolBar        m_wndToolBar;		// панель инструментов (IDR_MAINFRAME)
+	// Пять фиксированных панелей инструментов: «Файл», «Правка», «Инструменты»,
+	// «Элементы», «Фон». Каждая — отдельный CToolBar-ребёнок главного окна;
+	// раскладка (перенос на следующую строку при нехватке ширины, видимость и
+	// порядок) выполняется в LayoutToolBars, а не штатным докингом MFC.
+	enum ToolBarPanel
+	{
+		ToolBarFile = 0,	// файловые операции: Новый/Открыть/Сохранить
+		ToolBarEdit,		// правка: Вырезать/Копировать/Вставить
+		ToolBarTools,		// инструменты: Выделение и 5 фигур фона
+		ToolBarElements,	// команды слоя «Элементы»
+		ToolBarBackground,	// команды слоя «Фон»
+		ToolBarPanelCount	// число панелей (не индекс в профиле)
+	};
+	CToolBar        m_wndToolBars[ToolBarPanelCount];	// панели инструментов
+	BOOL            m_toolBarVisible[ToolBarPanelCount];	// TRUE — панель показана
+	int             m_toolBarOrder[ToolBarPanelCount];	// порядок панелей (индексы ToolBarPanel)
+	int             m_toolBarWidth[ToolBarPanelCount];	// естественная ширина панели, px
+	int             m_toolBarHeight[ToolBarPanelCount];	// естественная высота панели, px
+	int             m_toolBarAreaHeight;				// высота области панелей, px
 	CStatusBar      m_wndStatusBar;		// строка состояния с тремя панелями
 	CDesignHostWnd m_wndDesignHost;		// клиентская область конструктора
 
@@ -99,7 +122,25 @@ protected:
 	afx_msg void OnProjectImportFonts();
 	afx_msg void OnAppExit();
 	afx_msg void OnClose();
+	// Показать/скрыть панель инструментов (пункты меню «Вид → Панели инструментов»).
+	afx_msg void OnViewToolBarToggle(UINT nID);
+	afx_msg void OnUpdateViewToolBarToggle(CCmdUI* pCmdUI);
+	// Фон рамки: незанятые панелями участки области панелей заливаются цветом
+	// COLOR_3DFACE (штатный OnEraseBkgnd при активной дочерней области не рисует).
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	DECLARE_MESSAGE_MAP()
+
+private:
+	// Создать одну панель инструментов по ресурсу IDR_TOOLBAR_*; вернуть TRUE при успехе.
+	BOOL CreateToolBarPanel(int panelIndex, UINT resId, UINT idw);
+	// Разложить видимые панели в строки по ширине клиента и сдвинуть область
+	// конструктора вниз под них (перенос последней не поместившейся панели).
+	void LayoutToolBars();
+	// Прочитать/сохранить порядок и видимость панелей в профиле приложения.
+	void LoadToolBarsLayout();
+	void SaveToolBarsLayout();
+	// Индекс панели по команде меню «Вид → Панели инструментов»; -1 — нет.
+	static int ToolBarPanelFromViewCmd(UINT nID);
 
 	// Фильтр диалогов открытия/сохранения для файлов .guip.
 	static LPCTSTR GuipFileFilter();

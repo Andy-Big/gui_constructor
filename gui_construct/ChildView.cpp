@@ -184,7 +184,10 @@ static BOOL GuPrimitiveHitTestPoint(const GuPrimitive& prim, int lx, int ly, int
 // out — массив не менее 4 точек; возвращает число заполненных (0, 2 или 4).
 static int GuPrimitiveHandlePoints(const GuPrimitive& prim, CPoint out[4])
 {
-	if (prim.kind == GuPrim_Image)
+	// Изображение с назначенной картинкой размером не редактируется (размер
+	// равен размеру картинки). Изображение БЕЗ картинки — заглушка произвольного
+	// размера, поэтому у него ручки как у прямоугольника.
+	if (prim.kind == GuPrim_Image && !GuImageIsNone(prim.imageIndex))
 		return 0;
 	if (prim.kind == GuPrim_Line)
 	{
@@ -293,7 +296,15 @@ static int GuSnapValueToGrid(int value, int step)
 
 // Конструктор: стартовый зум 200 %, ничего не тащим, панорама в нуле.
 CChildView::CChildView()
-	: m_zoomPercent(200)
+	: m_activeTool(ToolSelect)
+	, m_drawingPrimitive(FALSE)
+	, m_drawingDragged(FALSE)
+	, m_drawStartClient(0, 0)
+	, m_drawStartX(0)
+	, m_drawStartY(0)
+	, m_drawCurX(0)
+	, m_drawCurY(0)
+	, m_zoomPercent(200)
 	, m_dragMode(DragNone)
 	, m_dragElementIndex(-1)
 	, m_dragResizeCorner(-1)
@@ -373,6 +384,23 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_UPDATE_COMMAND_UI(ID_EDIT_PASTE, &CChildView::OnUpdateEditPaste)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_PREV_SCREEN, &CChildView::OnUpdateProjectPrevScreen)
 	ON_UPDATE_COMMAND_UI(ID_PROJECT_NEXT_SCREEN, &CChildView::OnUpdateProjectNextScreen)
+	// Панель «Инструменты»: Выделение и 5 инструментов рисования примитивов фона.
+	ON_COMMAND_RANGE(ID_TOOL_SELECT, ID_TOOL_PRIM_IMAGE, &CChildView::OnToolCommand)
+	ON_UPDATE_COMMAND_UI_RANGE(ID_TOOL_SELECT, ID_TOOL_PRIM_IMAGE, &CChildView::OnUpdateToolCommand)
+	// Панель «Элементы»: порядок отрисовки.
+	ON_COMMAND_RANGE(ID_PROJECT_ORDER_ELEMENT_BACK, ID_PROJECT_ORDER_ELEMENT_TOFRONT, &CChildView::OnProjectOrderElement)
+	ON_UPDATE_COMMAND_UI_RANGE(ID_PROJECT_ORDER_ELEMENT_BACK, ID_PROJECT_ORDER_ELEMENT_TOFRONT, &CChildView::OnUpdateProjectOrderElement)
+	// Панель «Фон»: дублировать/удалить, стиль, порядок отрисовки примитивов.
+	ON_COMMAND(ID_PROJECT_DUPLICATE_PRIMITIVE, &CChildView::OnProjectDuplicatePrimitive)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_DUPLICATE_PRIMITIVE, &CChildView::OnUpdateProjectDuplicatePrimitive)
+	ON_COMMAND(ID_PROJECT_DELETE_PRIMITIVE, &CChildView::OnProjectDeletePrimitive)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_DELETE_PRIMITIVE, &CChildView::OnUpdateProjectDeletePrimitive)
+	ON_COMMAND(ID_PROJECT_COPY_PRIM_STYLE, &CChildView::OnProjectCopyPrimitiveStyle)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_COPY_PRIM_STYLE, &CChildView::OnUpdateProjectCopyPrimitiveStyle)
+	ON_COMMAND(ID_PROJECT_PASTE_PRIM_STYLE, &CChildView::OnProjectPastePrimitiveStyle)
+	ON_UPDATE_COMMAND_UI(ID_PROJECT_PASTE_PRIM_STYLE, &CChildView::OnUpdateProjectPastePrimitiveStyle)
+	ON_COMMAND_RANGE(ID_PROJECT_ORDER_PRIMITIVE_BACK, ID_PROJECT_ORDER_PRIMITIVE_TOFRONT, &CChildView::OnProjectOrderPrimitive)
+	ON_UPDATE_COMMAND_UI_RANGE(ID_PROJECT_ORDER_PRIMITIVE_BACK, ID_PROJECT_ORDER_PRIMITIVE_TOFRONT, &CChildView::OnUpdateProjectOrderPrimitive)
 END_MESSAGE_MAP()
 
 
@@ -862,6 +890,13 @@ BOOL CChildView::GetCanvasCursor(int& logicalX, int& logicalY) const
 void CChildView::UpdateHoverResizeHandle(CPoint clientPt)
 {
 	int hot = -1;
+	// В режиме рисования фигуры ручки выделенного объекта не «горячие»: клик
+	// создаёт примитив, а не изменяет размер.
+	if (m_activeTool != ToolSelect || m_drawingPrimitive)
+	{
+		m_hoverResizeCorner = -1;
+		return;
+	}
 	if (m_dragMode == DragResizeCorner)
 	{
 		// Тянем ручку — курсор не должен «перескакивать» на форму другой ручки,
@@ -1746,6 +1781,10 @@ void CChildView::DrawDesignCanvas(CDC& dc, DWORD* targetBits, int targetWidth, i
 			DrawPrimitiveSelection(dc, *prim);
 	}
 
+	// Предпросмотр фигуры, которую сейчас тянут инструментом рисования (пунктир
+	// по будущей геометрии). Рисуется поверх всего, до рамки дисплея.
+	DrawPrimitiveDrawPreview(dc);
+
 	// Рамка дисплея — тёмная линия в 2 px.
 	CPen penFrame(PS_SOLID, 2, RGB(40, 40, 40));
 	CPen* pOldPen = dc.SelectObject(&penFrame);
@@ -2556,9 +2595,10 @@ void CChildView::UpdatePrimitiveDrag(const CPoint& clientPt)
 	}
 	else if (m_dragMode == DragResizeCorner)
 	{
-		// Размеры изображения задаёт картинка (read only): resize не применяется,
-		// даже если ручка каким-то образом была нажата.
-		if (next.kind == GuPrim_Image)
+		// Размеры изображения С КАРТИНКОЙ задаёт картинка (read only): resize не
+		// применяется. Без картинки (заглушка) размер меняется как у прямоугольника
+		// (ветка else ниже).
+		if (next.kind == GuPrim_Image && !GuImageIsNone(next.imageIndex))
 			return;
 		if (next.kind == GuPrim_Circle)
 		{
@@ -3021,6 +3061,364 @@ BOOL CChildView::NudgeSelectedPrimitive(int dx, int dy, BOOL snapToGrid)
 	return TRUE;
 }
 
+// --- Инструменты рисования примитивов фона (панель «Инструменты») ---
+
+// Вид примитива, который рисует инструмент; для ToolSelect — прямоугольник
+// (значение не используется, вызывающий проверяет инструмент заранее).
+static GuPrimitiveKind GuToolPrimitiveKind(CChildView::CanvasTool tool)
+{
+	switch (tool)
+	{
+	case CChildView::ToolPrimCircle: return GuPrim_Circle;
+	case CChildView::ToolPrimLine:   return GuPrim_Line;
+	case CChildView::ToolPrimText:   return GuPrim_Text;
+	case CChildView::ToolPrimImage:  return GuPrim_Image;
+	case CChildView::ToolPrimRect:
+	default:                         return GuPrim_Rect;
+	}
+}
+
+// Выбрать инструмент холста. Инструмент фигуры недоступен в слое «Элементы»
+// (слой автоматически не переключается — это делает только дерево); активная
+// протяжка при смене инструмента отменяется без создания примитива.
+void CChildView::SetActiveTool(CanvasTool tool)
+{
+	if (tool < ToolSelect || tool >= ToolCount)
+		return;
+	const GuProject& project = GuGetProject();
+	if (tool != ToolSelect && project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	if (m_activeTool == tool)
+		return;
+	if (m_drawingPrimitive)
+	{
+		m_drawingPrimitive = FALSE;
+		m_drawingDragged = FALSE;
+		if (GetCapture() == this)
+			ReleaseCapture();
+	}
+	m_activeTool = tool;
+	m_hoverResizeCorner = -1;
+	Invalidate(FALSE);
+}
+
+// Сбросить инструмент на «Выделение» (Esc, смена слоя в дереве).
+// Возвращает TRUE, если до вызова был активен инструмент фигуры.
+BOOL CChildView::CancelActiveTool()
+{
+	if (m_activeTool == ToolSelect)
+		return FALSE;
+	if (m_drawingPrimitive)
+	{
+		m_drawingPrimitive = FALSE;
+		m_drawingDragged = FALSE;
+		if (GetCapture() == this)
+			ReleaseCapture();
+	}
+	m_activeTool = ToolSelect;
+	m_hoverResizeCorner = -1;
+	Invalidate(FALSE);
+	return TRUE;
+}
+
+// Точка протяжки в логических координатах: при включённой привязке к сетке —
+// ближайшая линия сетки, затем клэмп в границы дисплея (0..W-1, 0..H-1).
+BOOL CChildView::GetDrawPoint(int rawLx, int rawLy, int& snappedX, int& snappedY) const
+{
+	if (m_activeTool == ToolSelect)
+		return FALSE;
+	const GuProject& project = GuGetProject();
+	const int maxX = max(0, (int)project.GetDisplayWidth() - 1);
+	const int maxY = max(0, (int)project.GetDisplayHeight() - 1);
+	int x = rawLx;
+	int y = rawLy;
+	if (project.IsGridSnapEnabled() && project.GetGridSize() > 1)
+	{
+		const int step = (int)project.GetGridSize();
+		x = GuSnapValueToGrid(x, step);
+		y = GuSnapValueToGrid(y, step);
+	}
+	snappedX = max(0, min(x, maxX));
+	snappedY = max(0, min(y, maxY));
+	return TRUE;
+}
+
+// Начать протяжку активным инструментом в логической точке нажатия.
+void CChildView::BeginPrimitiveDraw(const CPoint& clientPt, int logicalX, int logicalY)
+{
+	if (m_activeTool == ToolSelect
+		|| GuGetProject().GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	m_drawingPrimitive = TRUE;
+	m_drawingDragged = FALSE;
+	m_drawStartClient = clientPt;
+	m_drawStartX = logicalX;
+	m_drawStartY = logicalY;
+	m_drawCurX = logicalX;
+	m_drawCurY = logicalY;
+	m_hoverResizeCorner = -1;
+	SetCapture();
+}
+
+// Обновить текущую точку протяжки; пунктирный предпросмотр появляется после
+// прохождения порога kDragThresholdPx (до этого — обычный клик).
+void CChildView::UpdatePrimitiveDraw(const CPoint& clientPt)
+{
+	if (!m_drawingPrimitive)
+		return;
+	if (!m_drawingDragged)
+	{
+		const int devDx = clientPt.x - m_drawStartClient.x;
+		const int devDy = clientPt.y - m_drawStartClient.y;
+		if (max(abs(devDx), abs(devDy)) < kDragThresholdPx)
+			return;
+		m_drawingDragged = TRUE;
+	}
+	// Текущая точка — без проверки границ дисплея: при клэмпе/привязке она
+	// ограничится GetDrawPoint, но курсор может уйти за край.
+	CRect device;
+	GetDeviceRect(device);
+	m_drawCurX = MulDiv(clientPt.x - device.left, 100, m_zoomPercent);
+	m_drawCurY = MulDiv(clientPt.y - device.top, 100, m_zoomPercent);
+	Invalidate(FALSE);
+}
+
+// Завершить протяжку: клик без движения — примитив дефолтного размера в точке
+// нажатия; протяжка — примитив по геометрии (с привязкой к сетке и клэмпом).
+// Инструмент остаётся активным (можно рисовать следующие).
+void CChildView::FinishPrimitiveDraw(const CPoint& clientPt)
+{
+	if (!m_drawingPrimitive)
+		return;
+	if (GetCapture() == this)
+		ReleaseCapture();
+	const BOOL dragged = m_drawingDragged;
+	const int startX = m_drawStartX;
+	const int startY = m_drawStartY;
+	m_drawingPrimitive = FALSE;
+	m_drawingDragged = FALSE;
+
+	GuProject& project = GuGetProject();
+	if (m_activeTool == ToolSelect || project.GetActiveLayer() != GuCanvasLayer_Background)
+	{
+		Invalidate(FALSE);
+		return;
+	}
+	const GuPrimitiveKind kind = GuToolPrimitiveKind(m_activeTool);
+
+	if (!dragged)
+	{
+		// Клик без протяжки — дефолтный примитив в точке клика (подтверждение
+		// пользовательской отрисовки и обновление UI — внутри AddNewPrimitiveAt).
+		AddNewPrimitiveAt(kind, startX, startY);
+		Invalidate(FALSE);
+		return;
+	}
+
+	if (!ConfirmAddPrimitiveAllowed())
+	{
+		Invalidate(FALSE);
+		return;
+	}
+
+	// Конечная точка — по отпусканию кнопки (последний WM_MOUSEMOVE мог быть раньше).
+	CRect device;
+	GetDeviceRect(device);
+	const int rawCurX = MulDiv(clientPt.x - device.left, 100, m_zoomPercent);
+	const int rawCurY = MulDiv(clientPt.y - device.top, 100, m_zoomPercent);
+	int sx = 0, sy = 0, cx = 0, cy = 0;
+	if (!GetDrawPoint(startX, startY, sx, sy) || !GetDrawPoint(rawCurX, rawCurY, cx, cy))
+	{
+		Invalidate(FALSE);
+		return;
+	}
+
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	const size_t newIndex = project.InsertPrimitiveFromDragOnScreen(
+		screenIndex, kind, sx, sy, cx, cy, (size_t)-1);
+	Invalidate(FALSE);
+	if (newIndex == (size_t)-1)
+		return;
+
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveAdded(screenIndex, newIndex);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+		RefreshDesignStatusBar();
+}
+
+// Подтверждение добавления первого примитива в экран с пользовательской
+// функцией отрисовки (та же проверка и текст, что в контекстном меню дерева:
+// первый примитив заменит пользовательскую _callpaint на декорную).
+BOOL CChildView::ConfirmAddPrimitiveAllowed() const
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+	if (!scr->RequiresGeneratedPaint()
+		&& scr->GetCallPaintKind() == GuScreenFunc_Custom
+		&& !scr->GetCustomCallPaintName().IsEmpty())
+	{
+		CString msg;
+		msg.Format(
+			_T("В экране «%s» задана своя функция отрисовки «%s».\n\n")
+			_T("Примитивы фона печатает декорная функция «%s»: появление\n")
+			_T("первого примитива заменит пользовательскую функцию.\n\n")
+			_T("Добавить примитив?"),
+			(LPCTSTR)scr->GetName(),
+			(LPCTSTR)scr->GetCustomCallPaintName(),
+			(LPCTSTR)scr->MakeDecorPaintName());
+		if (AfxMessageBox(msg, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+// Создать примитив дефолтного размера в логической точке (клик инструментом без
+// протяжки или «Добавить примитив» контекстного меню фона). Для изображения —
+// квадрат kNewPrimitiveSize без картинки (заглушка-шахматка): MakeDefaultPrimitive
+// для Image назначил бы первую картинку и взял её размер, а нам нужен дефолтный
+// размер без картинки до её назначения.
+BOOL CChildView::AddNewPrimitiveAt(GuPrimitiveKind kind, int logicalX, int logicalY)
+{
+	if (GuGetProject().GetActiveLayer() != GuCanvasLayer_Background)
+		return FALSE;
+	if (!ConfirmAddPrimitiveAllowed())
+		return FALSE;
+	GuProject& project = GuGetProject();
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	size_t newIndex = (size_t)-1;
+	if (kind == GuPrim_Image)
+	{
+		const int sz = GuProject::kNewPrimitiveSize;
+		int x1 = logicalX - sz / 2;
+		int y1 = logicalY - sz / 2;
+		// Как у MakeDefaultPrimitive: левый верхний угол квадрата — к сетке.
+		if (project.IsGridSnapEnabled() && project.GetGridSize() > 1)
+		{
+			const int step = (int)project.GetGridSize();
+			x1 = GuSnapValueToGrid(x1, step);
+			y1 = GuSnapValueToGrid(y1, step);
+		}
+		newIndex = project.InsertPrimitiveFromDragOnScreen(screenIndex, kind,
+			x1, y1, x1 + sz - 1, y1 + sz - 1, (size_t)-1);
+	}
+	else
+	{
+		newIndex = project.AddPrimitiveOnActiveScreen(kind, logicalX, logicalY, (size_t)-1);
+	}
+	if (newIndex == (size_t)-1)
+		return FALSE;
+
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveAdded(screenIndex, newIndex);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+		RefreshDesignStatusBar();
+	return TRUE;
+}
+
+// Пунктирный предпросмотр будущей фигуры при протяжке (только после прохождения
+// порога). Геометрия считается теми же правилами, что при создании: старт/финиш
+// через GetDrawPoint (привязка к сетке + клэмп), круг — по меньшей стороне.
+void CChildView::DrawPrimitiveDrawPreview(CDC& dc) const
+{
+	if (!m_drawingPrimitive || !m_drawingDragged || m_activeTool == ToolSelect)
+		return;
+	int sx = 0, sy = 0, cx = 0, cy = 0;
+	if (!GetDrawPoint(m_drawStartX, m_drawStartY, sx, sy)
+		|| !GetDrawPoint(m_drawCurX, m_drawCurY, cx, cy))
+	{
+		return;
+	}
+	const GuPrimitiveKind kind = GuToolPrimitiveKind(m_activeTool);
+
+	CPen pen(PS_DOT, 1, RGB(0, 0, 200));
+	CPen* pOldPen = dc.SelectObject(&pen);
+	CBrush* pNullBrush = CBrush::FromHandle((HBRUSH)GetStockObject(NULL_BRUSH));
+	CBrush* pOldBrush = dc.SelectObject(pNullBrush);
+
+	if (kind == GuPrim_Line)
+	{
+		int dx1 = 0, dy1 = 0, dx2 = 0, dy2 = 0;
+		LogicalToDevicePoint(sx, sy, dx1, dy1);
+		LogicalToDevicePoint(cx, cy, dx2, dy2);
+		dc.MoveTo(dx1, dy1);
+		dc.LineTo(dx2, dy2);
+	}
+	else if (kind == GuPrim_Circle)
+	{
+		// Тот же расчёт, что в GuProject::InsertPrimitiveFromDragOnScreen.
+		const int left = min(sx, cx);
+		const int right = max(sx, cx);
+		const int top = min(sy, cy);
+		const int bottom = max(sy, cy);
+		const int d = min(right - left + 1, bottom - top + 1);
+		int r = (d - 1) / 2;
+		if (r < 1)
+			r = 1;
+		const int ccx = (left + right) / 2;
+		const int ccy = (top + bottom) / 2;
+		GuRect rc((INT16)(ccx - r), (INT16)(ccy - r),
+			(INT16)(ccx + r), (INT16)(ccy + r));
+		CRect dev;
+		LogicalToDevice(rc, dev);
+		dc.Ellipse(&dev);
+	}
+	else
+	{
+		const int left = min(sx, cx);
+		const int right = max(sx, cx);
+		const int top = min(sy, cy);
+		const int bottom = max(sy, cy);
+		GuRect rc((INT16)left, (INT16)top, (INT16)right, (INT16)bottom);
+		CRect dev;
+		LogicalToDevice(rc, dev);
+		dc.Rectangle(&dev);
+	}
+
+	dc.SelectObject(pOldBrush);
+	dc.SelectObject(pOldPen);
+}
+
+// Команды панели «Инструменты»: ID_TOOL_* идут подряд (Select, Rect, Circle,
+// Line, Text, Image) — преобразование в CanvasTool по разности id.
+void CChildView::OnToolCommand(UINT nID)
+{
+	if (nID < ID_TOOL_SELECT || nID > ID_TOOL_PRIM_IMAGE)
+		return;
+	const CanvasTool tool = (CanvasTool)(int)(nID - ID_TOOL_SELECT);
+	SetActiveTool(tool);
+}
+
+// Доступность: «Выделение» активно всегда (в обоих слоях); инструменты фигур
+// только в слое «Фон» (в «Элементах» погашены, слой не переключается).
+void CChildView::OnUpdateToolCommand(CCmdUI* pCmdUI)
+{
+	if (pCmdUI == NULL || pCmdUI->m_nID < ID_TOOL_SELECT || pCmdUI->m_nID > ID_TOOL_PRIM_IMAGE)
+		return;
+	const CanvasTool tool = (CanvasTool)(int)(pCmdUI->m_nID - ID_TOOL_SELECT);
+	const BOOL bg = (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background);
+	if (tool == ToolSelect)
+	{
+		pCmdUI->Enable(TRUE);
+		pCmdUI->SetRadio(m_activeTool == ToolSelect);
+	}
+	else
+	{
+		pCmdUI->Enable(bg);
+		pCmdUI->SetRadio(bg && m_activeTool == tool);
+	}
+}
+
 // Клик левой кнопкой (слой «Элементы»):
 //   1) ручка выделенного элемента → изменение размера;
 //   2) попадание в элемент → выделение и перемещение;
@@ -3034,6 +3432,16 @@ void CChildView::OnLButtonDown(UINT nFlags, CPoint point)
 
 	int lx = 0, ly = 0;
 	const BOOL inDevice = ClientToLogical(point, lx, ly);
+
+	// Активный инструмент рисования фигуры: обычные выделение/перемещение/ручки
+	// не работают, клик/протяжка создаёт примитив фона. Вне дисплея — ничего.
+	if (m_activeTool != ToolSelect)
+	{
+		if (project.GetActiveLayer() == GuCanvasLayer_Background && inDevice)
+			BeginPrimitiveDraw(point, lx, ly);
+		CWnd::OnLButtonDown(nFlags, point);
+		return;
+	}
 
 	// Строгий режим слоя (plan.md §7.3): в слое «Фон» элементы не
 	// участвуют в hit-test — ни выделение, ни ручки resize, зато участвуют
@@ -3231,6 +3639,12 @@ void CChildView::OnLButtonDownBackground(CPoint point, int lx, int ly, BOOL inDe
 // Отпускание левой кнопки завершает активное перетаскивание.
 void CChildView::OnLButtonUp(UINT nFlags, CPoint point)
 {
+	if (m_drawingPrimitive)
+	{
+		FinishPrimitiveDraw(point);
+		CWnd::OnLButtonUp(nFlags, point);
+		return;
+	}
 	if (m_dragMode != DragNone)
 		EndDrag(point);
 	CWnd::OnLButtonUp(nFlags, point);
@@ -3258,10 +3672,26 @@ void CChildView::OnRButtonDown(UINT nFlags, CPoint point)
 	int ly = 0;
 	const BOOL inDevice = ClientToLogical(point, lx, ly);
 
-	// Слой «Фон»: здесь живут примитивы, меню экрана/элемента к ним не относится
-	// (меню фона — следующий шаг).
-	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+	// Во время протяжки инструментом фигуры меню не показываем.
+	if (m_drawingPrimitive)
 		return;
+
+	// Слой «Фон»: меню примитива (правый клик по примитиву) или меню фона
+	// (правый клик мимо) — по аналогии с меню экрана/элемента слоя «Элементы».
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+	{
+		if (inDevice)
+		{
+			const int primHit = HitTestPrimitive(lx, ly);
+			if (primHit >= 0)
+			{
+				ShowCanvasPrimitiveContextMenu(primHit, point);
+				return;
+			}
+		}
+		ShowCanvasBackgroundContextMenu(point, lx, ly, inDevice);
+		return;
+	}
 
 	// Клик по элементу — меню элемента (он же станет выделенным).
 	if (inDevice)
@@ -3816,6 +4246,16 @@ void CChildView::OnMouseMove(UINT nFlags, CPoint point)
 
 	EnableMouseLeaveTracking();
 	UpdateCanvasCursorFromPoint(point);
+	// Протяжка активным инструментом фигуры: геометрия ещё не создаётся, холст
+	// показывает пунктирный предпросмотр (DrawPrimitiveDrawPreview).
+	if (m_drawingPrimitive)
+	{
+		if (nFlags & MK_LBUTTON)
+			UpdatePrimitiveDraw(point);
+		RefreshDesignStatusBar();
+		CWnd::OnMouseMove(nFlags, point);
+		return;
+	}
 	UpdateHoverResizeHandle(point);
 	RefreshDesignStatusBar();
 
@@ -3832,6 +4272,12 @@ BOOL CChildView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
 		if (m_middlePanActive)
 		{
 			::SetCursor(m_hCursorPan);
+			return TRUE;
+		}
+		// Активный инструмент фигуры: курсор-перекрестие (рисование протяжкой).
+		if (m_activeTool != ToolSelect || m_drawingPrimitive)
+		{
+			::SetCursor(::LoadCursor(NULL, IDC_CROSS));
 			return TRUE;
 		}
 		if (m_hoverResizeCorner == kCornerNW || m_hoverResizeCorner == kCornerSE)
@@ -3865,17 +4311,18 @@ void CChildView::OnMouseLeave()
 //   с Shift — на ближайшую линию сетки в сторону стрелки.
 void CChildView::OnKeyDown(UINT nKey, UINT nRepCnt, UINT nFlags)
 {
+	// Esc отключает активный инструмент фигуры (возврат к «Выделению»); если
+	// протяжка не завершена — отменяет её без создания примитива.
+	if (nKey == VK_ESCAPE && m_activeTool != ToolSelect)
+	{
+		CancelActiveTool();
+		return;
+	}
 	if (nKey == VK_DELETE && GetFocus() == this)
 	{
-		// В слое «Фон» Delete удаляет примитив: пункт меню «Удалить элемент»
-		// в этом режиме погашен (элементов нет), но клавиша должна работать так же,
-		// как в дереве.
-		if (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background)
-		{
-			OnCanvasDeletePrimitive();
-			return;
-		}
-		OnProjectDeleteElement();
+		// Удаление по активному слою: в «Элементах» — элемент/группа, в «Фоне» —
+		// выделенный примитив.
+		DeleteSelectedObject();
 		return;
 	}
 
@@ -4231,7 +4678,8 @@ void CChildView::OnUpdateProjectCopyStyle(CCmdUI* pCmdUI)
 	const GuProject& project = GuGetProject();
 	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	const BOOL canCopy = (project.GetSelectedElementCount() == 1
+	const BOOL canCopy = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& project.GetSelectedElementCount() == 1
 		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
 	pCmdUI->Enable(canCopy);
 }
@@ -4243,76 +4691,228 @@ void CChildView::OnUpdateProjectPasteStyle(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
 	const GuScreen* scr = project.GetActiveScreen();
-	const BOOL canPaste = (scr != NULL
+	const BOOL canPaste = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& scr != NULL
 		&& project.GetSelectedElementCount() > 0
 		&& project.HasStyleClipboard()
 		&& !project.HasLockedSelectedElement());
 	pCmdUI->Enable(canPaste);
 }
 
-// Команды главного меню «Правка»:
-//   * «Вырезать» (Ctrl+X) — копирует выделенный элемент в буфер и удаляет его;
-//   * «Копировать» (Ctrl+C) — копирует выделенный элемент в буфер;
-//   * «Вставить» (Ctrl+V) — создаёт элемент из буфера (под курсором на холсте,
-//     иначе в центр дисплея).
-// Пока команды работают только в активном слое «Элементы» и только с элементами:
-// слой «Фон» оперирует примитивами и в будущем получит свои пункты.
+// Команды главного меню/панели «Правка»:
+//   * «Вырезать» (Ctrl+X) — копирует выделенный объект в буфер активного слоя
+//     (элемент в «Элементах», примитив в «Фоне») и удаляет его;
+//   * «Копировать» (Ctrl+C) — копирует выделенный объект в буфер активного слоя;
+//   * «Вставить» (Ctrl+V) — создаёт объект из буфера активного слоя (под курсором
+//     на холсте, иначе в центр дисплея).
 void CChildView::OnEditCut()
 {
-	CutSelectedElement();
+	CutSelectedObject();
 }
 
 void CChildView::OnEditCopy()
 {
-	CopySelectedElement();
+	CopySelectedObject();
 }
 
 void CChildView::OnEditPaste()
 {
-	PasteElementAtCursor();
+	PasteObjectAtCursor();
 }
 
-// Доступность «Правка → Копировать»: активный слой «Элементы» и выделен элемент.
+// Универсальные команды по активному слою (панель «Правка», меню, Ctrl+X/C/V).
+void CChildView::CopySelectedObject()
+{
+	if (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background)
+		CopySelectedPrimitive();
+	else
+		CopySelectedElement();
+}
+
+BOOL CChildView::CutSelectedObject()
+{
+	if (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background)
+		return CutSelectedPrimitive();
+	return CutSelectedElement();
+}
+
+BOOL CChildView::PasteObjectAtCursor()
+{
+	if (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background)
+		return PastePrimitiveAtCursor();
+	return PasteElementAtCursor();
+}
+
+// Delete на холсте по активному слою (см. объявление в ChildView.h).
+void CChildView::DeleteSelectedObject()
+{
+	if (GuGetProject().GetActiveLayer() == GuCanvasLayer_Background)
+	{
+		// Слой «Фон»: выделенный примитив. Зафиксированный не удаляется
+		// (проверка внутри OnCanvasDeletePrimitive), подтверждение не спрашивается
+		// — как у Delete элемента на холсте.
+		OnCanvasDeletePrimitive();
+		return;
+	}
+	OnProjectDeleteElement();
+}
+
+// Копировать выделенный примитив активного экрана в буфер примитивов.
+// Читает модель (можно и зафиксированный); FALSE-результат не нужен — команда
+// доступна только при выделенном примитиве.
+void CChildView::CopySelectedPrimitive()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (sel < 0)
+		return;
+	project.CopyPrimitive(project.GetActiveScreenIndex(), (size_t)sel);
+}
+
+// Вырезать выделенный примитив активного экрана: снимок в буфер и удаление без
+// подтверждения (данные уже в буфере). Зафиксированный примитив не вырезается.
+BOOL CChildView::CutSelectedPrimitive()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return FALSE;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	GuScreen* scr = project.GetActiveScreen();
+	if (sel < 0 || scr == NULL)
+		return FALSE;
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+	if (prim == NULL || prim->IsLocked())
+		return FALSE;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	if (!project.CopyPrimitive(screenIndex, (size_t)sel))
+		return FALSE;
+	if (!project.DeletePrimitive(screenIndex, (size_t)sel))
+		return FALSE;
+
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveRemoved(screenIndex, (size_t)sel);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	return TRUE;
+}
+
+// Вставить примитив из буфера с центром габарита в логической точке.
+BOOL CChildView::PastePrimitiveAt(int logicalX, int logicalY)
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return FALSE;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	const size_t newIndex = project.PastePrimitive(screenIndex, logicalX, logicalY);
+	if (newIndex == (size_t)-1)
+		return FALSE;
+
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveAdded(screenIndex, newIndex);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+		RefreshDesignStatusBar();
+	return TRUE;
+}
+
+// Вставить примитив из буфера в центр дисплея.
+BOOL CChildView::PastePrimitiveAtCenter()
+{
+	const GuProject& project = GuGetProject();
+	return PastePrimitiveAt((int)project.GetDisplayWidth() / 2,
+		(int)project.GetDisplayHeight() / 2);
+}
+
+// Вставить примитив из буфера под курсором (правила как у PasteElementAtCursor).
+BOOL CChildView::PastePrimitiveAtCursor()
+{
+	CPoint cursor;
+	::GetCursorPos(&cursor);
+	ScreenToClient(&cursor);
+	CRect client;
+	GetClientRect(&client);
+	if (client.PtInRect(cursor))
+	{
+		int lx = 0;
+		int ly = 0;
+		if (ClientToLogical(cursor, lx, ly))
+			return PastePrimitiveAt(lx, ly);
+	}
+	return PastePrimitiveAtCenter();
+}
+
+// Доступность «Правка → Копировать» по активному слою.
 void CChildView::OnUpdateEditCopy(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
-	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	const BOOL canCopy = (project.GetActiveLayer() == GuCanvasLayer_Elements
-		&& project.GetSelectedElementCount() == 1
-		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+	BOOL canCopy = FALSE;
+	if (project.GetActiveLayer() == GuCanvasLayer_Background)
+	{
+		const int psel = project.GetSelectedPrimitiveIndex();
+		canCopy = (psel >= 0 && scr != NULL && scr->GetPrimitive((size_t)psel) != NULL);
+	}
+	else
+	{
+		const int sel = project.GetSelectedElementIndex();
+		canCopy = (project.GetSelectedElementCount() == 1
+			&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+	}
 	pCmdUI->Enable(canCopy);
 }
 
-// Доступность «Правка → Вырезать»: то же, что у «Копировать», но зафиксированный
-// элемент не вырезается (как погашен пункт «Вырезать» в контекстном меню элемента).
+// Доступность «Правка → Вырезать» по активному слою: зафиксированный объект не
+// вырезается (для примитива — его флаг, для элемента — «Зафиксирован»).
 void CChildView::OnUpdateEditCut(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
-	const int sel = project.GetSelectedElementIndex();
 	const GuScreen* scr = project.GetActiveScreen();
-	BOOL canCut = (project.GetActiveLayer() == GuCanvasLayer_Elements
-		&& project.GetSelectedElementCount() == 1
-		&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
-	if (canCut && scr->GetElementDesignLocked((size_t)sel))
-		canCut = FALSE;
+	BOOL canCut = FALSE;
+	if (project.GetActiveLayer() == GuCanvasLayer_Background)
+	{
+		const int psel = project.GetSelectedPrimitiveIndex();
+		if (psel >= 0 && scr != NULL)
+		{
+			const GuPrimitive* prim = scr->GetPrimitive((size_t)psel);
+			canCut = (prim != NULL && !prim->IsLocked());
+		}
+	}
+	else
+	{
+		const int sel = project.GetSelectedElementIndex();
+		canCut = (project.GetSelectedElementCount() == 1
+			&& sel >= 0 && scr != NULL && scr->GetElement((size_t)sel) != NULL);
+		if (canCut && scr->GetElementDesignLocked((size_t)sel))
+			canCut = FALSE;
+	}
 	pCmdUI->Enable(canCut);
 }
 
-// Доступность «Правка → Вставить»: активный слой «Элементы» и непустой буфер элемента.
+// Доступность «Правка → Вставить»: непустой буфер активного слоя.
 void CChildView::OnUpdateEditPaste(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
-	const BOOL canPaste = (project.GetActiveLayer() == GuCanvasLayer_Elements
-		&& project.HasElementClipboard());
+	const BOOL canPaste = (project.GetActiveLayer() == GuCanvasLayer_Background)
+		? project.HasPrimitiveClipboard()
+		: project.HasElementClipboard();
 	pCmdUI->Enable(canPaste);
 }
 
-// Пункт меню «Удалить элемент» доступен только при наличии выделения.
+// Пункт «Удалить элемент» доступен только в слое «Элементы» и при выделении.
 void CChildView::OnUpdateProjectDeleteElement(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
-	BOOL canDelete = (project.GetSelectedElementCount() > 0);
+	BOOL canDelete = (project.GetActiveLayer() == GuCanvasLayer_Elements
+		&& project.GetSelectedElementCount() > 0);
 	if (canDelete)
 	{
 		// Группа блокируется любым зафиксированным; одиночный — своим флагом.
@@ -4328,6 +4928,8 @@ void CChildView::OnUpdateProjectDeleteElement(CCmdUI* pCmdUI)
 void CChildView::OnCanvasDeletePrimitive()
 {
 	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
 	const int sel = project.GetSelectedPrimitiveIndex();
 	const GuScreen* scr = project.GetActiveScreen();
 	if (scr == NULL || sel < 0)
@@ -4360,4 +4962,621 @@ void CChildView::OnUpdateProjectNextScreen(CCmdUI* pCmdUI)
 {
 	const GuProject& project = GuGetProject();
 	pCmdUI->Enable(project.GetActiveScreenIndex() + 1 < project.GetScreenCount());
+}
+
+// ============================================================================
+// Команды панелей «Элементы» и «Фон»: порядок отрисовки, примитивы, стиль
+// ============================================================================
+
+// Доступность команд порядка для элементов слоя «Элементы».
+// Для одиночного элемента: «назад/вперёд» — если есть сосед, «на задний/
+// передний план» — если элемент не первый/последний. Для группы пошаговые
+// команды недоступны (как в контекстном меню холста), крайние — по составу:
+// «на задний» погашен, если группа уже внизу списка, «на передний» — если вверху.
+void CChildView::GetElementOrderAvailability(BOOL& canBack, BOOL& canForward,
+	BOOL& canToBack, BOOL& canToFront) const
+{
+	canBack = canForward = canToBack = canToFront = FALSE;
+	const GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return;
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return;
+	const size_t count = scr->GetElementCount();
+	const int selCount = project.GetSelectedElementCount();
+	if (selCount > 1)
+	{
+		const size_t groupCount = (size_t)selCount;
+		BOOL allBottom = TRUE;
+		BOOL allTop = TRUE;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const BOOL isSel = project.IsElementSelected((int)i);
+			if (i < groupCount && !isSel)
+				allBottom = FALSE;
+			if (i >= count - groupCount && !isSel)
+				allTop = FALSE;
+		}
+		canToBack = !allBottom;
+		canToFront = !allTop;
+		return;
+	}
+	const int sel = project.GetSelectedElementIndex();
+	if (sel < 0)
+		return;
+	canBack = (sel > 0);
+	canForward = ((size_t)sel + 1 < count);
+	canToBack = canBack;
+	canToFront = canForward;
+}
+
+// Доступность команд порядка для выделенного примитива слоя «Фон».
+void CChildView::GetPrimitiveOrderAvailability(BOOL& canBack, BOOL& canForward,
+	BOOL& canToBack, BOOL& canToFront) const
+{
+	canBack = canForward = canToBack = canToFront = FALSE;
+	const GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	const GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (scr == NULL || sel < 0)
+		return;
+	const size_t count = scr->GetPrimitiveCount();
+	canBack = (sel > 0);
+	canForward = ((size_t)sel + 1 < count);
+	canToBack = canBack;
+	canToFront = canForward;
+}
+
+// Выполнить команду порядка выделенных элементов. Семантика позиций вставки
+// совпадает с контекстным меню элемента (GuScreen::MoveElementToSlot): «вперёд» —
+// сразу за следующим элементом (slot = sel + 2), «назад» — на место предыдущего
+// (slot = sel - 1), «на передний план» — в конец списка, «на задний» — в начало.
+// Группе доступны только крайние позиции (стабильная перестановка модели).
+BOOL CChildView::PerformElementOrder(OrderAction action)
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Elements)
+		return FALSE;
+	GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL)
+		return FALSE;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	BOOL moved = FALSE;
+	if (project.GetSelectedElementCount() > 1)
+	{
+		if (action == OrderToFront)
+			moved = project.MoveSelectedElementsToFront();
+		else if (action == OrderToBack)
+			moved = project.MoveSelectedElementsToBack();
+	}
+	else
+	{
+		const int sel = project.GetSelectedElementIndex();
+		if (sel < 0)
+			return FALSE;
+		const size_t count = scr->GetElementCount();
+		size_t slot = (size_t)-1;
+		if (action == OrderForward)
+			slot = ((size_t)sel + 1 < count) ? (size_t)sel + 2 : (size_t)-1;
+		else if (action == OrderBack)
+			slot = (sel > 0) ? (size_t)(sel - 1) : (size_t)-1;
+		else if (action == OrderToFront)
+			slot = ((size_t)sel + 1 < count) ? count : (size_t)-1;
+		else
+			slot = (sel > 0) ? 0 : (size_t)-1;
+		if (slot != (size_t)-1)
+			moved = project.MoveElement(screenIndex, (size_t)sel, slot);
+	}
+	if (!moved)
+		return FALSE;
+	// Порядок узлов дерева приводим к модели (команда пришла не из дерева).
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->GetDesignHost().GetProjectTree().OnElementOrderChanged(screenIndex);
+	return TRUE;
+}
+
+// Выполнить команду порядка выделенного примитива. Позиции вставки те же, что
+// у элементов (GuScreen::MovePrimitiveToSlot): порядок вектора = порядок перекрытия.
+BOOL CChildView::PerformPrimitiveOrder(OrderAction action)
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return FALSE;
+	GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (scr == NULL || sel < 0)
+		return FALSE;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	const size_t count = scr->GetPrimitiveCount();
+	size_t slot = (size_t)-1;
+	if (action == OrderForward)
+		slot = ((size_t)sel + 1 < count) ? (size_t)sel + 2 : (size_t)-1;
+	else if (action == OrderBack)
+		slot = (sel > 0) ? (size_t)(sel - 1) : (size_t)-1;
+	else if (action == OrderToFront)
+		slot = ((size_t)sel + 1 < count) ? count : (size_t)-1;
+	else
+		slot = (sel > 0) ? 0 : (size_t)-1;
+	if (slot == (size_t)-1)
+		return FALSE;
+	if (!project.MovePrimitive(screenIndex, (size_t)sel, slot))
+		return FALSE;
+	// Ветка «Фон» в дереве перестраивается по модели.
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->GetDesignHost().GetProjectTree().OnPrimitiveOrderChanged(screenIndex);
+	return TRUE;
+}
+
+// Команды порядка панели «Элементы» (ID_PROJECT_ORDER_ELEMENT_*).
+void CChildView::OnProjectOrderElement(UINT nID)
+{
+	OrderAction action = OrderBack;
+	switch (nID)
+	{
+	case ID_PROJECT_ORDER_ELEMENT_BACK:    action = OrderBack; break;
+	case ID_PROJECT_ORDER_ELEMENT_FWD:     action = OrderForward; break;
+	case ID_PROJECT_ORDER_ELEMENT_TOBACK:  action = OrderToBack; break;
+	case ID_PROJECT_ORDER_ELEMENT_TOFRONT: action = OrderToFront; break;
+	default: return;
+	}
+	if (!PerformElementOrder(action))
+		return;
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+	Invalidate(FALSE);
+}
+
+// Доступность кнопок порядка панели «Элементы».
+void CChildView::OnUpdateProjectOrderElement(CCmdUI* pCmdUI)
+{
+	BOOL canBack = FALSE, canForward = FALSE, canToBack = FALSE, canToFront = FALSE;
+	GetElementOrderAvailability(canBack, canForward, canToBack, canToFront);
+	BOOL can = FALSE;
+	switch (pCmdUI->m_nID)
+	{
+	case ID_PROJECT_ORDER_ELEMENT_BACK:    can = canBack; break;
+	case ID_PROJECT_ORDER_ELEMENT_FWD:     can = canForward; break;
+	case ID_PROJECT_ORDER_ELEMENT_TOBACK:  can = canToBack; break;
+	case ID_PROJECT_ORDER_ELEMENT_TOFRONT: can = canToFront; break;
+	default: break;
+	}
+	pCmdUI->Enable(can);
+}
+
+// Дублировать выделенный примитив (вставляется сразу за исходным, становится
+// выделенным; дерево получает новый узел). Доступно и для зафиксированного:
+// копия фиксацию не наследует (GuProject::DuplicatePrimitive снимает флаг).
+void CChildView::DuplicateSelectedPrimitive()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (sel < 0)
+		return;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	const size_t newIndex = project.DuplicatePrimitive(screenIndex, (size_t)sel);
+	if (newIndex == (size_t)-1)
+		return;
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveAdded(screenIndex, newIndex);
+		pFrame->RefreshAfterSelectionChange();
+	}
+	else
+		RefreshDesignStatusBar();
+}
+
+// Удалить выделенный примитив с подтверждением (контекстное меню холста —
+// по аналогии с «Удалить элемент» в меню элемента).
+void CChildView::DeleteSelectedPrimitiveWithConfirm()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	const GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL || sel < 0)
+		return;
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+	if (prim == NULL || prim->IsLocked())
+		return;
+	if (AfxMessageBox(_T("Удалить примитив?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+		return;
+	const size_t screenIndex = project.GetActiveScreenIndex();
+	if (!project.DeletePrimitive(screenIndex, (size_t)sel))
+		return;
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+	{
+		pFrame->GetDesignHost().NotifyPrimitiveRemoved(screenIndex, (size_t)sel);
+		pFrame->RefreshAfterSelectionChange();
+	}
+}
+
+// Команда «Дублировать» панели «Фон».
+void CChildView::OnProjectDuplicatePrimitive()
+{
+	DuplicateSelectedPrimitive();
+}
+
+void CChildView::OnUpdateProjectDuplicatePrimitive(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	const BOOL can = (project.GetActiveLayer() == GuCanvasLayer_Background
+		&& sel >= 0 && scr != NULL && scr->GetPrimitive((size_t)sel) != NULL);
+	pCmdUI->Enable(can);
+}
+
+// Команда «Удалить» панели «Фон»: без подтверждения, как Delete на холсте и
+// «Проект → Удалить элемент» для элемента (подтверждение — в контекстных меню/дереве).
+void CChildView::OnProjectDeletePrimitive()
+{
+	OnCanvasDeletePrimitive();
+}
+
+void CChildView::OnUpdateProjectDeletePrimitive(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	BOOL can = (project.GetActiveLayer() == GuCanvasLayer_Background
+		&& sel >= 0 && scr != NULL);
+	if (can)
+	{
+		const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+		if (prim == NULL || prim->IsLocked())
+			can = FALSE;
+	}
+	pCmdUI->Enable(can);
+}
+
+// Команда «Копировать стиль» панели «Фон» (у изображения стиля нет).
+void CChildView::OnProjectCopyPrimitiveStyle()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (sel < 0)
+		return;
+	project.CopyPrimitiveStyle(project.GetActiveScreenIndex(), (size_t)sel);
+}
+
+void CChildView::OnUpdateProjectCopyPrimitiveStyle(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	BOOL can = (project.GetActiveLayer() == GuCanvasLayer_Background
+		&& sel >= 0 && scr != NULL);
+	if (can)
+	{
+		const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+		if (prim == NULL || prim->kind == GuPrim_Image)
+			can = FALSE;
+	}
+	pCmdUI->Enable(can);
+}
+
+// Команда «Вставить стиль» панели «Фон»: только примитив того же вида, что в
+// буфере, незафиксированный; у изображения стиля нет.
+void CChildView::OnProjectPastePrimitiveStyle()
+{
+	GuProject& project = GuGetProject();
+	if (project.GetActiveLayer() != GuCanvasLayer_Background)
+		return;
+	const int sel = project.GetSelectedPrimitiveIndex();
+	if (sel < 0)
+		return;
+	if (!project.PastePrimitiveStyle(project.GetActiveScreenIndex(), (size_t)sel))
+		return;
+	Invalidate(FALSE);
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+}
+
+void CChildView::OnUpdateProjectPastePrimitiveStyle(CCmdUI* pCmdUI)
+{
+	const GuProject& project = GuGetProject();
+	const GuScreen* scr = project.GetActiveScreen();
+	const int sel = project.GetSelectedPrimitiveIndex();
+	BOOL can = (project.GetActiveLayer() == GuCanvasLayer_Background
+		&& sel >= 0 && scr != NULL
+		&& project.HasPrimitiveStyleClipboard());
+	if (can)
+	{
+		const GuPrimitive* prim = scr->GetPrimitive((size_t)sel);
+		if (prim == NULL || prim->IsLocked() || prim->kind == GuPrim_Image
+			|| prim->kind != project.GetPrimitiveStyleClipboard().kind)
+			can = FALSE;
+	}
+	pCmdUI->Enable(can);
+}
+
+// Команды порядка панели «Фон» (ID_PROJECT_ORDER_PRIMITIVE_*).
+void CChildView::OnProjectOrderPrimitive(UINT nID)
+{
+	OrderAction action = OrderBack;
+	switch (nID)
+	{
+	case ID_PROJECT_ORDER_PRIMITIVE_BACK:    action = OrderBack; break;
+	case ID_PROJECT_ORDER_PRIMITIVE_FWD:     action = OrderForward; break;
+	case ID_PROJECT_ORDER_PRIMITIVE_TOBACK:  action = OrderToBack; break;
+	case ID_PROJECT_ORDER_PRIMITIVE_TOFRONT: action = OrderToFront; break;
+	default: return;
+	}
+	if (!PerformPrimitiveOrder(action))
+		return;
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->RefreshAfterSelectionChange();
+	Invalidate(FALSE);
+}
+
+void CChildView::OnUpdateProjectOrderPrimitive(CCmdUI* pCmdUI)
+{
+	BOOL canBack = FALSE, canForward = FALSE, canToBack = FALSE, canToFront = FALSE;
+	GetPrimitiveOrderAvailability(canBack, canForward, canToBack, canToFront);
+	BOOL can = FALSE;
+	switch (pCmdUI->m_nID)
+	{
+	case ID_PROJECT_ORDER_PRIMITIVE_BACK:    can = canBack; break;
+	case ID_PROJECT_ORDER_PRIMITIVE_FWD:     can = canForward; break;
+	case ID_PROJECT_ORDER_PRIMITIVE_TOBACK:  can = canToBack; break;
+	case ID_PROJECT_ORDER_PRIMITIVE_TOFRONT: can = canToFront; break;
+	default: break;
+	}
+	pCmdUI->Enable(can);
+}
+
+// ============================================================================
+// Контекстное меню холста в слое «Фон»
+// ============================================================================
+
+// Локальные id меню пустого фона (TPM_RETURNCMD — обработчики WM_COMMAND не нужны).
+static const UINT kCanvasBgCmdAddFirst = 1;		// + GuPrimitiveKind (1..5)
+static const UINT kCanvasBgCmdPaste = 20;		// вставить скопированный примитив
+
+// Меню пустого места в слое «Фон»: «Добавить примитив ▸ 5 видов» (тип ставится
+// в точку правого клика или центр дисплея), «Вставить скопированный примитив» и
+// подменю «Сетка» — команды сетки отправляются в CMainFrame, как у меню экрана.
+void CChildView::ShowCanvasBackgroundContextMenu(const CPoint& clientPt, int logicalX, int logicalY, BOOL inDevice)
+{
+	const GuProject& project = GuGetProject();
+	CMenu menu;
+	if (!menu.CreatePopupMenu())
+		return;
+
+	CMenu addMenu;
+	if (!addMenu.CreatePopupMenu())
+		return;
+	addMenu.AppendMenu(MF_STRING, kCanvasBgCmdAddFirst + (UINT)GuPrim_Rect, _T("Прямоугольник"));
+	addMenu.AppendMenu(MF_STRING, kCanvasBgCmdAddFirst + (UINT)GuPrim_Circle, _T("Круг"));
+	addMenu.AppendMenu(MF_STRING, kCanvasBgCmdAddFirst + (UINT)GuPrim_Line, _T("Линия"));
+	addMenu.AppendMenu(MF_STRING, kCanvasBgCmdAddFirst + (UINT)GuPrim_Text, _T("Текст"));
+	addMenu.AppendMenu(MF_STRING, kCanvasBgCmdAddFirst + (UINT)GuPrim_Image, _T("Изображение"));
+	menu.AppendMenu(MF_POPUP, (UINT_PTR)addMenu.Detach(), _T("Добавить примитив"));
+
+	menu.AppendMenu(MF_STRING | (project.HasPrimitiveClipboard() ? 0 : MF_GRAYED),
+		kCanvasBgCmdPaste, _T("Вставить скопированный примитив"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	// Подменю «Сетка» — то же, что в меню экрана слоя «Элементы».
+	CMenu gridMenu;
+	if (!gridMenu.CreatePopupMenu())
+		return;
+	gridMenu.AppendMenu(MF_STRING | (project.IsGridVisible() ? MF_CHECKED : 0),
+		ID_VIEW_GRID_SHOW, _T("Показать"));
+	gridMenu.AppendMenu(MF_STRING | (project.IsGridSnapEnabled() ? MF_CHECKED : 0),
+		ID_VIEW_GRID_SNAP, _T("Привязка"));
+	CString sizeLabel;
+	sizeLabel.Format(_T("Размер... (%u px)"), project.GetGridSize());
+	gridMenu.AppendMenu(MF_STRING, ID_VIEW_GRID_SIZE, sizeLabel);
+	menu.AppendMenu(MF_POPUP, (UINT_PTR)gridMenu.Detach(), _T("Сетка"));
+
+	CPoint screenPt = clientPt;
+	ClientToScreen(&screenPt);
+	SetForegroundWindow();
+	const UINT cmd = (UINT)menu.TrackPopupMenu(
+		TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+		screenPt.x, screenPt.y, this);
+	menu.DestroyMenu();
+	if (cmd == 0)
+		return;
+
+	if (cmd >= kCanvasBgCmdAddFirst
+		&& cmd < kCanvasBgCmdAddFirst + (UINT)GuPrim_KindCount)
+	{
+		const GuProject& projectNow = GuGetProject();
+		int px = (int)projectNow.GetDisplayWidth() / 2;
+		int py = (int)projectNow.GetDisplayHeight() / 2;
+		if (inDevice)
+		{
+			px = logicalX;
+			py = logicalY;
+		}
+		AddNewPrimitiveAt((GuPrimitiveKind)(int)(cmd - kCanvasBgCmdAddFirst), px, py);
+		return;
+	}
+	if (cmd == kCanvasBgCmdPaste)
+	{
+		const GuProject& projectNow = GuGetProject();
+		int px = (int)projectNow.GetDisplayWidth() / 2;
+		int py = (int)projectNow.GetDisplayHeight() / 2;
+		if (inDevice)
+		{
+			px = logicalX;
+			py = logicalY;
+		}
+		PastePrimitiveAt(px, py);
+		return;
+	}
+	// Команды сетки — через обработчики главного меню (как у меню экрана).
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (pFrame != NULL)
+		pFrame->SendMessage(WM_COMMAND, MAKEWPARAM(cmd, 0), 0);
+}
+
+// Локальные id меню примитива.
+static const UINT kCanvasPrimCmdLocked = 1;		// «Зафиксирован» (флаг примитива)
+static const UINT kCanvasPrimCmdOrderBack = 10;		// на шаг назад
+static const UINT kCanvasPrimCmdOrderForward = 11;	// на шаг вперёд
+static const UINT kCanvasPrimCmdOrderToBack = 12;	// на задний план
+static const UINT kCanvasPrimCmdOrderToFront = 13;	// на передний план
+static const UINT kCanvasPrimCmdCopyStyle = 20;		// копировать стиль
+static const UINT kCanvasPrimCmdPasteStyle = 21;	// вставить стиль
+static const UINT kCanvasPrimCmdCopy = 22;			// копировать в буфер примитивов
+static const UINT kCanvasPrimCmdCut = 23;			// копировать в буфер и удалить
+static const UINT kCanvasPrimCmdDuplicate = 24;		// дублировать
+static const UINT kCanvasPrimCmdDelete = 25;		// удалить (с подтверждением)
+
+// Контекстное меню примитива слоя «Фон» (правый клик по примитиву).
+// Перед показом примитив становится выделенным (команды и панель свойств — к
+// объекту под курсором). Пункты по аналогии с меню элемента: «Зафиксирован»,
+// «Порядок», «Копировать/Вставить стиль» (только для одного вида), «Копировать/
+// Вырезать», «Дублировать примитив», «Удалить примитив».
+void CChildView::ShowCanvasPrimitiveContextMenu(int primitiveIndex, const CPoint& clientPt)
+{
+	GuProject& project = GuGetProject();
+	GuScreen* scr = project.GetActiveScreen();
+	if (scr == NULL || primitiveIndex < 0
+		|| scr->GetPrimitive((size_t)primitiveIndex) == NULL)
+	{
+		return;
+	}
+	if (project.GetSelectedPrimitiveIndex() != primitiveIndex)
+	{
+		project.SelectPrimitive(primitiveIndex);
+		CMainFrame* pFrameSel = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+		if (pFrameSel != NULL)
+			pFrameSel->RefreshAfterSelectionChange();
+		scr = project.GetActiveScreen();
+		if (scr == NULL)
+			return;
+	}
+
+	const GuPrimitive* prim = scr->GetPrimitive((size_t)primitiveIndex);
+	if (prim == NULL)
+		return;
+	const BOOL locked = prim->IsLocked();
+	const BOOL isImage = (prim->kind == GuPrim_Image);
+
+	BOOL canBack = FALSE, canForward = FALSE, canToBack = FALSE, canToFront = FALSE;
+	GetPrimitiveOrderAvailability(canBack, canForward, canToBack, canToFront);
+	const BOOL canPasteStyle = (!locked && !isImage
+		&& project.HasPrimitiveStyleClipboard()
+		&& project.GetPrimitiveStyleClipboard().kind == prim->kind);
+
+	CMenu menu;
+	if (!menu.CreatePopupMenu())
+		return;
+
+	// «Зафиксирован» — тот же флаг, что «Примитив → Зафиксирован» в свойствах.
+	menu.AppendMenu(MF_STRING | (locked ? MF_CHECKED : 0),
+		kCanvasPrimCmdLocked, _T("Зафиксирован"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	CMenu orderMenu;
+	if (!orderMenu.CreatePopupMenu())
+		return;
+	orderMenu.AppendMenu(MF_STRING | (canForward ? 0 : MF_GRAYED),
+		kCanvasPrimCmdOrderForward, _T("На шаг вперёд"));
+	orderMenu.AppendMenu(MF_STRING | (canBack ? 0 : MF_GRAYED),
+		kCanvasPrimCmdOrderBack, _T("На шаг назад"));
+	orderMenu.AppendMenu(MF_STRING | (canToFront ? 0 : MF_GRAYED),
+		kCanvasPrimCmdOrderToFront, _T("На передний план"));
+	orderMenu.AppendMenu(MF_STRING | (canToBack ? 0 : MF_GRAYED),
+		kCanvasPrimCmdOrderToBack, _T("На задний план"));
+	menu.AppendMenu(MF_POPUP, (UINT_PTR)orderMenu.Detach(), _T("Порядок"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	menu.AppendMenu(MF_STRING | (isImage ? MF_GRAYED : 0),
+		kCanvasPrimCmdCopyStyle, _T("Копировать стиль"));
+	menu.AppendMenu(MF_STRING | (canPasteStyle ? 0 : MF_GRAYED),
+		kCanvasPrimCmdPasteStyle, _T("Вставить стиль"));
+	menu.AppendMenu(MF_SEPARATOR);
+
+	menu.AppendMenu(MF_STRING, kCanvasPrimCmdCopy, _T("Копировать"));
+	menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+		kCanvasPrimCmdCut, _T("Вырезать"));
+	menu.AppendMenu(MF_SEPARATOR);
+	menu.AppendMenu(MF_STRING, kCanvasPrimCmdDuplicate, _T("Дублировать примитив"));
+	menu.AppendMenu(MF_STRING | (locked ? MF_GRAYED : 0),
+		kCanvasPrimCmdDelete, _T("Удалить примитив"));
+
+	CPoint screenPt = clientPt;
+	ClientToScreen(&screenPt);
+	SetForegroundWindow();
+	const UINT cmd = (UINT)menu.TrackPopupMenu(
+		TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+		screenPt.x, screenPt.y, this);
+	menu.DestroyMenu();
+	if (cmd == 0)
+		return;
+
+	if (cmd == kCanvasPrimCmdCut)
+	{
+		CutSelectedPrimitive();
+		return;
+	}
+	if (cmd == kCanvasPrimCmdDuplicate)
+	{
+		DuplicateSelectedPrimitive();
+		return;
+	}
+	if (cmd == kCanvasPrimCmdDelete)
+	{
+		DeleteSelectedPrimitiveWithConfirm();
+		return;
+	}
+
+	// Остальные команды — по свежему состоянию модели (как в меню элемента).
+	GuProject& projectNow = GuGetProject();
+	GuScreen* scrNow = projectNow.GetActiveScreen();
+	const int sel = projectNow.GetSelectedPrimitiveIndex();
+	if (scrNow == NULL || sel < 0 || scrNow->GetPrimitive((size_t)sel) == NULL)
+		return;
+	const size_t screenIndex = projectNow.GetActiveScreenIndex();
+	BOOL changed = FALSE;
+	if (cmd == kCanvasPrimCmdLocked)
+	{
+		GuPrimitive* primNow = scrNow->GetPrimitive((size_t)sel);
+		primNow->flags ^= kGuPrimitiveFlagLocked;
+		projectNow.SetModified(TRUE);
+		changed = TRUE;
+	}
+	else if (cmd == kCanvasPrimCmdOrderBack)
+		changed = PerformPrimitiveOrder(OrderBack);
+	else if (cmd == kCanvasPrimCmdOrderForward)
+		changed = PerformPrimitiveOrder(OrderForward);
+	else if (cmd == kCanvasPrimCmdOrderToBack)
+		changed = PerformPrimitiveOrder(OrderToBack);
+	else if (cmd == kCanvasPrimCmdOrderToFront)
+		changed = PerformPrimitiveOrder(OrderToFront);
+	else if (cmd == kCanvasPrimCmdCopyStyle)
+		projectNow.CopyPrimitiveStyle(screenIndex, (size_t)sel);
+	else if (cmd == kCanvasPrimCmdPasteStyle)
+		changed = projectNow.PastePrimitiveStyle(screenIndex, (size_t)sel);
+	else if (cmd == kCanvasPrimCmdCopy)
+		projectNow.CopyPrimitive(screenIndex, (size_t)sel);
+
+	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
+	if (changed && pFrame != NULL)
+	{
+		Invalidate(FALSE);
+		pFrame->RefreshAfterSelectionChange();
+	}
 }

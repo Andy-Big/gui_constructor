@@ -64,6 +64,8 @@ void GuProject::SetDefaults()
 	// не применялись к новому.
 	ClearStyleClipboard();
 	ClearElementClipboard();
+	ClearPrimitiveClipboard();
+	ClearPrimitiveStyleClipboard();
 	m_tguiConfig.ApplyFirmwareDefaults();
 	EnsureDefaultScreen();
 }
@@ -1500,6 +1502,273 @@ BOOL GuProject::MovePrimitive(size_t screenIndex, size_t fromIndex, size_t slotI
 
 	SetModified(TRUE);
 	return TRUE;
+}
+
+// Создать примитив по протяжке/прямоугольнику (x1, y1)-(x2, y2) в логических px.
+// Подробности контракта — в объявлении GuProject.h. Кратко: видовая геометрия,
+// дефолтные цвета/параметры из TG_CONFIG (как у нового примитива), для Image
+// картинка НЕ назначается (заглушка-шахматка произвольного размера), затем
+// общая нормализация GuPrimitiveValidateAndClamp.
+size_t GuProject::InsertPrimitiveFromDragOnScreen(size_t screenIndex, GuPrimitiveKind kind,
+	int x1, int y1, int x2, int y2, size_t insertIndex)
+{
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return (size_t)-1;
+	if (kind >= GuPrim_KindCount)
+		return (size_t)-1;
+
+	GuPrimitive prim;
+	prim.kind = (UINT8)kind;
+	// Вид по умолчанию — как у MakeDefaultPrimitive: линия только контур, текст
+	// и изображение — только заливка (у изображения стиль Fill сохраняет общее
+	// правило style != 0, поля контура обнулит валидация), фигуры — заливка+контур.
+	if (kind == GuPrim_Line)
+		prim.style = (UINT8)GuPrimStyle_Border;
+	else if (kind == GuPrim_Text || kind == GuPrim_Image)
+		prim.style = (UINT8)GuPrimStyle_Fill;
+	else
+		prim.style = (UINT8)(GuPrimStyle_Fill | GuPrimStyle_Border);
+	prim.flags = 0;
+	prim.reserved = 0;
+	prim.borderWidth = 1;
+	prim.radius = 0;
+	prim.imageIndex = kGuImageNone;
+	ApplyTguiConfigToPrimitive(prim);
+
+	// Нормализованный габарит протяжки (включительные границы).
+	const int left = min(x1, x2);
+	const int right = max(x1, x2);
+	const int top = min(y1, y2);
+	const int bottom = max(y1, y2);
+
+	switch (kind)
+	{
+	case GuPrim_Line:
+		// Концы сохраняют направление протяжки (старт → финиш).
+		prim.x1 = (INT16)x1;
+		prim.y1 = (INT16)y1;
+		prim.x2 = (INT16)x2;
+		prim.y2 = (INT16)y2;
+		break;
+	case GuPrim_Circle:
+	{
+		// Круг по меньшей стороне габарита: диаметр 2r+1 не больше меньшей
+		// стороны (r = (d-1)/2), центр — центр натянутого прямоугольника.
+		const int w = right - left + 1;
+		const int h = bottom - top + 1;
+		const int d = min(w, h);
+		int r = (d - 1) / 2;
+		if (r < 1)
+			r = 1;
+		prim.radius = (UINT16)r;
+		prim.x1 = (INT16)((left + right) / 2);
+		prim.y1 = (INT16)((top + bottom) / 2);
+		prim.x2 = 0;
+		prim.y2 = 0;
+		break;
+	}
+	case GuPrim_Text:
+		// Текст: регион протяжки, дефолтная надпись и выравнивание (как у нового).
+		prim.x1 = (INT16)left;
+		prim.y1 = (INT16)top;
+		prim.x2 = (INT16)right;
+		prim.y2 = (INT16)bottom;
+		prim.text = _T("Текст");
+		prim.alignH = GuAlignH_Left;
+		prim.alignV = GuAlignV_Top;
+		prim.borderWidth = 0;
+		break;
+	case GuPrim_Image:
+		// Изображение без картинки: произвольный размер протяжки, imageIndex не
+		// задан (заглушка-шахматка до назначения картинки).
+		prim.x1 = (INT16)left;
+		prim.y1 = (INT16)top;
+		prim.x2 = (INT16)right;
+		prim.y2 = (INT16)bottom;
+		prim.borderWidth = 0;
+		prim.imageIndex = kGuImageNone;
+		break;
+	default:
+		// Прямоугольник: углы протяжки как есть (radius = 0 — прямые углы).
+		prim.x1 = (INT16)left;
+		prim.y1 = (INT16)top;
+		prim.x2 = (INT16)right;
+		prim.y2 = (INT16)bottom;
+		break;
+	}
+
+	// Непригодную запись (например, круг не помещается на дисплее) не создаём.
+	if (!GuPrimitiveValidateAndClamp(prim, m_displayWidth, m_displayHeight))
+		return (size_t)-1;
+
+	const size_t index = scr->InsertPrimitiveAt(insertIndex, prim);
+	m_activeScreenIndex = screenIndex;
+	m_selectionKind = GuSelection_Primitive;
+	m_selectionIndex = (int)index;
+	m_selectedElements.clear();
+	SetModified(TRUE);
+	return index;
+}
+
+// Снять копию примитива primitiveIndex экрана screenIndex в буфер «Копировать».
+// Копируется снимок целиком (геометрия, стиль, текст, imageIndex); фиксация при
+// вставке снимается. Копировать можно и зафиксированный примитив — чтение модель
+// не меняет. FALSE — такого экрана/примитива нет.
+BOOL GuProject::CopyPrimitive(size_t screenIndex, size_t primitiveIndex)
+{
+	const GuScreen* scr = GetScreen(screenIndex);
+	const GuPrimitive* prim = (scr != NULL) ? scr->GetPrimitive(primitiveIndex) : NULL;
+	if (prim == NULL)
+		return FALSE;
+	m_primitiveClipboard = *prim;
+	m_primitiveClipboardValid = TRUE;
+	return TRUE;
+}
+
+// Вставить примитив из буфера на экран screenIndex с центром габарита в
+// (centerLogicalX, centerLogicalY). Снимок не портится (работаем с локальной
+// копией), фиксация снимается, битые ссылки на IMAGE/шрифт обнуляются, позиция
+// привязывается к сетке (если включена) и клэмпится в дисплей.
+size_t GuProject::PastePrimitive(size_t screenIndex, int centerLogicalX, int centerLogicalY)
+{
+	if (!m_primitiveClipboardValid)
+		return (size_t)-1;
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return (size_t)-1;
+
+	GuPrimitive prim = m_primitiveClipboard;
+	// Новый объект не должен наследовать фиксацию исходника.
+	prim.flags &= (UINT8)~kGuPrimitiveFlagLocked;
+	// Ссылка на IMAGE могла стать битой после удаления ресурса/загрузки другого
+	// проекта: обнуляем (инвариант ссылок-ресурсов). Для не-Image поле не нужно.
+	if (prim.kind == GuPrim_Image)
+	{
+		if (!GuImageIsNone(prim.imageIndex)
+			&& (size_t)prim.imageIndex >= m_resources.GetImageCount())
+			prim.imageIndex = kGuImageNone;
+	}
+	else
+		prim.imageIndex = kGuImageNone;
+	// Шрифт текста проверяем по таблице проекта (как у вставляемого элемента).
+	if (prim.kind == GuPrim_Text && !GuFontIsUnset(prim.font)
+		&& (size_t)prim.font >= m_resources.GetFontCount())
+		prim.font = kGuFontUnset;
+
+	// Новый левый верхний угол: центр габарита в переданной точке.
+	const GuRect bounds = prim.GetBoundsRect();
+	const int w = (int)bounds.Width() + 1;
+	const int h = (int)bounds.Height() + 1;
+	GuRect target;
+	target.left = (INT16)(centerLogicalX - w / 2);
+	target.top = (INT16)(centerLogicalY - h / 2);
+	target.right = (INT16)((int)target.left + w - 1);
+	target.bottom = (INT16)((int)target.top + h - 1);
+	if (m_gridSnapEnabled && m_gridSize > 1)
+		GuRectSnapMove(target, (int)m_gridSize);
+	GuRectClampToDisplay(target, m_displayWidth, m_displayHeight);
+
+	const int shiftX = (int)target.left - (int)bounds.left;
+	const int shiftY = (int)target.top - (int)bounds.top;
+	if (prim.kind == GuPrim_Circle)
+	{
+		// У круга двигается центр; x2/y2 в модели не используются.
+		prim.x1 = (INT16)((int)prim.x1 + shiftX);
+		prim.y1 = (INT16)((int)prim.y1 + shiftY);
+		prim.x2 = 0;
+		prim.y2 = 0;
+	}
+	else
+	{
+		// Rect/Text/Image — углы габарита; Line — оба конца.
+		prim.x1 = (INT16)((int)prim.x1 + shiftX);
+		prim.y1 = (INT16)((int)prim.y1 + shiftY);
+		prim.x2 = (INT16)((int)prim.x2 + shiftX);
+		prim.y2 = (INT16)((int)prim.y2 + shiftY);
+	}
+
+	// Видовая нормализация; запись, которую нельзя исправить, не вставляем.
+	if (!GuPrimitiveValidateAndClamp(prim, m_displayWidth, m_displayHeight))
+		return (size_t)-1;
+
+	const size_t index = scr->InsertPrimitiveAt(scr->GetPrimitiveCount(), prim);
+	m_activeScreenIndex = screenIndex;
+	m_selectionKind = GuSelection_Primitive;
+	m_selectionIndex = (int)index;
+	m_selectedElements.clear();
+	SetModified(TRUE);
+	return index;
+}
+
+// Очистить буфер примитивов.
+void GuProject::ClearPrimitiveClipboard()
+{
+	m_primitiveClipboard = GuPrimitive();
+	m_primitiveClipboardValid = FALSE;
+}
+
+// Снять визуальный стиль примитива в буфер «Копировать стиль». У изображения
+// стиля нет (его вид целиком определяется картинкой) — FALSE.
+BOOL GuProject::CopyPrimitiveStyle(size_t screenIndex, size_t primitiveIndex)
+{
+	const GuScreen* scr = GetScreen(screenIndex);
+	const GuPrimitive* prim = (scr != NULL) ? scr->GetPrimitive(primitiveIndex) : NULL;
+	if (prim == NULL || prim->kind == GuPrim_Image)
+		return FALSE;
+	m_primitiveStyleClipboard.CaptureFrom(*prim);
+	m_primitiveStyleClipboardValid = TRUE;
+	return TRUE;
+}
+
+// Применить стиль из буфера к примитиву того же вида. Геометрия, текст и
+// фиксация не меняются; ссылка на шрифт могла устареть — проверяется по таблице.
+// Документ помечается изменённым только при реальном изменении стиля.
+BOOL GuProject::PastePrimitiveStyle(size_t screenIndex, size_t primitiveIndex)
+{
+	if (!m_primitiveStyleClipboardValid)
+		return FALSE;
+	GuScreen* scr = GetScreen(screenIndex);
+	if (scr == NULL)
+		return FALSE;
+	GuPrimitive* prim = scr->GetPrimitive(primitiveIndex);
+	if (prim == NULL || prim->IsLocked())
+		return FALSE;
+	// Стиль переносится только между примитивами одного вида; у Image стиля нет.
+	if (prim->kind == GuPrim_Image
+		|| prim->kind != m_primitiveStyleClipboard.kind)
+		return FALSE;
+
+	// Копия снимка: шрифт из буфера может быть удалён после копирования.
+	GuPrimitiveStyle style = m_primitiveStyleClipboard;
+	if (style.kind == GuPrim_Text && !GuFontIsUnset(style.font)
+		&& (size_t)style.font >= m_resources.GetFontCount())
+		style.font = kGuFontUnset;
+
+	// Применяем к локальной копии и нормализуем: скругление/толщина из стиля
+	// большого примитива могут не поместиться в маленький — валидация подрежет.
+	GuPrimitive next = *prim;
+	style.ApplyTo(next);
+	if (!GuPrimitiveValidateAndClamp(next, m_displayWidth, m_displayHeight))
+		return FALSE;
+
+	GuPrimitiveStyle before;
+	before.CaptureFrom(*prim);
+	GuPrimitiveStyle after;
+	after.CaptureFrom(next);
+	if (before.SameAs(after))
+		return TRUE;	// стиль уже такой — документ не меняем
+
+	*prim = next;
+	SetModified(TRUE);
+	return TRUE;
+}
+
+// Очистить буфер стиля примитивов.
+void GuProject::ClearPrimitiveStyleClipboard()
+{
+	m_primitiveStyleClipboard = GuPrimitiveStyle();
+	m_primitiveStyleClipboardValid = FALSE;
 }
 
 // Выделить элемент активного экрана; недопустимый индекс трактуется как «нет выделения».

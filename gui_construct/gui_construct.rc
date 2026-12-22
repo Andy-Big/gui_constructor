@@ -75,20 +75,63 @@ IDR_MAINFRAME           ICON                    "res\\gui_construct.ico"
 // Bitmap
 //
 
-IDR_MAINFRAME           BITMAP                  "res\\Toolbar.bmp"
+IDR_TOOLBAR_FILE        BITMAP                  "res\\ToolbarFile.bmp"
+IDR_TOOLBAR_EDIT        BITMAP                  "res\\ToolbarEdit.bmp"
+IDR_TOOLBAR_TOOLS       BITMAP                  "res\\ToolbarTools.bmp"
+IDR_TOOLBAR_ELEMENTS    BITMAP                  "res\\ToolbarElements.bmp"
+IDR_TOOLBAR_BACKGROUND  BITMAP                  "res\\ToolbarBackground.bmp"
 
 /////////////////////////////////////////////////////////////////////////////
 //
 // Toolbar
 //
 
-IDR_MAINFRAME TOOLBAR 16, 15
+IDR_TOOLBAR_FILE TOOLBAR 16, 15
+BEGIN
+    BUTTON      ID_FILE_NEW
+    BUTTON      ID_FILE_OPEN
+    BUTTON      ID_FILE_SAVE
+END
+
+IDR_TOOLBAR_EDIT TOOLBAR 16, 15
 BEGIN
     BUTTON      ID_EDIT_CUT
     BUTTON      ID_EDIT_COPY
     BUTTON      ID_EDIT_PASTE
-    SEPARATOR
-    BUTTON      ID_APP_ABOUT
+END
+
+IDR_TOOLBAR_TOOLS TOOLBAR 16, 15
+BEGIN
+    BUTTON      ID_TOOL_SELECT
+    BUTTON      ID_TOOL_PRIM_RECT
+    BUTTON      ID_TOOL_PRIM_CIRCLE
+    BUTTON      ID_TOOL_PRIM_LINE
+    BUTTON      ID_TOOL_PRIM_TEXT
+    BUTTON      ID_TOOL_PRIM_IMAGE
+END
+
+IDR_TOOLBAR_ELEMENTS TOOLBAR 16, 15
+BEGIN
+    BUTTON      ID_PROJECT_ADD_ELEMENT
+    BUTTON      ID_PROJECT_DELETE_ELEMENT
+    BUTTON      ID_PROJECT_COPY_STYLE
+    BUTTON      ID_PROJECT_PASTE_STYLE
+    BUTTON      ID_PROJECT_ORDER_ELEMENT_BACK
+    BUTTON      ID_PROJECT_ORDER_ELEMENT_FWD
+    BUTTON      ID_PROJECT_ORDER_ELEMENT_TOBACK
+    BUTTON      ID_PROJECT_ORDER_ELEMENT_TOFRONT
+END
+
+IDR_TOOLBAR_BACKGROUND TOOLBAR 16, 15
+BEGIN
+    BUTTON      ID_PROJECT_DUPLICATE_PRIMITIVE
+    BUTTON      ID_PROJECT_DELETE_PRIMITIVE
+    BUTTON      ID_PROJECT_COPY_PRIM_STYLE
+    BUTTON      ID_PROJECT_PASTE_PRIM_STYLE
+    BUTTON      ID_PROJECT_ORDER_PRIMITIVE_BACK
+    BUTTON      ID_PROJECT_ORDER_PRIMITIVE_FWD
+    BUTTON      ID_PROJECT_ORDER_PRIMITIVE_TOBACK
+    BUTTON      ID_PROJECT_ORDER_PRIMITIVE_TOFRONT
 END
 
 
@@ -141,7 +184,14 @@ BEGIN
     END
     POPUP "&Вид"
     BEGIN
-        MENUITEM "&Панель инструментов",        ID_VIEW_TOOLBAR
+        POPUP "&Панели инструментов"
+        BEGIN
+            MENUITEM "&Файл",                       ID_VIEW_TOOLBAR_FILE
+            MENUITEM "&Правка",                     ID_VIEW_TOOLBAR_EDIT
+            MENUITEM "&Инструменты",                ID_VIEW_TOOLBAR_TOOLS
+            MENUITEM "&Элементы",                   ID_VIEW_TOOLBAR_ELEMENTS
+            MENUITEM "&Фон",                        ID_VIEW_TOOLBAR_BACKGROUND
+        END
         MENUITEM "&Строка состояния",           ID_VIEW_STATUS_BAR
         MENUITEM SEPARATOR
         POPUP "&Сетка"
@@ -354,6 +404,46 @@ STRINGTABLE
 BEGIN
     ID_VIEW_TOOLBAR         "Отображение или скрытие панели инструментов\nПанель инструментов"
     ID_VIEW_STATUS_BAR      "Показать или скрыть строку состояния\n Переключение строки состояния"
+END
+
+STRINGTABLE
+BEGIN
+    ID_FILE_NEW             "Создать новый проект\nНовый проект"
+    ID_FILE_OPEN            "Открыть файл проекта\nОткрыть проект"
+    ID_FILE_SAVE            "Сохранить проект\nСохранить проект"
+
+    ID_TOOL_SELECT          "Режим выделения объектов\nВыделение"
+    ID_TOOL_PRIM_RECT       "Нарисовать прямоугольник\nПрямоугольник"
+    ID_TOOL_PRIM_CIRCLE     "Нарисовать круг\nКруг"
+    ID_TOOL_PRIM_LINE       "Нарисовать линию\nЛиния"
+    ID_TOOL_PRIM_TEXT       "Нарисовать текст\nТекст"
+    ID_TOOL_PRIM_IMAGE      "Нарисовать изображение\nИзображение"
+
+    ID_PROJECT_ADD_ELEMENT      "Добавить новый элемент\nВставить элемент"
+    ID_PROJECT_DELETE_ELEMENT   "Удалить выделенный элемент\nУдалить элемент"
+    ID_PROJECT_COPY_STYLE       "Копировать стиль элемента\nКопировать стиль"
+    ID_PROJECT_PASTE_STYLE      "Вставить стиль в элемент\nВставить стиль"
+
+    ID_PROJECT_ORDER_ELEMENT_BACK    "На шаг назад\nНа шаг назад"
+    ID_PROJECT_ORDER_ELEMENT_FWD     "На шаг вперёд\nНа шаг вперёд"
+    ID_PROJECT_ORDER_ELEMENT_TOBACK  "На задний план\nНа задний план"
+    ID_PROJECT_ORDER_ELEMENT_TOFRONT "На передний план\nНа передний план"
+
+    ID_PROJECT_DUPLICATE_PRIMITIVE   "Дублировать примитив\nДублировать"
+    ID_PROJECT_DELETE_PRIMITIVE      "Удалить примитив\nУдалить"
+    ID_PROJECT_COPY_PRIM_STYLE       "Копировать стиль примитива\nКопировать стиль"
+    ID_PROJECT_PASTE_PRIM_STYLE      "Вставить стиль в примитив\nВставить стиль"
+
+    ID_PROJECT_ORDER_PRIMITIVE_BACK    "На шаг назад\nНа шаг назад"
+    ID_PROJECT_ORDER_PRIMITIVE_FWD     "На шаг вперёд\nНа шаг вперёд"
+    ID_PROJECT_ORDER_PRIMITIVE_TOBACK  "На задний план\nНа задний план"
+    ID_PROJECT_ORDER_PRIMITIVE_TOFRONT "На передний план\nНа передний план"
+
+    ID_VIEW_TOOLBAR_FILE        "Показать или скрыть панель «Файл»\nПанель «Файл»"
+    ID_VIEW_TOOLBAR_EDIT        "Показать или скрыть панель «Правка»\nПанель «Правка»"
+    ID_VIEW_TOOLBAR_TOOLS       "Показать или скрыть панель «Инструменты»\nПанель «Инструменты»"
+    ID_VIEW_TOOLBAR_ELEMENTS    "Показать или скрыть панель «Элементы»\nПанель «Элементы»"
+    ID_VIEW_TOOLBAR_BACKGROUND  "Показать или скрыть панель «Фон»\nПанель «Фон»"
 END
 
 STRINGTABLE

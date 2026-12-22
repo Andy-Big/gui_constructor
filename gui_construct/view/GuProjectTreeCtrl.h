@@ -62,6 +62,10 @@ public:
 	// выделенный объект. Модель порядок и индекс выделения уже пересчитала
 	// (GuProject::MoveElement), дереву остаётся только показать результат.
 	void OnElementOrderChanged(size_t screenIndex);
+	// Порядок примитивов экрана изменился НЕ через дерево (панель инструментов,
+	// подменю «Порядок» контекстного меню холста): перестроить ветку «Фон» по
+	// модели — модель индексы выделения уже пересчитала.
+	void OnPrimitiveOrderChanged(size_t screenIndex);
 
 protected:
 	afx_msg void OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult);

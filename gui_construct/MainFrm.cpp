@@ -26,6 +26,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_WM_CREATE()
 	ON_WM_CLOSE()
 	ON_WM_SETFOCUS()
+	ON_WM_ERASEBKGND()
 	ON_MESSAGE(WM_SETMESSAGESTRING, &CMainFrame::OnSetMessageString)
 	ON_COMMAND(ID_FILE_NEW, &CMainFrame::OnFileNew)
 	ON_COMMAND(ID_FILE_OPEN, &CMainFrame::OnFileOpen)
@@ -44,6 +45,8 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_PROJECT_IMPORT_UNDERLAYS, &CMainFrame::OnProjectImportUnderlays)
 	ON_COMMAND(ID_PROJECT_IMPORT_FONTS, &CMainFrame::OnProjectImportFonts)
 	ON_COMMAND(ID_APP_EXIT, &CMainFrame::OnAppExit)
+	ON_COMMAND_RANGE(ID_VIEW_TOOLBAR_FILE, ID_VIEW_TOOLBAR_BACKGROUND, &CMainFrame::OnViewToolBarToggle)
+	ON_UPDATE_COMMAND_UI_RANGE(ID_VIEW_TOOLBAR_FILE, ID_VIEW_TOOLBAR_BACKGROUND, &CMainFrame::OnUpdateViewToolBarToggle)
 END_MESSAGE_MAP()
 
 // Панели строки состояния: масштаб, координаты курсора, активный слой, геометрия выделения.
@@ -95,8 +98,17 @@ struct MainFrameLayout
 // создание/уничтожение CMainFrame
 
 CMainFrame::CMainFrame()
+	: m_toolBarAreaHeight(0)
 {
-	// TODO: добавьте код инициализации члена
+	// По умолчанию все панели видны и идут в естественном порядке; профиль может
+	// переопределить видимость и порядок (LoadToolBarsLayout).
+	for (int i = 0; i < ToolBarPanelCount; ++i)
+	{
+		m_toolBarVisible[i] = TRUE;
+		m_toolBarOrder[i] = i;
+		m_toolBarWidth[i] = 0;
+		m_toolBarHeight[i] = 0;
+	}
 }
 
 CMainFrame::~CMainFrame()
@@ -109,11 +121,24 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	if (CFrameWnd::OnCreate(lpCreateStruct) == -1)
 		return -1;
 
-	if (!m_wndToolBar.CreateEx(this, TBSTYLE_FLAT, WS_CHILD | WS_VISIBLE | CBRS_TOP | CBRS_GRIPPER | CBRS_TOOLTIPS | CBRS_FLYBY | CBRS_SIZE_DYNAMIC) ||
-		!m_wndToolBar.LoadToolBar(IDR_MAINFRAME))
+	// Пять фиксированных панелей инструментов (без докинга и заголовков).
+	// Раскладка — в LayoutToolBars: в одну строку, при нехватке ширины
+	// последняя не поместившаяся панель переносится на следующую строку.
+	static const UINT kToolBarRes[ToolBarPanelCount] = {
+		IDR_TOOLBAR_FILE, IDR_TOOLBAR_EDIT, IDR_TOOLBAR_TOOLS,
+		IDR_TOOLBAR_ELEMENTS, IDR_TOOLBAR_BACKGROUND
+	};
+	static const UINT kToolBarIdw[ToolBarPanelCount] = {
+		IDW_GU_TOOLBAR_FILE, IDW_GU_TOOLBAR_EDIT, IDW_GU_TOOLBAR_TOOLS,
+		IDW_GU_TOOLBAR_ELEMENTS, IDW_GU_TOOLBAR_BACKGROUND
+	};
+	for (int i = 0; i < ToolBarPanelCount; ++i)
 	{
-		TRACE0("Не удалось создать панель инструментов\n");
-		return -1;      // не удалось создать
+		if (!CreateToolBarPanel(i, kToolBarRes[i], kToolBarIdw[i]))
+		{
+			TRACE0("Не удалось создать панель инструментов\n");
+			return -1;
+		}
 	}
 
 	if (!m_wndStatusBar.Create(this))
@@ -139,14 +164,280 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		return -1;
 	}
 
-	m_wndToolBar.EnableDocking(CBRS_ALIGN_ANY);
-	EnableDocking(CBRS_ALIGN_ANY);
-	DockControlBar(&m_wndToolBar);
+	// Порядок/видимость панелей — из профиля приложения, затем раскладка.
+	LoadToolBarsLayout();
+	LayoutToolBars();
 
 	UpdateWindowTitle();
 	UpdateDesignStatusBar();
 
 	return 0;
+}
+
+// --- Фиксированные панели инструментов ---
+
+// Создать панель инструментов по ресурсу IDR_TOOLBAR_*.
+// Панель — обычный дочерний CToolBar без CBRS_ALIGN_* (не докингуется и не
+// переставляется MFC); CBRS_TOOLTIPS включает всплывающие подсказки, тексты
+// которых берутся из STRINGTABLE по id команды (CFrameWnd::OnToolTipText).
+// Возвращает TRUE при успешном создании и загрузке растра/кнопок.
+BOOL CMainFrame::CreateToolBarPanel(int panelIndex, UINT resId, UINT idw)
+{
+	if (panelIndex < 0 || panelIndex >= ToolBarPanelCount)
+		return FALSE;
+
+	CToolBar& bar = m_wndToolBars[panelIndex];
+	// CBRS_SIZE_FIXED обязателен: без CBRS_ORIENT_HORZ (панель не докингуется)
+	// CToolBar::Layout() при первой отрисовке считает панель вертикальной и
+	// вызывает CalcDynamicLayout(0, LM_VERTDOCK | LM_COMMIT) — SizeToolBar
+	// разносит кнопки по одной на строку (TBSTATE_WRAP) и коммитит это в
+	// контрол, из-за чего в окне высотой в одну строку видна только первая
+	// иконка. С CBRS_SIZE_FIXED CalcLayout не вызывает SizeToolBar (кнопки
+	// остаются в одну строку), а CBRS_ALIGN_* не задан — MFC панель не двигает.
+	if (!bar.CreateEx(this, TBSTYLE_FLAT,
+		WS_CHILD | WS_VISIBLE | CBRS_TOOLTIPS | CBRS_SIZE_FIXED,
+		CRect(2, 2, 2, 2), idw))
+	{
+		return FALSE;
+	}
+	if (!bar.LoadToolBar(resId))
+		return FALSE;
+
+	// Кнопки инструментов — переключатели (radio-семантика через SetRadio в
+	// ON_UPDATE_COMMAND_UI): TBBS_CHECKBOX позволяет CToolBar показать нажатое
+	// состояние (CToolCmdUI::SetCheck сам добавляет этот стиль при первом вызове).
+	if (panelIndex == ToolBarTools)
+	{
+		const int buttonCount = bar.GetToolBarCtrl().GetButtonCount();
+		for (int i = 0; i < buttonCount; ++i)
+			bar.SetButtonStyle(i, bar.GetButtonStyle(i) | TBBS_CHECKBOX);
+	}
+
+	// Естественный размер полосы: ширина кнопок с рамками панели, высота кнопки
+	// с верхней/нижней рамкой. Нужен для переноса панелей по строкам.
+	CSize natural = bar.CalcFixedLayout(FALSE, TRUE);
+	if (natural.cx <= 0 || natural.cy <= 0)
+	{
+		const int buttonCount = (int)bar.GetToolBarCtrl().GetButtonCount();
+		natural.cx = buttonCount * 23 + 4;
+		natural.cy = 26;
+	}
+	m_toolBarWidth[panelIndex] = natural.cx;
+	m_toolBarHeight[panelIndex] = natural.cy;
+	return TRUE;
+}
+
+// Прочитать порядок и видимость панелей из профиля приложения.
+// Запись версионирована: при несовпадении версии, неверном порядке (не
+// перестановка 0..ToolBarPanelCount-1) или отсутствии записи — значения по
+// умолчанию (все видны, естественный порядок).
+void CMainFrame::LoadToolBarsLayout()
+{
+	for (int i = 0; i < ToolBarPanelCount; ++i)
+	{
+		m_toolBarVisible[i] = TRUE;
+		m_toolBarOrder[i] = i;
+	}
+	static const DWORD kToolBarLayoutVersion = 1;
+	if (AfxGetApp()->GetProfileInt(_T("Settings"), _T("Layout\\ToolBarVersion"), 0)
+		!= (int)kToolBarLayoutVersion)
+	{
+		return;
+	}
+
+	const int mask = AfxGetApp()->GetProfileInt(_T("Settings"),
+		_T("Layout\\ToolBarVisibleMask"), (1 << ToolBarPanelCount) - 1);
+	for (int i = 0; i < ToolBarPanelCount; ++i)
+		m_toolBarVisible[i] = ((mask >> i) & 1) != 0 ? TRUE : FALSE;
+
+	// Порядок обязан быть перестановкой всех панелей; иначе оставляем естественный.
+	int order[ToolBarPanelCount];
+	BOOL used[ToolBarPanelCount];
+	for (int i = 0; i < ToolBarPanelCount; ++i)
+		used[i] = FALSE;
+	BOOL orderOk = TRUE;
+	for (int pos = 0; pos < ToolBarPanelCount; ++pos)
+	{
+		CString key;
+		key.Format(_T("Layout\\ToolBarOrder%d"), pos);
+		const int idx = AfxGetApp()->GetProfileInt(_T("Settings"), key, pos);
+		if (idx < 0 || idx >= ToolBarPanelCount || used[idx])
+		{
+			orderOk = FALSE;
+			break;
+		}
+		order[pos] = idx;
+		used[idx] = TRUE;
+	}
+	if (orderOk)
+	{
+		for (int pos = 0; pos < ToolBarPanelCount; ++pos)
+			m_toolBarOrder[pos] = order[pos];
+	}
+}
+
+// Сохранить порядок и видимость панелей в профиль приложения.
+void CMainFrame::SaveToolBarsLayout()
+{
+	static const DWORD kToolBarLayoutVersion = 1;
+	AfxGetApp()->WriteProfileInt(_T("Settings"), _T("Layout\\ToolBarVersion"),
+		(int)kToolBarLayoutVersion);
+	int mask = 0;
+	for (int i = 0; i < ToolBarPanelCount; ++i)
+	{
+		if (m_toolBarVisible[i])
+			mask |= (1 << i);
+	}
+	AfxGetApp()->WriteProfileInt(_T("Settings"), _T("Layout\\ToolBarVisibleMask"), mask);
+	for (int pos = 0; pos < ToolBarPanelCount; ++pos)
+	{
+		CString key;
+		key.Format(_T("Layout\\ToolBarOrder%d"), pos);
+		AfxGetApp()->WriteProfileInt(_T("Settings"), key, m_toolBarOrder[pos]);
+	}
+}
+
+// Разложить видимые панели инструментов по строкам сверху вниз и сдвинуть
+// область конструктора под них.
+// Алгоритм: панели идут в порядке m_toolBarOrder; каждая ставится в текущую
+// строку справа от предыдущих; если не помещается по ширине клиента и это не
+// первая панель строки — переносится на следующую строку. Высота области
+// панелей = сумма высот строк. Если ширина клиента меньше самой панели, она
+// остаётся в строке и обрезается краем окна (переносить её всё равно некуда).
+void CMainFrame::LayoutToolBars()
+{
+	if (!GetSafeHwnd())
+		return;
+	CRect client;
+	GetClientRect(&client);
+	const int oldAreaHeight = m_toolBarAreaHeight;
+
+	int x = 0;			// левый край следующей панели в строке, px
+	int y = 0;			// верх текущей строки, px
+	int rowHeight = 0;	// высота текущей строки (максимум по панелям), px
+	BOOL anyVisible = FALSE;
+	for (int pos = 0; pos < ToolBarPanelCount; ++pos)
+	{
+		const int idx = m_toolBarOrder[pos];
+		CToolBar& bar = m_wndToolBars[idx];
+		if (!bar.GetSafeHwnd())
+			continue;
+		if (!m_toolBarVisible[idx])
+		{
+			bar.ShowWindow(SW_HIDE);
+			continue;
+		}
+		const int w = m_toolBarWidth[idx];
+		const int h = m_toolBarHeight[idx];
+		if (w <= 0 || h <= 0)
+		{
+			bar.ShowWindow(SW_HIDE);
+			continue;
+		}
+		if (anyVisible && x > 0 && x + w > client.Width())
+		{
+			// Не помещается в текущей строке — переносим на следующую.
+			x = 0;
+			y += rowHeight;
+			rowHeight = 0;
+		}
+		else if (!anyVisible && pos > 0)
+		{
+			// Первая видимая панель: даже если предыдущие скрыты, она с (0, 0).
+			x = 0;
+			y = 0;
+			rowHeight = 0;
+		}
+		bar.MoveWindow(x, y, w, h, TRUE);
+		bar.ShowWindow(SW_SHOWNA);
+		x += w;
+		if (h > rowHeight)
+			rowHeight = h;
+		anyVisible = TRUE;
+	}
+	m_toolBarAreaHeight = anyVisible ? (y + rowHeight) : 0;
+
+	// Область конструктора занимает остаток клиента под панелями, но НЕ
+	// перекрывает строку состояния внизу: её top в координатах клиента и есть
+	// нижняя граница области конструктора. Если строка состояния скрыта/ещё не
+	// разложена (top <= 0), ограничение не применяется — иначе область
+	// растянулась бы до самого низа и закрыла бы строку состояния.
+	if (m_wndDesignHost.GetSafeHwnd())
+	{
+		int bottomLimit = client.Height();
+		if (m_wndStatusBar.GetSafeHwnd() && m_wndStatusBar.IsWindowVisible())
+		{
+			CRect statusRc;
+			m_wndStatusBar.GetWindowRect(&statusRc);
+			ScreenToClient(&statusRc);
+			if (statusRc.top > 0 && statusRc.top < bottomLimit)
+				bottomLimit = statusRc.top;
+		}
+		const int bodyH = max(0, bottomLimit - m_toolBarAreaHeight);
+		m_wndDesignHost.MoveWindow(0, m_toolBarAreaHeight, client.Width(), bodyH, TRUE);
+	}
+
+	// Если высота полосы изменилась, перерисовать освободившуюся/занятую полосу
+	// фона (WS_CLIPCHILDREN не даёт залить сами панели).
+	if (oldAreaHeight != m_toolBarAreaHeight)
+	{
+		CRect band(0, 0, client.Width(), max(oldAreaHeight, m_toolBarAreaHeight));
+		InvalidateRect(&band, FALSE);
+	}
+}
+
+// Пересчёт раскладки рамки: сначала штатный CFrameWnd (позиционирует дочернюю
+// область конструктора по клиенту), затем собственная раскладка панелей —
+// она сдвигает область конструктора вниз на высоту панелей.
+void CMainFrame::RecalcLayout(BOOL bNotify)
+{
+	CFrameWnd::RecalcLayout(bNotify);
+	LayoutToolBars();
+}
+
+// Фон рамки: заливаем клиент цветом COLOR_3DFACE. WS_CLIPCHILDREN исключает
+// дочерние окна (панели и область конструктора) из области рисования, поэтому
+// заливка достаётся только незанятым панелями участкам строки.
+BOOL CMainFrame::OnEraseBkgnd(CDC* pDC)
+{
+	CRect client;
+	GetClientRect(&client);
+	if (pDC != NULL && !client.IsRectEmpty())
+		pDC->FillSolidRect(&client, ::GetSysColor(COLOR_3DFACE));
+	return TRUE;
+}
+
+// Команда меню «Вид → Панели инструментов → <панель>»: переключить видимость.
+int CMainFrame::ToolBarPanelFromViewCmd(UINT nID)
+{
+	switch (nID)
+	{
+	case ID_VIEW_TOOLBAR_FILE:       return ToolBarFile;
+	case ID_VIEW_TOOLBAR_EDIT:       return ToolBarEdit;
+	case ID_VIEW_TOOLBAR_TOOLS:      return ToolBarTools;
+	case ID_VIEW_TOOLBAR_ELEMENTS:   return ToolBarElements;
+	case ID_VIEW_TOOLBAR_BACKGROUND: return ToolBarBackground;
+	default:                         return -1;
+	}
+}
+
+void CMainFrame::OnViewToolBarToggle(UINT nID)
+{
+	const int panel = ToolBarPanelFromViewCmd(nID);
+	if (panel < 0)
+		return;
+	m_toolBarVisible[panel] = m_toolBarVisible[panel] ? FALSE : TRUE;
+	LayoutToolBars();
+	SaveToolBarsLayout();
+}
+
+// Галочка в меню «Вид → Панели инструментов» соответствует видимости панели.
+void CMainFrame::OnUpdateViewToolBarToggle(CCmdUI* pCmdUI)
+{
+	const int panel = ToolBarPanelFromViewCmd(pCmdUI->m_nID);
+	if (panel < 0)
+		return;
+	pCmdUI->SetCheck(m_toolBarVisible[panel] ? 1 : 0);
 }
 
 // В поле property grid Del должен удалять символ, а не элемент с холста
@@ -163,11 +454,43 @@ BOOL CMainFrame::PreTranslateMessage(MSG* pMsg)
 		if (m_wndDesignHost.IsFocusInPropertiesSubtree()
 			|| m_wndDesignHost.IsFocusInProjectTreeSubtree())
 			return CWnd::PreTranslateMessage(pMsg);
+		// Фокус строго на холсте: удаляем объект активного слоя (в «Фоне» —
+		// примитив, в «Элементах» — элемент/группу). Перехват нужен потому, что
+		// акселератор VK_DELETE в .rc ведёт в ID_PROJECT_DELETE_ELEMENT — команду
+		// удаления элемента, которая в слое «Фон» ничего не делает.
+		// С модификаторами (Shift+Delete — вырезать и т.п.) не перехватываем:
+		// клавиша уходит акселератору как раньше.
+		const BOOL hasModifier =
+			((::GetKeyState(VK_CONTROL) | ::GetKeyState(VK_SHIFT) | ::GetKeyState(VK_MENU)) & 0x8000) != 0;
+		if (!hasModifier && ::GetFocus() == DesignView().GetSafeHwnd())
+		{
+			DesignView().DeleteSelectedObject();
+			return TRUE;
+		}
 	}
 	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_INSERT)
 	{
 		if (m_wndDesignHost.IsFocusInPropertiesSubtree())
 			return CWnd::PreTranslateMessage(pMsg);
+	}
+	// Esc отключает активный инструмент рисования фигуры (возврат к «Выделению»),
+	// если фокус не в поле ввода (там Esc остаётся редактору).
+	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_ESCAPE
+		&& DesignView().IsDrawingToolActive())
+	{
+		const HWND hFocus = ::GetFocus();
+		BOOL inEdit = FALSE;
+		if (hFocus != NULL)
+		{
+			TCHAR cls[16] = { 0 };
+			inEdit = (::GetClassName(hFocus, cls, 16) > 0
+				&& _tcsicmp(cls, _T("Edit")) == 0);
+		}
+		if (!inEdit)
+		{
+			DesignView().CancelActiveTool();
+			return TRUE;
+		}
 	}
 	// Ctrl+X / Ctrl+C / Ctrl+V на холсте — «Вырезать» / «Копировать» / «Вставить»
 	// элемент через сессионный буфер проекта. Перехватываем при фокусе строго на
@@ -188,12 +511,14 @@ BOOL CMainFrame::PreTranslateMessage(MSG* pMsg)
 			const HWND hFocus = ::GetFocus();
 			if (hFocus == DesignView().GetSafeHwnd())
 			{
+				// Команды идут по активному слою: в «Элементах» — буфер элемента,
+				// в «Фоне» — буфер примитивов (см. CopySelectedObject и др.).
 				if (pMsg->wParam == 'C')
-					DesignView().CopySelectedElement();
+					DesignView().CopySelectedObject();
 				else if (pMsg->wParam == 'X')
-					DesignView().CutSelectedElement();
+					DesignView().CutSelectedObject();
 				else
-					DesignView().PasteElementAtCursor();
+					DesignView().PasteObjectAtCursor();
 				return TRUE;
 			}
 			// Класс поля ввода — «Edit» (CEdit, CMFCMaskedEdit — тоже Edit).
@@ -225,6 +550,9 @@ BOOL CMainFrame::PreCreateWindow(CREATESTRUCT& cs)
 	//  CREATESTRUCT cs
 
 	cs.dwExStyle &= ~WS_EX_CLIENTEDGE;
+	// WS_CLIPCHILDREN: фон рамки (полоса панелей инструментов) не заливает
+	// панели и область конструктора при перерисовке/изменении размера.
+	cs.style |= WS_CLIPCHILDREN;
 	cs.lpszClass = AfxRegisterWndClass(0);
 	return TRUE;
 }
@@ -875,6 +1203,7 @@ void CMainFrame::OnClose()
 {
 	if (!PromptSaveIfModified())
 		return;
+	SaveToolBarsLayout();
 	SaveMainFrameLayout();
 	CFrameWnd::OnClose();
 }

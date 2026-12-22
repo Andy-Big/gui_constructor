@@ -781,7 +781,12 @@ BOOL GuProjectTreeCtrl::ActivateScreenAndLayer(size_t screenIndex, GuCanvasLayer
 	{
 		CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 		if (pFrame != NULL)
+		{
 			pFrame->SaveActiveCanvasLayer();
+			// Смена слоя отключает инструмент рисования фигуры (возврат к
+			// «Выделению»): в «Элементах» рисование примитивов не работает.
+			pFrame->DesignView().CancelActiveTool();
+		}
 	}
 	return TRUE;
 }
@@ -792,6 +797,12 @@ BOOL GuProjectTreeCtrl::ActivateScreenAndLayer(size_t screenIndex, GuCanvasLayer
 void GuProjectTreeCtrl::OnElementOrderChanged(size_t screenIndex)
 {
 	RebuildElementBranch(screenIndex);
+}
+
+// Порядок примитивов изменился не из дерева — перестроить ветку «Фон».
+void GuProjectTreeCtrl::OnPrimitiveOrderChanged(size_t screenIndex)
+{
+	RebuildPrimitiveBranch(screenIndex);
 }
 
 void GuProjectTreeCtrl::OnUserSelection(DWORD_PTR itemData)
