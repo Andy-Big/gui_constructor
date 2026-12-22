@@ -10,7 +10,7 @@
 // Поля группы «Дизайн» для одного элемента (хранятся отдельно от GuElement — см. m_elementDesign).
 struct GuElementDesignData
 {
-	GuVisualState previewState;	// предпросмотр цветов на холсте
+	GuVisualState previewState;	// состояние отображения: предпросмотр на холсте и начальные options.* в export
 	BYTE          locked;			// 1 — зафиксирован в редакторе, 0 — нет
 
 	GuElementDesignData();
@@ -40,25 +40,34 @@ public:
 	// Индекс изображения фона экрана в таблице IMAGE проекта (0xFFFF — нет).
 	// Сам файл хранится в ресурсах проекта: внешних путей в модели больше нет.
 	UINT16 GetBgImageIndex() const { return m_bgImageIndex; }
-	void SetBgImageIndex(UINT16 index) { m_bgImageIndex = index; }
+	// Задать фон-картинку экрана и привести _callpaint к инварианту фона:
+	// при наличии картинки экран получает свою generated-отрисовку.
+	void SetBgImageIndex(UINT16 index);
 
 	// funcs._callpaint / _process (режим + имя при GuScreenFunc_Custom).
 	GuScreenFuncKind GetCallPaintKind() const { return m_callPaintKind; }
-	// Задать режим отрисовки. Пока в фоне есть примитивы, режим принудительно
-	// остаётся Custom: декор печатается только собственной функцией экрана
-	// (plan_export.md, «Инвариант декора»).
+	// Задать режим отрисовки. Пока в фоне есть примитивы или фон-картинка,
+	// режим принудительно остаётся Custom: фон/декор печатается только
+	// собственной функцией экрана (plan_export.md, «Инвариант декора»).
 	void SetCallPaintKind(GuScreenFuncKind kind);
 	// Производное имя функции отрисовки декора: "_tgui_<Screen>ScreenPaint".
 	// В .guip не хранится как отдельная сущность — это имя и есть custom paint.
 	CString MakeDecorPaintName() const;
-	// Привести _callpaint к инварианту декора:
-	//   * есть примитивы — Custom + MakeDecorPaintName();
-	//   * примитивов нет, а имя совпадает с декорным — Default и пустое имя.
+	// Привести _callpaint к инварианту фона/декора:
+	//   * есть примитивы или фон-картинка — Custom + MakeDecorPaintName();
+	//   * ни того, ни другого, а имя совпадает с декорным — Default и пустое имя.
 	// Возвращает TRUE, если была заменена ПОЛЬЗОВАТЕЛЬСКАЯ функция отрисовки
 	// (имя не пустое и не декорное) — вызывающий может предупредить об этом.
 	BOOL SyncDecorPaintInvariant();
 	// TRUE — в фоне экрана есть примитивы (декор требует своей отрисовки).
 	BOOL HasDecor() const { return !m_primitives.empty(); }
+	// TRUE — экрану нужна собственная generated-функция отрисовки
+	// _tgui_<Screen>ScreenPaint: есть примитивы фона или фон-картинка экрана
+	// (штатный _tgui_DefaultScreenPaint прошивки фон-картинку не рисует).
+	BOOL RequiresGeneratedPaint() const
+	{
+		return !m_primitives.empty() || m_bgImageIndex != kGuImageNone;
+	}
 	const CString& GetCustomCallPaintName() const { return m_customCallPaintName; }
 	void SetCustomCallPaintName(const CString& name) { m_customCallPaintName = name; }
 	GuScreenFuncKind GetCallProcessKind() const { return m_callProcessKind; }

@@ -574,9 +574,14 @@ void CMainFrame::OnFileOpen()
 	if (!PromptSaveIfModified())
 		return;
 
+	// Стартовая папка — последняя папка открытия проекта из .guip (v22).
+	// Строка живёт до конца DoModal: lpstrInitialDir — просто указатель.
+	CString initialDir = GuGetProject().GetLastFolder(GuProjectFolder_OpenProject);
 	CFileDialog dlg(TRUE, _T("guip"), NULL,
 		OFN_HIDEREADONLY | OFN_FILEMUSTEXIST,
 		GuipFileFilter(), this);
+	if (!initialDir.IsEmpty())
+		dlg.m_ofn.lpstrInitialDir = initialDir;
 	if (dlg.DoModal() != IDOK)
 		return;
 
@@ -673,9 +678,14 @@ void CMainFrame::OnFileSave()
 // «Файл → Сохранить как...»: спросить путь и записать проект.
 void CMainFrame::OnFileSaveAs()
 {
+	// Стартовая папка — та же, что у диалога «Открыть» (последний путь проекта
+	// из .guip v22; при сохранении SaveToFile обновит её на папку назначения).
+	CString initialDir = GuGetProject().GetLastFolder(GuProjectFolder_OpenProject);
 	CFileDialog dlg(FALSE, _T("guip"), NULL,
 		OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT,
 		GuipFileFilter(), this);
+	if (!initialDir.IsEmpty())
+		dlg.m_ofn.lpstrInitialDir = initialDir;
 	if (dlg.DoModal() != IDOK)
 		return;
 
@@ -690,12 +700,14 @@ void CMainFrame::OnFileSaveAs()
 
 // «Файл → Экспорт...»: выбрать одну папку и сгенерировать набор для прошивки.
 //
-// Экспорт не трогает .guip: всё берётся из модели в памяти. Внутри выбранной
-// папки создаются tgui/, fonts/, images/; при ошибке preflight'а файлы не пишутся.
+// Экспорт не пишет .guip: всё берётся из модели в памяти (в модели обновляется
+// только путь экспорта v22). Внутри выбранной папки создаются tgui/, fonts/,
+// images/; при ошибке preflight'а файлы не пишутся.
 void CMainFrame::OnFileExport()
 {
-	// Стартовая папка — прошлый выбор (профиль приложения, не проект).
-	CString lastDir = AfxGetApp()->GetProfileString(_T("Settings"), _T("ExportDir"), _T(""));
+	// Стартовая папка — последняя папка экспорта из .guip (v22); у нового проекта
+	// она пустая, тогда CFolderPickerDialog откроется по умолчанию Windows.
+	const CString lastDir = GuGetProject().GetLastFolder(GuProjectFolder_Export);
 	CFolderPickerDialog dlg(lastDir, 0, this, 0);
 	dlg.m_ofn.lpstrTitle = _T("Папка экспорта (внутри создаются tgui, fonts, images)");
 	if (dlg.DoModal() != IDOK)
@@ -705,16 +717,21 @@ void CMainFrame::OnFileExport()
 	GuExportReport report;
 	const BOOL ok = GuExportProject(GuGetProject(), root, report);
 	if (ok)
-		AfxGetApp()->WriteProfileString(_T("Settings"), _T("ExportDir"), root);
+	{
+		// Путь экспорта — часть .guip v22: обновляем и показываем «*» в заголовке,
+		// чтобы пользователь сохранил проект (отмена в диалоге путь не меняет).
+		GuGetProject().SetLastFolder(GuProjectFolder_Export, root);
+		UpdateWindowTitle();
+	}
 
 	// Отчёт: сначала итог, затем ошибки, предупреждения и список файлов.
 	CString msg;
 	if (ok)
 	{
-		msg.Format(_T("Экспорт завершён.\n\nПапка: %s\nЭкранов: %d, элементов: %d, примитивов: %d\n")
+		msg.Format(_T("Экспорт завершён.\n\nПапка: %s\nЭкранов: %d, элементов: %d, примитивов: %d, изображений: %d\n")
 			_T("Файлов записано: %d"),
 			(LPCTSTR)root, report.m_screenCount, report.m_elementCount,
-			report.m_primitiveCount, (int)report.m_files.size());
+			report.m_primitiveCount, report.m_imageCount, (int)report.m_files.size());
 	}
 	else
 	{
@@ -909,7 +926,10 @@ static void UseLargeMultiSelectBuffer(CFileDialog& dlg, CString& buffer)
 void CMainFrame::ImportImageFiles(BOOL underlay)
 {
 	GuProject& project = GuGetProject();
-	const CString lastDir = CGuResourcePane::GetLastImportDir(FALSE);
+	// У изображений и подложек свои стартовые папки в .guip v22.
+	const GuProjectFolderKind folderKind = underlay
+		? GuProjectFolder_ImportUnderlays : GuProjectFolder_ImportImages;
+	const CString lastDir = project.GetLastFolder(folderKind);
 	CString fileBuffer;	// собственный буфер списка мультивыбора (см. UseLargeMultiSelectBuffer)
 	CFileDialog dlg(TRUE, NULL, NULL,
 		OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER,
@@ -924,9 +944,10 @@ void CMainFrame::ImportImageFiles(BOOL underlay)
 	if (dlg.DoModal() != IDOK)
 		return;
 
-	// Стартовая папка запоминается в профиле приложения (в .guip путей нет).
+	// Папка последнего успешного выбора хранится в проекте (.guip v22);
+	// «Отмена» в диалоге сюда не доходит, поэтому путь остаётся прежним.
 	if (!dlg.GetFolderPath().IsEmpty())
-		CGuResourcePane::SetLastImportDir(FALSE, dlg.GetFolderPath());
+		project.SetLastFolder(folderKind, dlg.GetFolderPath());
 
 	int imported = 0;
 	int unchanged = 0;
@@ -1028,7 +1049,8 @@ void CMainFrame::ImportImageFiles(BOOL underlay)
 void CMainFrame::ImportFontFiles()
 {
 	GuProject& project = GuGetProject();
-	const CString lastDir = CGuResourcePane::GetLastImportDir(TRUE);
+	// Стартовая папка импорта шрифтов хранится в проекте (.guip v22).
+	const CString lastDir = project.GetLastFolder(GuProjectFolder_ImportFonts);
 	CString fileBuffer;	// собственный буфер списка мультивыбора (см. UseLargeMultiSelectBuffer)
 	CFileDialog dlg(TRUE, NULL, NULL,
 		OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER,
@@ -1041,8 +1063,9 @@ void CMainFrame::ImportFontFiles()
 	if (dlg.DoModal() != IDOK)
 		return;
 
+	// «Отмена» в диалоге путь не меняет; после выбора папка запоминается в проекте.
 	if (!dlg.GetFolderPath().IsEmpty())
-		CGuResourcePane::SetLastImportDir(TRUE, dlg.GetFolderPath());
+		project.SetLastFolder(GuProjectFolder_ImportFonts, dlg.GetFolderPath());
 
 	int imported = 0;
 	int unchanged = 0;

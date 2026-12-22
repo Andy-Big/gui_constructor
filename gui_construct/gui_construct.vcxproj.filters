@@ -153,6 +153,9 @@
     <ClInclude Include="export\GuExportWriter.h">
       <Filter>export</Filter>
     </ClInclude>
+    <ClInclude Include="export\cimg\GuCimgEncoder.h">
+      <Filter>export</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="gui_construct.cpp">
@@ -269,7 +272,13 @@
     <ClCompile Include="export\GuExportFonts.cpp">
       <Filter>export</Filter>
     </ClCompile>
+    <ClCompile Include="export\GuExportImages.cpp">
+      <Filter>export</Filter>
+    </ClCompile>
     <ClCompile Include="export\GuExportScreens.cpp">
+      <Filter>export</Filter>
+    </ClCompile>
+    <ClCompile Include="export\cimg\GuCimgEncoder.cpp">
       <Filter>export</Filter>
     </ClCompile>
   </ItemGroup>

@@ -21,7 +21,7 @@ class GuElementBgBmp;
 enum GuLogicalFillPattern
 {
 	GuLogicalFill_Solid = 0,				// один fillColor
-	GuLogicalFill_TransparencyChecker = 1	// бело-серая шахматка (нет BMP), как в Photoshop
+	GuLogicalFill_TransparencyChecker = 1	// бело-серая полупрозрачная (alpha ≈ 30 %) шахматка (нет BMP), как в Photoshop
 };
 
 // Залить логический пиксель (lx, ly) цветом; вне границ растра — пропуск.

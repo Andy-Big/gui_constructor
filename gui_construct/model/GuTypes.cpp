@@ -213,7 +213,7 @@ LPCTSTR GuCanvasLayerDisplayName(GuCanvasLayer layer)
 	return (layer == GuCanvasLayer_Background) ? _T("Фон") : _T("Элементы");
 }
 
-// Таблица подписей состояний предпросмотра (порядок = GuVisualState).
+// Таблица подписей состояний отображения (порядок = GuVisualState).
 LPCTSTR GuVisualStateDisplayName(GuVisualState state)
 {
 	static const LPCTSTR kNames[] = {
@@ -227,7 +227,7 @@ LPCTSTR GuVisualStateDisplayName(GuVisualState state)
 	return kNames[state];
 }
 
-// Разбор выбора в группе «Дизайн» → GuVisualState.
+// Разбор выбора «Состояния отображения» → GuVisualState.
 BOOL GuParseVisualStateName(LPCTSTR name, GuVisualState& outState)
 {
 	if (name == NULL)

@@ -2017,7 +2017,7 @@ void GuProjectTreeCtrl::ExecuteContextCommand(
 		// Первый примитив заменит пользовательскую функцию отрисовки экрана на
 		// декорную, поэтому спрашиваем заранее (plan_export.md, инвариант декора).
 		const GuScreen* scrBefore = project.GetScreen(screenIndex);
-		if (scrBefore != NULL && !scrBefore->HasDecor()
+		if (scrBefore != NULL && !scrBefore->RequiresGeneratedPaint()
 			&& scrBefore->GetCallPaintKind() == GuScreenFunc_Custom
 			&& !scrBefore->GetCustomCallPaintName().IsEmpty())
 		{

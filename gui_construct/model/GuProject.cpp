@@ -15,6 +15,9 @@
 // Единственный проект приложения (синглтон на уровне модуля).
 static GuProject g_guProject;
 
+// Пустая строка для GetLastFolder при недопустимом виде папки.
+static const CString g_emptyFolder;
+
 // Доступ к глобальному проекту.
 GuProject& GuGetProject()
 {
@@ -48,8 +51,11 @@ void GuProject::SetDefaults()
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;
 	m_selectedElements.clear();
+	// Стартовые папки диалогов — часть .guip (v22): новый документ начинает без них.
+	for (int folder = 0; folder < GuProjectFolder_Count; ++folder)
+		m_lastFolders[folder].Empty();
 	// Ресурсы проекта — только встроенные в .guip (v17): новый документ начинает пустым,
-	// внешних каталогов/путей нет.
+	// внешних каталогов/путей ресурсов нет.
 	m_resources.Clear();
 	m_legacyAssetsDropped = 0;
 	m_nameNormalizeCount = 0;
@@ -349,6 +355,32 @@ void GuProject::SetModified(BOOL modified)
 void GuProject::SetPath(const CString& path)
 {
 	m_path = path;
+}
+
+// Стартовая папка диалога, сохранённая в модели; недопустимый вид — пустая строка.
+const CString& GuProject::GetLastFolder(GuProjectFolderKind kind) const
+{
+	if ((int)kind < 0 || kind >= GuProjectFolder_Count)
+		return g_emptyFolder;
+	return m_lastFolders[kind];
+}
+
+// Запомнить абсолютный путь стартовой папки диалога. Относительный путь
+// приводится к полному (от текущего каталога процесса); хвостовые '\\'
+// убираются. Изменение папки — изменение документа: помечаем «изменён»,
+// чтобы новый путь попал в .guip при следующем сохранении.
+void GuProject::SetLastFolder(GuProjectFolderKind kind, const CString& folder)
+{
+	if ((int)kind < 0 || kind >= GuProjectFolder_Count)
+		return;
+
+	CString normalized;	// абсолютный путь папки без завершающего '\\'
+	if (!folder.IsEmpty() && !GuPathNormalizeFolder(folder, normalized))
+		normalized = folder;	// слишком длинный путь — оставляем как есть
+	if (m_lastFolders[kind] == normalized)
+		return;
+	m_lastFolders[kind] = normalized;
+	SetModified(TRUE);
 }
 
 // Экран по индексу для изменения; NULL — индекс вне диапазона.
@@ -1601,12 +1633,21 @@ BOOL GuProject::SaveToFile(LPCTSTR path)
 		return FALSE;
 	}
 
+	// Стартовая папка диалога открытия проекта — каталог сохраняемого файла:
+	// после «Сохранить как» следующий диалог откроется там, где лежит проект.
+	// При неудаче сохранения прежнее значение возвращается (модель не меняется).
+	const CString oldOpenFolder = m_lastFolders[GuProjectFolder_OpenProject];
+	CString targetDir;	// каталог файла назначения (абсолютный путь)
+	if (GuPathGetContainingDirectory(fullGuip, targetDir))
+		m_lastFolders[GuProjectFolder_OpenProject] = targetDir;
+
 	// P2.18: проверить строки до записи. Иначе строка длиннее предела UINT16 валит
 	// PutUtf8, и пользователь видит только «Не удалось сохранить файл», не зная,
 	// какой экран/элемент править.
 	CString validateError;
 	if (!GuipValidateProjectStrings(*this, &validateError))
 	{
+		m_lastFolders[GuProjectFolder_OpenProject] = oldOpenFolder;
 		m_lastSaveError = validateError;
 		return FALSE;
 	}
@@ -1614,6 +1655,7 @@ BOOL GuProject::SaveToFile(LPCTSTR path)
 	// Запись атомарная: старый файл не пострадает, при сбое модель не меняется.
 	if (!GuipSaveFile(*this, fullGuip))
 	{
+		m_lastFolders[GuProjectFolder_OpenProject] = oldOpenFolder;
 		// Здесь попадают только дисковые причины (нет прав/места, файл занят):
 		// строки уже проверены выше, структура модели — в BuildGuipImage.
 		if (m_lastSaveError.IsEmpty())
@@ -1666,6 +1708,12 @@ BOOL GuProject::LoadFromFile(LPCTSTR path)
 		fullGuip = path;
 	loaded.m_path = fullGuip;
 	loaded.m_modified = FALSE;
+	// Стартовая папка диалога открытия — каталог загруженного файла. Если в .guip
+	// был записан другой путь (v22) или файл старого формата без папок, документ
+	// помечается изменённым, чтобы обновлённый путь сохранился при записи.
+	CString projectDir;	// каталог открытого .guip (абсолютный путь)
+	if (GuPathGetContainingDirectory(fullGuip, projectDir))
+		loaded.SetLastFolder(GuProjectFolder_OpenProject, projectDir);
 	// После загрузки не выделено ничего: ни элемент, ни корень «Настройки GUI»
 	// (иначе property grid мог остаться в режиме TG_CONFIG от прошлого документа).
 	loaded.ClearSelection();

@@ -481,11 +481,17 @@ static BOOL ReadScreenBody(CFile& file, UINT formatVersion, GuScreen& scr, int& 
 			}
 		}
 
+		// Инвариант фона/декора после чтения всех полей: экран с примитивами или
+		// фон-картинкой обязан иметь generated-отрисовку _tgui_<Screen>ScreenPaint
+		// (старые .guip с фоном-картинкой и «По умолчанию»/своей функцией
+		// переводятся на неё при загрузке).
+		scr.SyncDecorPaintInvariant();
+
 		// Починка «Своя» с пустым именем (см. такую же починку у элементов):
-		// экран с декором имя уже получил инвариантом декора, у остальных
+		// экран с фоном/декором имя уже получил инвариантом, у остальных
 		// подставляем <имя экрана>_<Paint|Process>Func. Имя экрана прочитано
 		// вызывающей стороной до ReadScreenBody.
-		if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.HasDecor()
+		if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.RequiresGeneratedPaint()
 			&& scr.GetCustomCallPaintName().IsEmpty())
 		{
 			scr.SetCustomCallPaintName(
@@ -585,7 +591,7 @@ static BOOL PutElementV3(GuipImageBuilder& buf, const GuElement& elem, const GuE
 	FillAttrsFromElement(elem, attrs);
 	buf.Put(attrs);
 
-	// 2b) v6: группа «Дизайн» (предпросмотр и фиксация).
+	// 2b) v6: группа «Дизайн» (состояние отображения и фиксация).
 	GuipElementDesignV6 designV6;
 	memset(&designV6, 0, sizeof(designV6));
 	designV6.previewState = (UINT8)design.previewState;
@@ -1047,6 +1053,23 @@ BOOL GuipValidateProjectStrings(const GuProject& project, CString* errorText)
 				_T("имя подложки"), projectPath, err))
 			return FailGuipValidation(err, errorText);
 	}
+
+	// 5) Стартовые папки диалогов (v22): пишутся UTF-8 строками, поэтому предел
+	//    UINT16-длины проверяется так же, как у остальных строк.
+	static const LPCTSTR kFolderFieldNames[GuProjectFolder_Count] = {
+		_T("папка открытия проекта"),
+		_T("папка импорта шрифтов"),
+		_T("папка импорта изображений"),
+		_T("папка импорта подложек"),
+		_T("папка экспорта")
+	};
+	for (int folder = 0; folder < GuProjectFolder_Count; ++folder)
+	{
+		if (!CheckGuipStringLength(
+				project.GetLastFolder((GuProjectFolderKind)folder),
+				kFolderFieldNames[folder], projectPath, err))
+			return FailGuipValidation(err, errorText);
+	}
 	return TRUE;
 }
 
@@ -1189,6 +1212,14 @@ static BOOL BuildGuipImage(const GuProject& project, std::vector<BYTE>& outImage
 			return FALSE;
 		if (!PutImageSection(buf, project.GetResources(), TRUE))
 			return FALSE;
+
+		// 4) Стартовые папки диалогов v22: пять UTF-8 строк в порядке
+		//    GuProjectFolderKind (пустая строка — папка не задана).
+		for (int folder = 0; folder < GuProjectFolder_Count; ++folder)
+		{
+			if (!buf.PutUtf8(project.GetLastFolder((GuProjectFolderKind)folder)))
+				return FALSE;
+		}
 	}
 
 	outImage.clear();
@@ -1572,7 +1603,21 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 		project.AssignResources(resources);
 	}
 
-	// 6) Применить прочитанные экраны (внутри проверится активный индекс).
+	// 6) v22: стартовые папки диалогов — пять UTF-8 строк в порядке
+	//    GuProjectFolderKind (пустая — папка не задана). Для старых файлов
+	//    остаются пустыми (дефолт нового документа).
+	if (header.formatVersion >= 22)
+	{
+		for (int folder = 0; folder < GuProjectFolder_Count; ++folder)
+		{
+			CString folderPath;
+			if (!ReadUtf8String(file, folderPath))
+				return FALSE;
+			project.SetLastFolder((GuProjectFolderKind)folder, folderPath);
+		}
+	}
+
+	// 7) Применить прочитанные экраны (внутри проверится активный индекс).
 	project.AssignScreens(screens, (size_t)activeIndex);
 	// Ссылки на внешние файлы (v16 и ниже) обнулены — сообщаем их число пользователю.
 	project.AddLegacyAssetsDropped(legacyDropped);

@@ -20,7 +20,7 @@
 |---------|-----------------|
 | `model/` | Проект, экраны, элементы, примитивы, формат `.guip`, таблицы ресурсов, парсер шрифтов, идентификаторы, пути, журнал диагностики |
 | `view/` | Холст, панели (дерево, ресурсы, свойства, цвет), диалоги, логический растр, порт растеризаторов МК, текст lcd_ui, кэши отрисовки |
-| `export/` | Кодогенерация tgui E5 (заголовок, init, экраны, функции-заглушки, шрифты), manifest; каталог для будущего `cimg` (E6) |
+| `export/` | Кодогенерация tgui E5–E6 (заголовок, init, экраны, функции-заглушки, шрифты), `GuExportImages.cpp`, встроенный кодировщик cimg `export/cimg/GuCimgEncoder.*`, manifest |
 | Корень приложения | `MainFrm` (окно, меню, команды, импорт, MRU, экспорт), `ChildView` (холст, ввод, отрисовка), `DesignHostWnd` (раскладка областей), `gui_constructApp`, `gui_construct.rc` |
 
 Планируемые каталоги из ранней архитектуры (`model/`, `view/`, `export/`) уже
@@ -44,7 +44,7 @@
 | `GuipFormat.h`, `GuipFile.cpp` | Двоичные структуры `.guip`, чтение/запись, строка/образ файла, атомарное сохранение |
 | `GuIdentifier.*` | Политика C-идентификаторов: `Sanitize`, `MakeUnique`, `IsValid`, ключевые слова C/C++ |
 | `GuTypes.*` | Общие типы: `GuRect`, `GuFont`, состояния, выравнивания, привязка/клэмп/снап прямоугольников (`GuRectClampToDisplay`, `GuRectSnapMove`, `GuRectSnapResizeCorner`, `GuRectSnapMoveDirection`) |
-| `GuProjectPath.*` | `GuPathNormalizeGuipFilePath`, `GuPathGetExecutableDirectory` |
+| `GuProjectPath.*` | `GuPathNormalizeGuipFilePath`, `GuPathGetExecutableDirectory`, `GuPathNormalizeFolder`, `GuPathGetContainingDirectory` (стартовые папки диалогов v22) |
 | `GuFileTrace.*` | Диагностический журнал (при `GU_FILE_TRACE=1`) |
 | `GuElementBgBmp.*` | Декодирование байт `IMAGE` в растр RGB565, чтение пиксельных размеров (`GuImageReadPixelSize`) и кэш по «индекс + ревизия» |
 
@@ -59,11 +59,11 @@
 | `CGuPropertiesPane` (`view/GuPropertiesPane.*`, `GuPropertyUiStrings.cpp`) | Панель свойств: дерево групп и строк, правка модели, синхронизация, выбор цвета, шрифта, изображения, `Rebuild*` |
 | `CGuPropertyGridCtrl` | Наследник `CMFCPropertyGridCtrl`, перехватывает `Tab` для перехода между полями |
 | `CGuPropertyGridColorProperty`, `CGuPropGridColorEdit`, `CGuColorPickerDlg` | Строка цвета с квадратиком-образцом и in-place hex-редактором; собственный модальный диалог выбора цвета |
-| `GuLogicalSurface` (`view/GuLogicalSurface.*`) | 32-битный top-down DIB логического размера дисплея (`0xAARRGGBB`; alpha 0 — не рисовалось) |
+| `GuLogicalSurface` (`view/GuLogicalSurface.*`) | 32-битный top-down DIB логического размера дисплея (`0xAARRGGBB`; alpha 0 — не рисовалось, 0xFF — непрозрачно, промежуточная — полупрозрачный пиксель, смешивается при выводе в кадр) |
 | `GuPrimRaster.*` | 1:1 порт растеризаторов `ili9341` для примитивов и элементов |
 | `GuLcdUiText.*` | Порт `DrawChar`/`DrawText`/`_tgui_DrawStringInRect`, кэш раскладки, измерение области |
 | `GuDesignUnderlayDraw.*` | Подготовка и вывод подложки «Дизайн» (`AlphaBlend`), фонового изображения экрана (`GuDrawScreenBgImage`) |
-| `GuLogicalPixelDraw.*` | Только шахматка прозрачности (`GuLogicalFill_TransparencyChecker`) |
+| `GuLogicalPixelDraw.*` | Только полупрозрачная (alpha ≈ 30 %) шахматка прозрачности (`GuLogicalFill_TransparencyChecker`) |
 | `CMainFrame` (`MainFrm.*`) | Главное окно, меню, акселераторы, MRU, сохранение/восстановление layout, команды импорта/экспорта, `PreTranslateMessage` |
 | `Cgui_constructApp` (`gui_construct.cpp`) | Точка входа, профиль, восстановление layout до `ShowWindow`, запуск/останов журнала |
 | Диалоги (`view/Gu*Dlg.*`) | Выбор цвета, размер сетки, подтверждения удаления (`GuConfirmDeleteScreen/Element`/примитива) |
@@ -91,6 +91,7 @@ GuProject
 ├─ m_resources (FONT / IMAGE / UNDERLAY + ревизия)
 ├─ m_elementClipboard (снимок элемента + состояние отображения), m_styleClipboard
 ├─ m_path, m_modified, счётчики предупреждений загрузки/сохранения
+├─ m_lastFolders[GuProjectFolder_Count] — стартовые папки диалогов (.guip v22)
 ```
 
 - **Координаты элемента:** в редакторе X/Y левого верхнего угла + ширина/высота;
@@ -103,9 +104,11 @@ GuProject
   геометрии синхронизируются с пиксельным размером ресурса
   (`GuProject::GetImagePixelSize`/`SyncImagePrimitiveGeometry`) при загрузке,
   выборе картинки и замене ресурса; менять размер пользователю нельзя.
-- **Режим «Дизайн»:** `previewState` и `locked` хранятся параллельно элементам
-  (`GuScreen::GetElementDesignData`); «Зафиксирован» запрещает move/resize,
-  правку свойств (кроме «Дизайн») и удаление.
+- **Режим «Дизайн»:** `previewState` (состояние отображения: предпросмотр на
+  холсте и начальные `options.active/pressed/disabled` в export) и `locked`
+  хранятся параллельно элементам (`GuScreen::GetElementDesignData`);
+  «Зафиксирован» запрещает move/resize, правку свойств (кроме «Дизайн») и
+  удаление.
 - **Связи экранов:** `prevscreen` у экрана и `childscreen` у элемента — имена
   экранов проекта (не индексы). При переименовании `SetScreenName` ссылки
   обновляются; при удалении экрана `DeleteScreen` → `ClearScreenReferences`
@@ -138,12 +141,14 @@ GuProject
 6. **Примитивы валидны:** каждый примитив удовлетворяет `GuPrimitiveValidateAndClamp`
    (полный перечень — [rendering.md](rendering.md)); при загрузке непригодные
    записи отбрасываются.
-7. **Инвариант декора:** если у экрана есть примитивы фона, его
+7. **Инвариант фона/декора:** если у экрана есть примитивы фона или
+   фон-картинка (`GuScreen::RequiresGeneratedPaint()`), его
    `funcs._callpaint = Custom` с именем `_tgui_<Screen>ScreenPaint`; удаление
-   последнего примитива возвращает «По умолчанию». Поддерживается
-   `GuScreen::SyncDecorPaintInvariant()` из add/insert/remove/clear примитивов
-   и `SetName`; первое добавление примитива в экран с пользовательской
-   отрисовкой требует подтверждения в дереве.
+   последнего примитива и снятие фон-картинки возвращают «По умолчанию».
+   Поддерживается `GuScreen::SyncDecorPaintInvariant()` из
+   add/insert/remove/clear примитивов, `SetBgImageIndex`, `SetName` и после
+   чтения тела экрана в `GuipFile.cpp`; первое добавление примитива в экран с
+   пользовательской отрисовкой требует подтверждения в дереве.
 8. **Текст/цвета/геометрия элемента:** цвета RGB565; `border_width` —
    внутрь `position`; `radius ≤ min(w,h)/2` (иначе кламп при валидации);
    текстовые области нормализованы и следуют за элементом при «Весь элемент».
@@ -190,7 +195,9 @@ GuProject
   `<путь>.tmp` + `MoveFileEx`, обновляет `m_path`, сбрасывает счётчики;
   `LoadFromFile` читает во временный `GuProject`, подменяет текущий только при
   успехе, очищает кэш BMP, снимает выделение, при исправлении имён помечает
-  документ изменённым.
+  документ изменённым. Оба пути (загрузка и сохранение) выставляют
+  `m_lastFolders[GuProjectFolder_OpenProject]` в каталог файла проекта;
+  `SetLastFolder` при изменении пути помечает документ изменённым (v22).
 
 ## Правила именования объектов
 
@@ -221,9 +228,14 @@ GuProject
   maximized, нормальные границы из `GetWindowPlacement`); восстановление до
   `ShowWindow`, сохранение в `OnClose`;
 - `Layout\ResourcePaneHeight`, ширина дерева (в `DesignHostWnd`),
-  `Resources\ActiveTab`, `Import\FontsDir`, `Import\ImagesDir`, `ExportDir`;
+  `Resources\ActiveTab`;
 - MRU последних проектов (`LoadStdProfileSettings(10)`, меню «Файл → Открыть
   последний проект»).
+
+Стартовые папки диалогов (открытие проекта, импорт шрифтов/изображений/подложек,
+экспорт) в профиль приложения больше не пишутся: с `.guip` v22 они хранятся в
+модели (`GuProject::GetLastFolder`/`SetLastFolder`, абсолютные пути) и
+сериализуются в файл проекта.
 
 Окно по умолчанию открывается по ресурсу `IDR_MAINFRAME`, если запись профиля
 непригодна (версия, границы меньше 640×480, вывернуты, не пересекаются ни с

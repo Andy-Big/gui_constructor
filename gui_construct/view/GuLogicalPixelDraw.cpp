@@ -69,6 +69,13 @@ static void ComputeInnerRoundRect(
 	outInnerRadius = innerR;
 }
 
+// Непрозрачность шахматки «прозрачности»: 30 % (77/255 ≈ 0.30), т.е. поле
+// прозрачно примерно на 70 % — сквозь него видны всё, что лежит ниже: фон
+// экрана, примитивы, подложка «Дизайн», сетка и элементы, нарисованные раньше.
+// Смешение делает GuLogicalSurface (FillRunBlend для уже нарисованных пикселей
+// растра) и FlushLogicalSurface (для пикселей кадра под растр).
+static const BYTE kTransparencyCheckerAlpha = 77;
+
 // Цвет клетки шахматки «прозрачности» в логических координатах дисплея (как в Photoshop).
 static COLORREF TransparencyCheckerColorAt(int lx, int ly)
 {
@@ -128,6 +135,7 @@ void GuDrawRoundRectFillBorderLogical(
 	{
 		int runLeft = 0;			// начало текущего пробега (логический X)
 		COLORREF runColor = 0;		// цвет текущего пробега
+		BYTE runAlpha = 0xFF;		// alpha текущего пробега (у шахматки — kTransparencyCheckerAlpha)
 		BOOL runActive = FALSE;		// TRUE — пробег начат
 
 		for (int x = left; x <= right; ++x)
@@ -137,13 +145,17 @@ void GuDrawRoundRectFillBorderLogical(
 				// Скругление вырезало пиксель — текущий пробег заканчивается.
 				if (runActive)
 				{
-					surface.FillRun(runLeft, y, x - runLeft, runColor);
+					if (runAlpha != 0xFF)
+						surface.FillRunBlend(runLeft, y, x - runLeft, runColor, runAlpha);
+					else
+						surface.FillRun(runLeft, y, x - runLeft, runColor);
 					runActive = FALSE;
 				}
 				continue;
 			}
 
 			COLORREF cr = fillColor;
+			BYTE crAlpha = 0xFF;
 			if (borderWidthLogical > 0)
 			{
 				if (hasInner && PointInRoundRectInclusive(
@@ -152,7 +164,10 @@ void GuDrawRoundRectFillBorderLogical(
 					innerRadius))
 				{
 					if (fillPattern == GuLogicalFill_TransparencyChecker)
+					{
 						cr = TransparencyCheckerColorAt(x, y);
+						crAlpha = kTransparencyCheckerAlpha;
+					}
 					else
 						cr = fillColor;
 				}
@@ -160,24 +175,37 @@ void GuDrawRoundRectFillBorderLogical(
 					cr = borderColor;
 			}
 			else if (fillPattern == GuLogicalFill_TransparencyChecker)
+			{
 				cr = TransparencyCheckerColorAt(x, y);
+				crAlpha = kTransparencyCheckerAlpha;
+			}
 
 			if (!runActive)
 			{
 				runLeft = x;
 				runColor = cr;
+				runAlpha = crAlpha;
 				runActive = TRUE;
 			}
-			else if (cr != runColor)
+			else if (cr != runColor || crAlpha != runAlpha)
 			{
-				surface.FillRun(runLeft, y, x - runLeft, runColor);
+				if (runAlpha != 0xFF)
+					surface.FillRunBlend(runLeft, y, x - runLeft, runColor, runAlpha);
+				else
+					surface.FillRun(runLeft, y, x - runLeft, runColor);
 				runLeft = x;
 				runColor = cr;
+				runAlpha = crAlpha;
 			}
 		}
 
 		if (runActive)
-			surface.FillRun(runLeft, y, right - runLeft + 1, runColor);
+		{
+			if (runAlpha != 0xFF)
+				surface.FillRunBlend(runLeft, y, right - runLeft + 1, runColor, runAlpha);
+			else
+				surface.FillRun(runLeft, y, right - runLeft + 1, runColor);
+		}
 	}
 }
 

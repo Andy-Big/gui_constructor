@@ -267,7 +267,7 @@ void CGuPropertiesPane::SyncGridScreenFuncCustomFields(const GuScreen* scr)
 	};
 	const Row rows[] = {
 		{ PropScreenCustomCallPaint, scr->GetCallPaintKind() == GuScreenFunc_Custom
-			&& !scr->HasDecor(), &scr->GetCustomCallPaintName() },
+			&& !scr->RequiresGeneratedPaint(), &scr->GetCustomCallPaintName() },
 		{ PropScreenCustomCallProcess, scr->GetCallProcessKind() == GuScreenFunc_Custom,
 			&scr->GetCustomCallProcessName() },
 	};
@@ -864,9 +864,10 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 		scr->GetCallProcessKind() == GuScreenFunc_Custom, PropScreenCustomCallProcess));
 	m_wndPropGrid.AddProperty(pFuncsGroup);
 
-	// Декор фона (примитивы): _callpaint назначается автоматически и менять его
-	// нельзя — декорная функция печатает фон, декор и кнопки (plan_export.md).
-	if (scr->HasDecor())
+	// Фон/декор (примитивы или фон-картинка): _callpaint назначается
+	// автоматически и менять его нельзя — собственная функция печатает фон,
+	// декор и кнопки (plan_export.md, инвариант фона/декора).
+	if (scr->RequiresGeneratedPaint())
 	{
 		if (pPaintFunc != NULL)
 		{
@@ -968,7 +969,8 @@ void CGuPropertiesPane::RebuildGrid()
 		return;
 	}
 
-	// Группа «Дизайн»: имя, предпросмотр, фиксация (имя пойдёт в export).
+	// Группа «Дизайн»: имя, состояние отображения, фиксация (имя и состояние
+	// пойдут в export: имя — идентификатором кнопки, состояние — options.*).
 	CMFCPropertyGridProperty* pDesign = new CMFCPropertyGridProperty(
 		GU_PROP_STR_DESIGN_GROUP);
 	CMFCPropertyGridProperty* pElemName = new CMFCPropertyGridProperty(
@@ -1829,20 +1831,38 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 			return FALSE;
 		scr->SetBgImageIndex(index);
 		project.SetModified(TRUE);
+		// Инвариант фона: при наличии фон-картинки _callpaint закреплён за
+		// generated-функцией _tgui_<Screen>ScreenPaint (как и при декоре).
+		// Обновляем строку «Отрисовка» и поля имени без перестройки сетки.
+		CMFCPropertyGridProperty* pPaint = FindPropertyById(PropScreenCallPaint);
+		if (pPaint != NULL)
+		{
+			if (scr->RequiresGeneratedPaint())
+			{
+				pPaint->SetValue((_variant_t)GU_PROP_STR_FUNC_PAINT_DECOR);
+				SetPropertyTreeEnabled(pPaint, FALSE);
+			}
+			else
+			{
+				pPaint->SetValue((_variant_t)GuScreenFuncKindDisplayName(scr->GetCallPaintKind()));
+				SetPropertyTreeEnabled(pPaint, TRUE);
+			}
+		}
+		SyncGridScreenFuncCustomFields(scr);
 		return TRUE;
 	}
 	case PropScreenCallPaint:
 	{
-		// Декор фона: режим закреплён за декорной функцией, поменять нельзя.
-		if (scr->HasDecor())
+		// Фон/декор: режим закреплён за generated-функцией, поменять нельзя.
+		if (scr->RequiresGeneratedPaint())
 			return TRUE;
 		GuScreenFuncKind kind;
 		if (GuParseScreenFuncKindName(str, kind))
 		{
 			scr->SetCallPaintKind(kind);
 			// «Своя» без имени — автоподстановка <имя экрана>_PaintFunc.
-			// У декора имя производное (_tgui_<Screen>ScreenPaint) и уже задано.
-			if (kind == GuScreenFunc_Custom && !scr->HasDecor()
+			// У фона/декора имя производное (_tgui_<Screen>ScreenPaint) и уже задано.
+			if (kind == GuScreenFunc_Custom && !scr->RequiresGeneratedPaint()
 				&& scr->GetCustomCallPaintName().IsEmpty())
 			{
 				scr->SetCustomCallPaintName(
@@ -1870,8 +1890,8 @@ BOOL CGuPropertiesPane::ApplyScreenPropertyChange(
 		return TRUE;
 	}
 	case PropScreenCustomCallPaint:
-		// Имя декорной функции производно от имени экрана и не редактируется.
-		if (scr->HasDecor())
+		// Имя generated-функции производно от имени экрана и не редактируется.
+		if (scr->RequiresGeneratedPaint())
 			return TRUE;
 		scr->SetCustomCallPaintName(str);
 		project.SetModified(TRUE);

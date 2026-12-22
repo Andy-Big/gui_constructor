@@ -20,6 +20,9 @@ public:
 	UINT32 GetHeight() const { return m_height; }
 	// Пиксель (x, y), y=0 — верх изображения; вне диапазона — 0.
 	UINT16 GetPixel(UINT32 x, UINT32 y) const;
+	// Весь растр RGB565 (width*height, строки сверху вниз) — для экспорта в cimg.
+	// Ссылка действительна до Clear()/перезагрузки растра.
+	const std::vector<UINT16>& GetPixels() const { return m_pixels; }
 
 	// Разобрать изображение из памяти (байты исходного файла PNG/BMP/JPG, без перекодирования),
 	// привести пиксели к RGB565. При ошибке Clear() и FALSE.

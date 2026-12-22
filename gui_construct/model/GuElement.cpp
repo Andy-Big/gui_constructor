@@ -330,10 +330,10 @@ void GuElement::SyncAfterNewPlacement()
 	ApplyDefaultStyle();
 }
 
-// Состояние, которое реально увидит МК: _tgui_DefaultButtonPaint берёт press-цвета
-// только при options.repaintonpress, иначе остаётся Enabled/Active. Active — тоже
-// состояние выполнения (switched-кнопки), в редакторе выбирается вручную, поэтому
-// «Pressed без флага» откатывается именно в Enabled.
+// Состояние, которое реально увидит МК при данной отрисовке: _tgui_DefaultButtonPaint
+// берёт press-цвета только при options.repaintonpress, иначе остаётся
+// Enabled/Active. Поэтому «Pressed без флага» для предпросмотра откатывается
+// именно в Enabled.
 GuVisualState GuElement::GetPreviewVisualState(GuVisualState state) const
 {
 	if (state == GuVisualState_Press && !m_repaintOnPress)

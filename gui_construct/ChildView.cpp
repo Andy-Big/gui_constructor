@@ -1194,7 +1194,8 @@ void CChildView::DrawHandle(CDC& dc, int cx, int cy, COLORREF color) const
 // совпадают пиксель в пиксель, включая толщину рамки и скругление.
 //
 // Шахматка «прозрачности» — редакторская заглушка (когда фон-BMP не загрузился),
-// на МК её нет: рисуется прежней попиксельной маской.
+// на МК её нет: рисуется попиксельной маской и полупрозрачна на ~70 %
+// (alpha ≈ 30 %), чтобы сквозь неё были видны слои и элементы ниже.
 void CChildView::DrawElementFillAndBorder(GuLogicalSurface& surface, const GuRect& logicalOuter,
 	int cornerRadiusLogical, int borderWidthLogical, COLORREF fillCr, COLORREF borderCr,
 	GuLogicalFillPattern fillPattern) const
@@ -1277,7 +1278,8 @@ void CChildView::DrawPrimitives(CDC& dc, const CRect& device, DWORD* targetBits,
 		// Изображение — не фигура: пиксели берутся из ресурса IMAGE проекта
 		// (тот же кэш GDI+ → RGB565, что у фона элемента) и рисуются от левого
 		// верхнего угла (x1, y1) в натуральном размере, с обрезкой краем дисплея.
-		// Нет картинки/декодирование не удалось — шахматка-заглушка в габарите.
+		// Нет картинки/декодирование не удалось — полупрозрачная (на ~70 %)
+		// шахматка-заглушка в габарите; смешивается в FlushLogicalSurface.
 		if (prim->kind == GuPrim_Image)
 		{
 			const GuImageResource* pImage =
@@ -1448,6 +1450,9 @@ void CChildView::DrawElements(CDC& dc, const CRect& device, DWORD* targetBits, i
 			}
 			else
 			{
+				// Картинки для состояния нет — полупрозрачная (на ~70 %) шахматка:
+				// смешивается с уже нарисованными элементами (FillRunBlend) и слоями
+				// кадра (FlushLogicalSurface), поэтому видно всё, что лежит ниже.
 				const COLORREF fillCr = GuRgb565ToColorRef(elem->GetBackColorForVisualState(vis));
 				const COLORREF borderCr = GuRgb565ToColorRef(elem->GetBorderColorForVisualState(vis));
 				DrawElementFillAndBorder(m_logicalSurface, elem->GetPosition(),
@@ -1776,9 +1781,13 @@ static void GuBuildPixelMap(std::vector<int>& out, int count, int origin, int zo
 // размера targetWidth × targetHeight. Если буфер не DIB (targetBits == NULL),
 // растр просто очищается: вывести его без прямой записи в память нечем.
 //
-// Пишутся только пиксели с alpha != 0. Область ограничивается клипом dc
-// (частичная инвалидация) и видимой частью дисплея, поэтому раскрывается
-// не весь растр, а только нужные строки/столбцы.
+// Пишутся только пиксели с alpha != 0: непрозрачные (alpha = 0xFF) заменяют
+// пиксель кадра (или смешиваются 50/50 при halfBlend), полупрозрачные
+// (0 < alpha < 0xFF, например шахматка «прозрачности») смешиваются с уже
+// нарисованным в кадре пикселем — сквозь них видны фон, примитивы, подложка
+// и сетка. Область ограничивается клипом dc (частичная инвалидация) и видимой
+// частью дисплея, поэтому раскрывается не весь растр, а только нужные
+// строки/столбцы.
 void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* targetBits, int targetWidth, int targetHeight,
 	BOOL halfBlend)
 {
@@ -1848,8 +1857,10 @@ void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* target
 		for (int lx = lx0; lx < lx1; ++lx)
 		{
 			const DWORD px = srcRow[lx];
-			// Старший байт — признак «пиксель нарисован» (0 — не рисовался).
-			if ((px & 0xFF000000u) == 0)
+			// Alpha: 0 — пиксель не рисовался (пропуск), 0xFF — непрозрачный,
+			// промежуточный — полупрозрачный (шахматка «прозрачности»).
+			const int alpha = (int)((px >> 24) & 0xFF);
+			if (alpha == 0)
 				continue;
 
 			const int dx0 = max(xMap[lx], vis.left);
@@ -1864,18 +1875,40 @@ void CChildView::FlushLogicalSurface(CDC& dc, const CRect& device, DWORD* target
 			for (int dy = dy0; dy < dy1; ++dy)
 			{
 				DWORD* dst = targetBits + (size_t)dy * (size_t)targetWidth + (size_t)dx0;
-				if (!blendElements)
+				if (alpha == 0xFF && !blendElements)
 				{
 					for (int i = 0; i < w; ++i)
 						dst[i] = rgb;
 				}
-				else
+				else if (alpha == 0xFF)
 				{
 					// Half-and-half без деления: (dst + src) >> 1 по каналам.
 					for (int i = 0; i < w; ++i)
 					{
 						const DWORD old = dst[i] & 0x00FFFFFFu;
 						dst[i] = ((rgb >> 1) & 0x007F7F7Fu) + ((old >> 1) & 0x007F7F7Fu);
+					}
+				}
+				else
+				{
+					// Полупрозрачный пиксель: смешиваем с тем, что уже в кадре.
+					// Вес источника — alpha / 255; в слое «Фон» (blendElements)
+					// вклад элемента дополнительно ослабляется вдвое (≈ 50 %).
+					const int srcW = blendElements ? ((alpha + 1) >> 1) : alpha;
+					const int dstW = 255 - srcW;
+					const int sr = (int)((rgb >> 16) & 0xFFu);
+					const int sg = (int)((rgb >> 8) & 0xFFu);
+					const int sb = (int)(rgb & 0xFFu);
+					for (int i = 0; i < w; ++i)
+					{
+						const DWORD old = dst[i] & 0x00FFFFFFu;
+						const int dr = (int)((old >> 16) & 0xFFu);
+						const int dg = (int)((old >> 8) & 0xFFu);
+						const int db = (int)(old & 0xFFu);
+						const DWORD r = (DWORD)((sr * srcW + dr * dstW + 127) / 255);
+						const DWORD g = (DWORD)((sg * srcW + dg * dstW + 127) / 255);
+						const DWORD b = (DWORD)((sb * srcW + db * dstW + 127) / 255);
+						dst[i] = (r << 16) | (g << 8) | b;
 					}
 				}
 			}

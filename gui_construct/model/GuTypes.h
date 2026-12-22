@@ -136,7 +136,8 @@ enum GuTextAlignV
 };
 
 // Визуальное состояние виджета tgui (пары textcolor_* / backcolor_* / BMP).
-// Используется на холсте для предпросмотра; не сериализуется в .guip и не экспортируется.
+// Хранится в .guip как «Состояние отображения» элемента: используется на холсте
+// для предпросмотра и задаёт начальные options.active/pressed/disabled в export.
 enum GuVisualState
 {
 	GuVisualState_En = 0,	// Enabled (en)

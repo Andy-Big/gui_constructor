@@ -1,9 +1,11 @@
-﻿// GuExportScreens.cpp : генерация tgui-кода экранов (E5, docs/plan_export.md).
+﻿// GuExportScreens.cpp : генерация tgui-кода экранов (E6, docs/plan_export.md).
 //
 // На каждый экран пишутся <screen>.h/<screen>.cpp: массивы TG_BUTTON, сам TG_SCREEN,
-// функция _tgui_Generated_<Screen>Init() и (при примитивах фона) декорная функция
-// отрисовки _tgui_<Screen>ScreenPaint(). Пользовательские обработчики — в отдельных
-// funcs-файлах, которые создаются ОДИН РАЗ и экспортом не перезаписываются.
+// функция _tgui_Generated_<Screen>Init() и (при примитивах фона или фон-картинке)
+// собственная отрисовка _tgui_<Screen>ScreenPaint(): фон/декор, затем кнопки.
+// Пользовательские обработчики — в отдельных funcs-файлах, которые создаются ОДИН
+// РАЗ: существующий пользовательский код экспорт не перезаписывает, но дописывает
+// в них прототипы и заглушки новых обработчиков (аддитивное дополнение).
 //
 // Общий tgui_generated.h держит extern'ы экранов, тип TguiGeneratedPrimitive,
 // прототипы инициализации и всех пользовательских функций (одна функция может
@@ -118,15 +120,13 @@ static CString ElementPressFunc(GuElementFuncKind kind, const CString& customNam
 	return CString(_T("NULL"));
 }
 
-// funcs._callpaint экрана: декор → производное имя, Custom → имя, иначе Default.
+// funcs._callpaint экрана: фон/декор → производное имя, Custom → имя, иначе Default.
 static CString ScreenPaintFunc(const GuScreen& scr)
 {
+	if (scr.RequiresGeneratedPaint())
+		return scr.MakeDecorPaintName();
 	if (scr.GetCallPaintKind() == GuScreenFunc_Custom)
-	{
-		if (scr.HasDecor())
-			return scr.MakeDecorPaintName();
 		return scr.GetCustomCallPaintName();
-	}
 	return CString(_T("_tgui_DefaultScreenPaint"));
 }
 
@@ -138,15 +138,15 @@ static CString ScreenProcessFunc(const GuScreen& scr)
 	return CString(_T("_tgui_DefaultScreenProcess"));
 }
 
-// options.bgpaint: до E6 картинок нет, поэтому BGP_IMAGE печатается как BGP_FILL
-// (фон сплошным цветом) — иначе прошивка пыталась бы рисовать NULL-cimg.
+// options.bgpaint: BGP_IMAGE выгружается как есть — прошивка рисует
+// bgimagename_<state> через _tgui_DrawCimg (сигнатура без размера, E6).
 static CString BgPaintMacro(GuBgPaint paint)
 {
 	switch (paint)
 	{
 	case GuBgPaint_None:	return CString(_T("BGP_NONE"));
 	case GuBgPaint_Screen:	return CString(_T("BGP_SCREEN"));
-	case GuBgPaint_Image:	return CString(_T("BGP_FILL"));
+	case GuBgPaint_Image:	return CString(_T("BGP_IMAGE"));
 	case GuBgPaint_Fill:
 	default:				return CString(_T("BGP_FILL"));
 	}
@@ -201,7 +201,7 @@ static void AppendCustomName(std::vector<CString>& list, const CString& name)
 // Декорная функция реализуется в <screen>.cpp и заглушки не получает.
 static void CollectScreenCustomNames(const GuScreen& scr, std::vector<CString>& names)
 {
-	if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.HasDecor())
+	if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.RequiresGeneratedPaint())
 		AppendCustomName(names, scr.GetCustomCallPaintName());
 	if (scr.GetCallProcessKind() == GuScreenFunc_Custom)
 		AppendCustomName(names, scr.GetCustomCallProcessName());
@@ -223,7 +223,7 @@ static void CollectScreenCustomNames(const GuScreen& scr, std::vector<CString>& 
 }
 
 // Вид пользовательской функции: определяет, какой обработчик по умолчанию
-// вызывается из созданной ОДИН РАЗ заглушки. У press/longpress обработчика по
+// вызывается из создаваемой заглушки. У press/longpress обработчика по
 // умолчанию в tgui нет (там переход BTNA_* или NULL), поэтому их тело пустое.
 enum GuExportStubKind
 {
@@ -246,7 +246,7 @@ static GuExportStubKind StubKindForName(const GuScreen& scr, const CString& name
 	if (name.IsEmpty())
 		return GuStub_None;
 
-	if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.HasDecor()
+	if (scr.GetCallPaintKind() == GuScreenFunc_Custom && !scr.RequiresGeneratedPaint()
 		&& scr.GetCustomCallPaintName() == name)
 		return GuStub_ScreenPaint;
 	if (scr.GetCallProcessKind() == GuScreenFunc_Custom
@@ -275,9 +275,9 @@ static GuExportStubKind StubKindForName(const GuScreen& scr, const CString& name
 static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& customNames)
 {
 	GuExportWriter w;
-	w.Line(_T("// tgui_generated.h : сгенерировано gui_construct (E5)."));
+	w.Line(_T("// tgui_generated.h : сгенерировано gui_construct (E6)."));
 	w.Line(_T("// Ручная правка будет перезаписана при следующем экспорте."));
-	w.Line(_T("// Общие объявления generated-набора tgui: экраны, декор и инициализация."));
+	w.Line(_T("// Общие объявления generated-набора tgui: экраны, декор, изображения и инициализация."));
 	w.Line(_T("#ifndef GUI_GENERATED_TGUI_H"));
 	w.Line(_T("#define GUI_GENERATED_TGUI_H"));
 	w.Blank();
@@ -288,11 +288,12 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 	// Тип примитива декора. Порядок и смысл полей — как у GuPrimitive (модель),
 	// поэтому массив декора заполняется значениями из .guip без преобразований.
 	w.Line(_T("// Примитив фона экрана в сгенерированном виде (декоративный слой)."));
-	w.Line(_T("// kind: 0 — прямоугольник, 1 — круг, 2 — линия, 3 — текст;"));
-	w.Line(_T("// 4 — изображение (до E6 не выгружается: элемент таблицы есть, печать пропущена)."));
+	w.Line(_T("// kind: 0 — прямоугольник, 1 — круг, 2 — линия, 3 — текст, 4 — изображение;"));
 	w.Line(_T("// style: бит 0 — заливка, бит 1 — контур; цвета — RGB565."));
 	w.Line(_T("// Текст: text — UTF-8 надпись (NULL у фигур), font — GUIFNT_*, alignH/alignV"));
 	w.Line(_T("// соответствуют HTA_*/VTA_* и передаются в _tgui_DrawStringInRect."));
+	w.Line(_T("// Изображение: image — массив cimg из images/<name>.cpp (NULL у остальных видов),"));
+	w.Line(_T("// (x1, y1) — левый верхний угол; рисуется через _tgui_DrawCimg."));
 	w.Line(_T("typedef struct"));
 	w.Line(_T("{"));
 	w.Line(_T("\tuint8_t\tkind;"));
@@ -305,12 +306,31 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 	w.Line(_T("\tint16_t\ty1;"));
 	w.Line(_T("\tint16_t\tx2;"));
 	w.Line(_T("\tint16_t\ty2;"));
-	w.Line(_T("\tconst char *text;\t// надпись текста (kind 3), UTF-8; у фигур NULL"));
+	w.Line(_T("\tconst char *text;\t// надпись текста (kind 3), UTF-8; у прочих NULL"));
 	w.Line(_T("\tuint8_t\tfont;\t\t// индекс шрифта (GUIFNT_*), 0xFF — не задан"));
 	w.Line(_T("\tuint8_t\talignH;\t\t// HTA_LEFT/HTA_CENTER/HTA_RIGHT"));
 	w.Line(_T("\tuint8_t\talignV;\t\t// VTA_TOP/VTA_CENTER/VTA_BOTTOM"));
+	w.Line(_T("\tconst uint8_t *image;\t// байты cimg (kind 4), у прочих NULL"));
 	w.Line(_T("} TguiGeneratedPrimitive;"));
 	w.Blank();
+
+	// Используемые изображения проекта: массивы cimg из images/<name>.cpp.
+	// Объявления здесь, чтобы per-screen файлы видели символы без лишних include.
+	if (!ctx.m_images.empty())
+	{
+		w.Line(_T("// Изображения проекта (cimg-массивы из images/<name>.cpp)."));
+		w.Line(_T("// extern \"C\": определения в .cpp дают символы с C-линковкой."));
+		w.Line(_T("extern \"C\" {"));
+		for (size_t i = 0; i < ctx.m_images.size(); ++i)
+		{
+			CString line;
+			line.Format(_T("extern unsigned char\t%s[%u];"),
+				(LPCTSTR)ctx.m_images[i].m_name, (unsigned)ctx.m_images[i].m_cimg.size());
+			w.Line(line);
+		}
+		w.Line(_T("}"));
+		w.Blank();
+	}
 
 	// Экраны проекта: extern'ы и инициализация.
 	w.Line(_T("// Экраны проекта (порядок — порядок проекта)."));
@@ -377,7 +397,7 @@ static BOOL WriteInitCpp(GuExportContext& ctx)
 	const GuTguiConfig& cfg = ctx.m_project.GetTguiConfig();
 
 	GuExportWriter w;
-	w.Line(_T("// tgui_generated_init.cpp : сгенерировано gui_construct (E5)."));
+	w.Line(_T("// tgui_generated_init.cpp : сгенерировано gui_construct (E6)."));
 	w.Line(_T("// Ручная правка будет перезаписана при следующем экспорте."));
 	w.Blank();
 	w.Line(_T("#include \"tgui_generated.h\""));
@@ -580,6 +600,10 @@ static BOOL WriteInitCpp(GuExportContext& ctx)
 	w.Line(_T("\t\t\tbreak;"));
 	w.Line(_T("\t\t}"));
 	w.Blank();
+	w.Line(_T("\t\tcase 4:\t// изображение: массив cimg, (x1, y1) — левый верхний угол"));
+	w.Line(_T("\t\t\t_tgui_DrawCimg((uint8_t*)p->image, p->x1, p->y1);"));
+	w.Line(_T("\t\t\tbreak;"));
+	w.Blank();
 	w.Line(_T("\t\tdefault:"));
 	w.Line(_T("\t\t\tbreak;"));
 	w.Line(_T("\t\t}"));
@@ -597,7 +621,7 @@ static BOOL WriteInitCpp(GuExportContext& ctx)
 static BOOL WriteScreenHeader(GuExportContext& ctx, const GuScreen& scr)
 {
 	GuExportWriter w;
-	w.Line(_T("// Сгенерировано gui_construct (E5). Ручная правка будет перезаписана."));
+	w.Line(_T("// Сгенерировано gui_construct (E6). Ручная правка будет перезаписана."));
 	CString line;
 	line.Format(_T("// Экран «%s»: макросы кнопок и объявления generated-структур."), (LPCTSTR)scr.GetName());
 	w.Line(line);
@@ -663,10 +687,10 @@ static BOOL WriteScreenHeader(GuExportContext& ctx, const GuScreen& scr)
 	w.Blank();
 	line.Format(_T("void _tgui_Generated_%sInit(void);"), (LPCTSTR)scr.GetName());
 	w.Line(line);
-	if (scr.HasDecor())
+	if (scr.RequiresGeneratedPaint())
 	{
 		w.Blank();
-		w.Line(_T("// Отрисовка экрана с декором: фон → примитивы декора → кнопки."));
+		w.Line(_T("// Отрисовка экрана: фон (цвет или cimg) → примитивы декора → кнопки."));
 		line.Format(_T("void %s(void *tguiobj, void *param);"), (LPCTSTR)scr.MakeDecorPaintName());
 		w.Line(line);
 	}
@@ -679,8 +703,8 @@ static BOOL WriteScreenHeader(GuExportContext& ctx, const GuScreen& scr)
 	return GuExportWriteGeneratedFile(ctx, rel, w);
 }
 
-// Таблица примитивов декора и декорная функция отрисовки экрана.
-static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExportWriter& w)
+// Таблица примитивов декора экрана (только если примитивы есть).
+static void WriteScreenDecorTable(GuExportContext& ctx, const GuScreen& scr, GuExportWriter& w)
 {
 	CString line;
 	line.Format(_T("// Примитивы фона экрана «%s» в порядке отрисовки (нижний — первым)."),
@@ -694,7 +718,18 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 		const GuPrimitive* prim = scr.GetPrimitive(p);
 		if (prim == NULL)
 			continue;
-		line.Format(_T("\t{ %d, %d, %d, %d, 0x%04X, 0x%04X, %d, %d, %d, %d, %s, %s, %d, %d },"),
+
+		// У вида «Изображение» — указатель на массив cimg из images/<name>.cpp;
+		// без выбранной картинки (или при ошибке preflight) — NULL.
+		CString imageExpr(_T("NULL"));
+		if (prim->kind == GuPrim_Image)
+		{
+			const CString sym = ctx.ImageSymbol(prim->imageIndex);
+			if (!sym.IsEmpty())
+				imageExpr.Format(_T("(const uint8_t*)%s"), (LPCTSTR)sym);
+		}
+
+		line.Format(_T("\t{ %d, %d, %d, %d, 0x%04X, 0x%04X, %d, %d, %d, %d, %s, %s, %d, %d, %s },"),
 			(int)prim->kind, (int)prim->style,
 			(int)prim->borderWidth, (int)prim->radius,
 			(unsigned int)prim->colorFill, (unsigned int)prim->colorBorder,
@@ -705,16 +740,25 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 			(prim->kind == GuPrim_Text)
 				? (LPCTSTR)ctx.FontMacro(ctx.ResolvePrimitiveFont(scr, *prim)) : _T("0xFF"),
 			(prim->kind == GuPrim_Text) ? (int)prim->alignH : 0,
-			(prim->kind == GuPrim_Text) ? (int)prim->alignV : 0);
+			(prim->kind == GuPrim_Text) ? (int)prim->alignV : 0,
+			(LPCTSTR)imageExpr);
 		w.Line(line);
 	}
 	w.Line(_T("};"));
 	w.Blank();
+}
 
+// Собственная отрисовка экрана: фон (backcolor или cimg bgimagename), декор, кнопки.
+// Нужна экранам с примитивами фона или фон-картинкой: штатный
+// _tgui_DefaultScreenPaint прошивки вызывает закомментированную
+// _tgui_DrawCimgBackground, поэтому фон-картинку печатаем через _tgui_DrawCimg.
+static void WriteScreenPaint(const GuScreen& scr, GuExportWriter& w)
+{
+	CString line;
 	line.Format(_T("// Отрисовка экрана «%s»: фон, декор, затем кнопки."), (LPCTSTR)scr.GetName());
 	w.Line(line);
-	w.Line(_T("// Повторяет _tgui_DefaultScreenPaint, но между фоном и кнопками печатает"));
-	w.Line(_T("// примитивы фона; bgimagename до E6 не выгружается (NULL)."));
+	w.Line(_T("// Повторяет _tgui_DefaultScreenPaint, но фон-картинка рисуется через"));
+	w.Line(_T("// _tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0), а декор — до кнопок."));
 	line.Format(_T("void %s(void *tguiobj, void *param)"), (LPCTSTR)scr.MakeDecorPaintName());
 	w.Line(line);
 	w.Line(_T("{"));
@@ -730,16 +774,27 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 	w.Line(_T("\toldbackcolor = devLcd.GetCurrentBackColor();"));
 	w.Line(_T("\toldfont = devLcd.GetCurrentFont();"));
 	w.Blank();
-	w.Line(_T("\t// Фон экрана: Fill* красит bgcolor, а не frcolor (как в прошивке)."));
-	w.Line(_T("\tdevLcd.SetBackColor(thisscr->backcolor);"));
-	w.Line(_T("\tdevLcd.FillRect(0, 0, devLcd.GetScreenWidth() - 1, devLcd.GetScreenHeight() - 1);"));
+	w.Line(_T("\tif (thisscr->bgimagename != NULL)"));
+	w.Line(_T("\t{"));
+	w.Line(_T("\t\t// Фон-картинка: cimg-массив из images/<name>.cpp, от (0, 0), без заливки."));
+	w.Line(_T("\t\t_tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0);"));
+	w.Line(_T("\t}"));
+	w.Line(_T("\telse"));
+	w.Line(_T("\t{"));
+	w.Line(_T("\t\t// Фон экрана: Fill* красит bgcolor, а не frcolor (как в прошивке)."));
+	w.Line(_T("\t\tdevLcd.SetBackColor(thisscr->backcolor);"));
+	w.Line(_T("\t\tdevLcd.FillRect(0, 0, devLcd.GetScreenWidth() - 1, devLcd.GetScreenHeight() - 1);"));
+	w.Line(_T("\t}"));
 	w.Blank();
-	w.Line(_T("\t// Декор — часть фона, поэтому до кнопок."));
-	const CString decor = DecorSymbol(scr);
-	line.Format(_T("\tTGUI_GeneratedDrawDecor(%s, (uint16_t)(sizeof(%s) / sizeof(%s[0])));"),
-		(LPCTSTR)decor, (LPCTSTR)decor, (LPCTSTR)decor);
-	w.Line(line);
-	w.Blank();
+	if (scr.HasDecor())
+	{
+		w.Line(_T("\t// Декор — часть фона, поэтому до кнопок."));
+		const CString decor = DecorSymbol(scr);
+		line.Format(_T("\tTGUI_GeneratedDrawDecor(%s, (uint16_t)(sizeof(%s) / sizeof(%s[0])));"),
+			(LPCTSTR)decor, (LPCTSTR)decor, (LPCTSTR)decor);
+		w.Line(line);
+		w.Blank();
+	}
 	w.Line(_T("\tfor (i = 0; i < thisscr->btns_count; i++)"));
 	w.Line(_T("\t{"));
 	w.Line(_T("\t\tif (thisscr->buttons[i].funcs._call_paint != NULL)"));
@@ -752,15 +807,28 @@ static void WriteScreenDecor(GuExportContext& ctx, const GuScreen& scr, GuExport
 	w.Line(_T("\tdevLcd.SetFont(oldfont);"));
 	w.Line(_T("}"));
 	w.Blank();
+}
 
-	(void)ctx;
+// Начальные флаги TG_BUTTON::options.active/pressed/disabled по «Состоянию
+// отображения» элемента (GuVisualState из .guip v6). Состояния взаимоисключающие,
+// поэтому 1 получает только бит выбранного состояния, остальные — 0:
+//   Enabled → все три 0; Pressed → pressed = 1; Disabled → disabled = 1;
+//   Active → active = 1.
+// needrepaint сюда не входит: это служебный флаг выполнения (после memset = 0).
+static void ButtonInitialOptions(GuVisualState state, int& active, int& pressed, int& disabled)
+{
+	active = (state == GuVisualState_Act) ? 1 : 0;
+	pressed = (state == GuVisualState_Press) ? 1 : 0;
+	disabled = (state == GuVisualState_Dis) ? 1 : 0;
 }
 
 // Одна кнопка: memset и присваивания 1:1 с полями TG_BUTTON.
 // Позиция в массиве пишется именованной константой TG_BTN_<SCR>_<ELEM> из
 // заголовка экрана — в коде сразу видно, к какому элементу идёт обращение.
+// state — «Состояние отображения» элемента: им инициализируются
+// options.active/pressed/disabled, чтобы на МК кнопка стартовала в том же виде.
 static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuElement& elem,
-	GuExportWriter& w)
+	GuVisualState state, GuExportWriter& w)
 {
 	CString line;
 	line.Format(_T("\t// %s"), (LPCTSTR)elem.GetElementName());
@@ -771,7 +839,23 @@ static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuEl
 		(LPCTSTR)ButtonsSymbol(scr), (LPCTSTR)ButtonMacro(scr, elem));
 	w.Line(line);
 	w.Line(_T("\t\tmemset(tgb, 0, sizeof(TG_BUTTON));"));
-	w.Line(_T("\t\t// bgimagename_* = NULL: изображения не выгружаются до E6 (memset)."));
+
+	// Фоны кнопки по состояниям: указатели на массивы cimg (images/<name>.cpp).
+	// Пустая строка символа (kGuImageNone/ресурс не выбран) — NULL.
+	const UINT16 stateImages[4] = {
+		elem.GetBgImageEnIndex(), elem.GetBgImagePressIndex(),
+		elem.GetBgImageDisIndex(), elem.GetBgImageActIndex()
+	};
+	const LPCTSTR stateSuffix[4] = { _T("en"), _T("press"), _T("dis"), _T("act") };
+	for (int st = 0; st < 4; ++st)
+	{
+		const CString sym = ctx.ImageSymbol(stateImages[st]);
+		if (!sym.IsEmpty())
+			line.Format(_T("\t\ttgb->bgimagename_%s = (char*)%s;"), stateSuffix[st], (LPCTSTR)sym);
+		else
+			line.Format(_T("\t\ttgb->bgimagename_%s = NULL;"), stateSuffix[st]);
+		w.Line(line);
+	}
 
 	line.Format(_T("\t\ttgb->button_id = %d;"), (int)elem.GetButtonId());
 	w.Line(line);
@@ -846,8 +930,19 @@ static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuEl
 	line.Format(_T("\t\ttgb->border_width = %d;"), (int)elem.GetBorderWidth());
 	w.Line(line);
 
-	w.Line(_T("\t\t// options: active/pressed/disabled/needrepaint — состояние выполнения,"));
-	w.Line(_T("\t\t// в generated не присваиваются (остаются 0 после memset)."));
+	int optActive = 0;
+	int optPressed = 0;
+	int optDisabled = 0;
+	ButtonInitialOptions(state, optActive, optPressed, optDisabled);
+	w.Line(_T("\t\t// options.active/pressed/disabled — начальное состояние из свойства"));
+	w.Line(_T("\t\t// «Состояние отображения» элемента (взаимоисключающие значения 0/1)."));
+	line.Format(_T("\t\ttgb->options.active = %d;"), optActive);
+	w.Line(line);
+	line.Format(_T("\t\ttgb->options.pressed = %d;"), optPressed);
+	w.Line(line);
+	line.Format(_T("\t\ttgb->options.disabled = %d;"), optDisabled);
+	w.Line(line);
+	w.Line(_T("\t\t// options.needrepaint — служебный флаг выполнения, остаётся 0 после memset."));
 	line.Format(_T("\t\ttgb->options.repaintonpress = %d;"), elem.GetRepaintOnPress() ? 1 : 0);
 	w.Line(line);
 	line.Format(_T("\t\ttgb->options.bgpaint = %s;"), (LPCTSTR)BgPaintMacro(elem.GetBgPaint()));
@@ -876,7 +971,7 @@ static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuEl
 static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 {
 	GuExportWriter w;
-	w.Line(_T("// Сгенерировано gui_construct (E5). Ручная правка будет перезаписана."));
+	w.Line(_T("// Сгенерировано gui_construct (E6). Ручная правка будет перезаписана."));
 	CString line;
 	line.Format(_T("// Экран «%s»: массивы кнопок и инициализация TG_SCREEN/TG_BUTTON."),
 		(LPCTSTR)scr.GetName());
@@ -886,10 +981,10 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 	w.Line(_T("#include \"tgui_generated.h\""));
 	w.Line(_T("#include \"tgui_defaultfuncs.h\""));
 	w.Line(_T("#include <string.h>"));
-	if (scr.HasDecor())
+	if (scr.RequiresGeneratedPaint())
 	{
 		w.Line(_T("#include \"ili9341.h\""));
-		w.Line(_T("// Дисплей прошивки: декор рисуется примитивами библиотеки."));
+		w.Line(_T("// Дисплей прошивки: фон/декор рисуется примитивами библиотеки."));
 		w.Line(_T("extern LcdILI9341 devLcd;"));
 	}
 	w.Blank();
@@ -906,7 +1001,9 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 	w.Blank();
 
 	if (scr.HasDecor())
-		WriteScreenDecor(ctx, scr, w);
+		WriteScreenDecorTable(ctx, scr, w);
+	if (scr.RequiresGeneratedPaint())
+		WriteScreenPaint(scr, w);
 
 	// Инициализация экрана.
 	line.Format(_T("// Заполнить экран «%s» значениями проекта."), (LPCTSTR)scr.GetName());
@@ -944,7 +1041,15 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 	w.Line(line);
 	line.Format(_T("\ttgs->backcolor = %s;"), (LPCTSTR)RgbMacro(scr.GetBackColor()));
 	w.Line(line);
-	w.Line(_T("\t// tgs->bgimagename = NULL: изображения не выгружаются до E6 (memset)."));
+	// Фон экрана — указатель на массив cimg (images/<name>.cpp) или NULL.
+	{
+		const CString bgSym = ctx.ImageSymbol(scr.GetBgImageIndex());
+		if (!bgSym.IsEmpty())
+			line.Format(_T("\ttgs->bgimagename = (char*)%s;"), (LPCTSTR)bgSym);
+		else
+			line = _T("\ttgs->bgimagename = NULL;");
+		w.Line(line);
+	}
 	line.Format(_T("\ttgs->funcs._callpaint = %s;"), (LPCTSTR)ScreenPaintFunc(scr));
 	w.Line(line);
 	line.Format(_T("\ttgs->funcs._process = %s;"), (LPCTSTR)ScreenProcessFunc(scr));
@@ -956,7 +1061,7 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 		const GuElement* elem = scr.GetElement(e);
 		if (elem == NULL)
 			continue;
-		WriteOneButton(ctx, scr, *elem, w);
+		WriteOneButton(ctx, scr, *elem, scr.GetElementDesignPreviewState(e), w);
 	}
 	// Пустой экран: тело уже содержит memset и присваивания, блоков кнопок нет.
 	w.Line(_T("}"));
@@ -970,14 +1075,471 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 // Create-once funcs-заглушки
 // ============================================================================
 
-// TRUE — файл уже существует (заглушки не перезаписываются никогда).
+// TRUE — файл уже существует.
 static BOOL FileExists(LPCTSTR path)
 {
 	const DWORD attr = ::GetFileAttributes(path);
 	return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
-// Создать funcs.h/.cpp экрана, если их ещё нет. names — функции, ВПЕРВЫЕ
+// Содержимое существующего funcs-файла, прочитанное для аддитивного дополнения.
+struct GuFuncsTextFile
+{
+	CString	m_text;		// текст файла в UTF-16 (UTF-8 BOM отрезан)
+	BOOL	m_hasBom;	// TRUE — исходный файл начинался с UTF-8 BOM (сохраняем)
+	CString	m_eol;		// перевод строки файла: "\r\n" или "\n"
+};
+
+// Полный путь к файлу экспорта из относительного пути ("tgui/x.h" → root\x.h).
+static CString FuncsFullPath(const CString& root, const CString& relativePath)
+{
+	CString rel(relativePath);
+	rel.Replace(_T('/'), _T('\\'));
+	return root + _T("\\") + rel;
+}
+
+// TRUE — символ может входить в C-идентификатор (ASCII буква, цифра, '_').
+static BOOL IsFuncsIdentChar(TCHAR ch)
+{
+	return (ch >= _T('a') && ch <= _T('z'))
+		|| (ch >= _T('A') && ch <= _T('Z'))
+		|| (ch >= _T('0') && ch <= _T('9'))
+		|| ch == _T('_');
+}
+
+// TRUE — имя name встречается в text как отдельный C-идентификатор вне
+// комментариев и строковых/символьных литералов. Нужно, чтобы не добавлять
+// повторно уже вписанные пользователем прототип или реализацию.
+static BOOL ContainsIdentifierOutsideComments(const CString& text, const CString& name)
+{
+	const int len = text.GetLength();
+	const int nameLen = name.GetLength();
+	int i = 0;
+	while (i < len)
+	{
+		const TCHAR c = text[i];
+		// Строчный комментарий: до конца строки.
+		if (c == _T('/') && i + 1 < len && text[i + 1] == _T('/'))
+		{
+			i += 2;
+			while (i < len && text[i] != _T('\n'))
+				++i;
+			continue;
+		}
+		// Блочный комментарий: до "*/", незакрытый — до конца текста.
+		if (c == _T('/') && i + 1 < len && text[i + 1] == _T('*'))
+		{
+			i += 2;
+			while (i + 1 < len && !(text[i] == _T('*') && text[i + 1] == _T('/')))
+				++i;
+			i = (i + 1 < len) ? i + 2 : len;
+			continue;
+		}
+		// Строковый или символьный литерал: пропускаем с учётом ESC.
+		if (c == _T('"') || c == _T('\''))
+		{
+			const TCHAR quote = c;
+			++i;
+			while (i < len && text[i] != quote)
+			{
+				if (text[i] == _T('\\') && i + 1 < len)
+					++i;
+				++i;
+			}
+			if (i < len)
+				++i;
+			continue;
+		}
+		// Идентификатор: сравниваем целиком, а не подстроку (name1 ≠ name10).
+		if (IsFuncsIdentChar(c) && !(c >= _T('0') && c <= _T('9')))
+		{
+			const int start = i;
+			while (i < len && IsFuncsIdentChar(text[i]))
+				++i;
+			if (i - start == nameLen && text.Mid(start, nameLen) == name)
+				return TRUE;
+			continue;
+		}
+		++i;
+	}
+	return FALSE;
+}
+
+// Заменить CRLF на eol (поддерживаются только "CRLF" и "LF").
+static CString FuncsWithEol(CString text, const CString& eol)
+{
+	if (eol == _T("\n"))
+		text.Replace(_T("\r\n"), _T("\n"));
+	return text;
+}
+
+// Текст объявлений функций names для вставки в funcs-заголовок (CRLF).
+static CString BuildFuncsDeclarations(const std::vector<CString>& names, const CString& eol)
+{
+	CString out;
+	CString line;
+	out += _T("// Добавлено экспортом: прототипы новых обработчиков.\r\n");
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		line.Format(_T("void %s(void *tguiobj, void *param);\r\n"), (LPCTSTR)names[i]);
+		out += line;
+	}
+	return FuncsWithEol(out, eol);
+}
+
+// Текст одной заглушки (определение функции) с переводами строк CRLF.
+// scr — экран-владелец (по нему определяется вид заглушки и типовой вызов).
+static CString StubDefinition(const GuScreen& scr, const CString& name)
+{
+	CString out;
+	CString line;
+	line.Format(_T("void %s(void *tguiobj, void *param)\r\n"), (LPCTSTR)name);
+	out += line;
+	out += _T("{\r\n");
+	out += _T("\t(void)tguiobj;\r\n");
+	out += _T("\t(void)param;\r\n");
+	out += _T("\t// TODO: обработчик сгенерирован как заглушка.\r\n");
+
+	// Вызов типового обработчика tgui: заглушка сразу повторяет поведение
+	// прошивки (как если бы пользовательская функция не задавалась), а
+	// собственный код можно дописать до или после вызова.
+	switch (StubKindForName(scr, name))
+	{
+	case GuStub_ButtonPaint:
+		out += _T("\t_tgui_DefaultButtonPaint(tguiobj, param);\r\n");
+		break;
+	case GuStub_ButtonProcess:
+		out += _T("\t_tgui_DefaultButtonProcess(tguiobj, param);\r\n");
+		break;
+	case GuStub_ScreenPaint:
+		out += _T("\t_tgui_DefaultScreenPaint(tguiobj, param);\r\n");
+		break;
+	case GuStub_ScreenProcess:
+		out += _T("\t_tgui_DefaultScreenProcess(tguiobj, param);\r\n");
+		break;
+	case GuStub_None:
+	default:
+		// У press/longpress обработчика по умолчанию нет: оставляем пусто,
+		// чтобы заглушка не подменяла переход, заданный в поле функции.
+		out += _T("\t// Обработчика по умолчанию для press/longpress нет.\r\n");
+		break;
+	}
+	out += _T("}\r\n");
+	return out;
+}
+
+// Собрать содержимое нового funcs-заголовка экрана (UTF-16, CRLF).
+static CString BuildFuncsHeader(const GuScreen& scr, const std::vector<CString>& names)
+{
+	CString out;
+	CString line;
+	out += _T("// Сгенерировано gui_construct (E6). Файл создаётся ОДИН РАЗ и не перезаписывается:\r\n");
+	out += _T("// экспорт лишь дописывает прототипы новых обработчиков.\r\n");
+	line.Format(_T("#ifndef %s\r\n"), (LPCTSTR)FuncsHeaderGuard(scr));
+	out += line;
+	line.Format(_T("#define %s\r\n\r\n"), (LPCTSTR)FuncsHeaderGuard(scr));
+	out += line;
+	out += _T("#include \"tgui.h\"\r\n");
+	// Обработчики по умолчанию (_tgui_DefaultButtonPaint и т.п.) объявлены здесь:
+	// тело сгенерированной заглушки начинается с их вызова.
+	out += _T("#include \"tgui_defaultfuncs.h\"\r\n\r\n");
+	line.Format(_T("// Обработчики экрана «%s» и его элементов.\r\n"), (LPCTSTR)scr.GetName());
+	out += line;
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		line.Format(_T("void %s(void *tguiobj, void *param);\r\n"), (LPCTSTR)names[i]);
+		out += line;
+	}
+	out += _T("\r\n");
+	line.Format(_T("#endif // %s\r\n"), (LPCTSTR)FuncsHeaderGuard(scr));
+	out += line;
+	return out;
+}
+
+// Собрать содержимое нового funcs-.cpp экрана (UTF-16, CRLF).
+static CString BuildFuncsCpp(const GuScreen& scr, const std::vector<CString>& names)
+{
+	CString out;
+	CString line;
+	out += _T("// Сгенерировано gui_construct (E6). Файл создаётся ОДИН РАЗ и не перезаписывается:\r\n");
+	out += _T("// реализуйте обработчики здесь; заглушки новых обработчиков дописываются экспортом.\r\n");
+	// Заголовник экрана: там объявлены TG_BUTTON/TG_SCREEN, константы кнопок и
+	// extern-массивы экрана, которые обычно нужны в реализациях обработчиков.
+	line.Format(_T("#include \"tgui_generated_%s.h\"\r\n"), (LPCTSTR)scr.GetName());
+	out += line;
+	line.Format(_T("#include \"tgui_generated_%sfuncs.h\"\r\n"), (LPCTSTR)scr.GetName());
+	out += line;
+	// Обработчики по умолчанию: их вызывает тело каждой заглушки, поэтому
+	// include нужен и в .cpp (не полагаемся на транзитивное включение).
+	out += _T("#include \"tgui_defaultfuncs.h\"\r\n\r\n");
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		out += StubDefinition(scr, names[i]);
+		if (i + 1 < names.size())
+			out += _T("\r\n");
+	}
+	return out;
+}
+
+// Найти начало последней строки с директивой #endif (с учётом отступов).
+// Возвращает индекс первого символа строки или -1, если #endif не найден.
+static int FindLastEndifLine(const CString& text)
+{
+	int result = -1;
+	const int len = text.GetLength();
+	int lineStart = 0;
+	while (lineStart <= len)
+	{
+		int lineEnd = lineStart;
+		while (lineEnd < len && text[lineEnd] != _T('\n'))
+			++lineEnd;
+		int contentEnd = lineEnd;
+		if (contentEnd > lineStart && text[contentEnd - 1] == _T('\r'))
+			--contentEnd;
+		int p = lineStart;
+		while (p < contentEnd && (text[p] == _T(' ') || text[p] == _T('\t')))
+			++p;
+		if (p + 6 <= contentEnd && text.Mid(p, 6) == _T("#endif"))
+		{
+			// После #endif допустимы конец строки, пробел или комментарий;
+			// буква/цифра/'_' означали бы другой идентификатор.
+			const int after = p + 6;
+			if (after >= contentEnd || !IsFuncsIdentChar(text[after]))
+				result = lineStart;
+		}
+		if (lineEnd >= len)
+			break;
+		lineStart = lineEnd + 1;
+	}
+	return result;
+}
+
+// Вставить объявления новых обработчиков в существующий заголовок перед
+// последним #endif, не меняя остальной текст. FALSE — строки #endif нет
+// (нестандартный файл не трогаем).
+static BOOL AppendFuncsDeclarations(CString& text, const std::vector<CString>& names,
+	const CString& eol)
+{
+	if (names.empty())
+		return TRUE;
+	const int pos = FindLastEndifLine(text);
+	if (pos < 0)
+		return FALSE;
+	CString block = BuildFuncsDeclarations(names, eol);
+	CString before = text.Left(pos);
+	if (!before.IsEmpty() && before[before.GetLength() - 1] != _T('\n'))
+		before += eol;
+	if (!before.IsEmpty())
+		before += eol;	// пустая строка перед добавленным блоком
+	text = before + block + eol + text.Mid(pos);
+	return TRUE;
+}
+
+// Дописать определения новых обработчиков в конец существующего .cpp.
+static void AppendFuncsDefinitions(CString& text, const GuScreen& scr,
+	const std::vector<CString>& names, const CString& eol)
+{
+	if (names.empty())
+		return;
+	if (!text.IsEmpty())
+	{
+		if (text[text.GetLength() - 1] != _T('\n'))
+			text += eol;
+		text += eol;	// пустая строка перед новым блоком
+	}
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		text += FuncsWithEol(StubDefinition(scr, names[i]), eol);
+		if (i + 1 < names.size())
+			text += eol;
+	}
+}
+
+// Прочитать существующий funcs-файл как UTF-8 (BOM допускается). FALSE —
+// файл недоступен, не UTF-8, содержит встроенный нуль или слишком велик:
+// такой файл аддитивно не трогаем (предупреждение в отчёте).
+static BOOL ReadFuncsTextFile(LPCTSTR path, GuFuncsTextFile& out)
+{
+	out.m_text.Empty();
+	out.m_hasBom = FALSE;
+	out.m_eol = _T("\r\n");
+
+	CFile file;
+	CFileException ex;
+	if (!file.Open(path, CFile::modeRead | CFile::shareDenyNone | CFile::typeBinary, &ex))
+		return FALSE;
+
+	BOOL ok = FALSE;
+	try
+	{
+		// Предел 16 МБ: funcs-файл — небольшой исходник, а не произвольный блоб.
+		const ULONGLONG length = file.GetLength();
+		if (length <= (ULONGLONG)(16 * 1024 * 1024))
+		{
+			std::vector<BYTE> raw((size_t)length);
+			if (length == 0 || file.Read(&raw[0], (UINT)length) == (UINT)length)
+			{
+				// BOM исходного файла запоминаем и при записи восстанавливаем.
+				size_t offset = 0;
+				BOOL hasBom = FALSE;
+				if (raw.size() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
+				{
+					hasBom = TRUE;
+					offset = 3;
+				}
+				const char* data = (raw.size() > offset) ? (const char*)&raw[offset] : "";
+				const int byteLen = (int)(raw.size() - offset);
+				if (byteLen == 0)
+				{
+					out.m_hasBom = hasBom;
+					ok = TRUE;
+				}
+				else
+				{
+					const int wideLen = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+						data, byteLen, NULL, 0);
+					if (wideLen > 0)
+					{
+						std::vector<WCHAR> wide((size_t)wideLen);
+						const int converted = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+							data, byteLen, &wide[0], wideLen);
+						if (converted == wideLen)
+						{
+							// Встроенный нуль означает, что это не текстовый исходник.
+							BOOL hasZero = FALSE;
+							for (int i = 0; i < wideLen; ++i)
+							{
+								if (wide[i] == 0)
+									hasZero = TRUE;
+							}
+							if (!hasZero)
+							{
+								out.m_text = CString(&wide[0], wideLen);
+								out.m_hasBom = hasBom;
+								ok = TRUE;
+							}
+						}
+					}
+				}
+			}
+		}
+		file.Close();
+	}
+	catch (CFileException* e)
+	{
+		e->Delete();	// файл считается нечитаемым — его не трогаем
+	}
+	if (!ok)
+		return FALSE;
+	// Дописывать в том же стиле переводов строк, что уже принят в файле.
+	if (out.m_text.Find(_T("\r\n")) < 0 && out.m_text.Find(_T('\n')) >= 0)
+		out.m_eol = _T("\n");
+	return TRUE;
+}
+
+// Записать funcs-файл целиком (UTF-8; BOM — если он был в исходном файле)
+// атомарно: <path>.tmp + MoveFileEx(REPLACE_EXISTING). Учитывает файл в отчёте
+// как пользовательский (в манифест экспорта не попадает). FALSE — ошибка
+// записи добавлена в отчёт.
+static BOOL WriteFuncsFile(GuExportContext& ctx, const CString& relativePath,
+	const CString& text, BOOL withBom)
+{
+	const int srcLen = text.GetLength();
+	const int utf8Len = ::WideCharToMultiByte(CP_UTF8, 0, text, srcLen, NULL, 0, NULL, NULL);
+	if (utf8Len < 0)
+	{
+		ctx.Error(CString(_T("Файл «")) + relativePath + _T("»: не удалось подготовить UTF-8."));
+		return FALSE;
+	}
+	std::vector<BYTE> bytes;
+	const size_t bomLen = withBom ? 3 : 0;
+	bytes.resize(bomLen + (size_t)(utf8Len > 0 ? utf8Len : 0));
+	if (withBom)
+	{
+		bytes[0] = 0xEF;
+		bytes[1] = 0xBB;
+		bytes[2] = 0xBF;
+	}
+	if (utf8Len > 0)
+	{
+		::WideCharToMultiByte(CP_UTF8, 0, text, srcLen, (char*)&bytes[bomLen], utf8Len, NULL, NULL);
+	}
+
+	const CString full = FuncsFullPath(ctx.m_root, relativePath);
+	CString tmpPath;
+	tmpPath.Format(_T("%s.tmp"), (LPCTSTR)full);
+
+	CFile file;
+	CFileException ex;
+	if (!file.Open(tmpPath, CFile::modeCreate | CFile::modeWrite | CFile::shareExclusive | CFile::typeBinary, &ex))
+	{
+		TCHAR reason[256] = { 0 };
+		ex.GetErrorMessage(reason, _countof(reason));
+		CString msg;
+		msg.Format(_T("Файл «%s»: не удалось создать «%s»: %s"),
+			(LPCTSTR)relativePath, (LPCTSTR)tmpPath, reason);
+		ctx.Error(msg);
+		return FALSE;
+	}
+	BOOL writeOk = TRUE;
+	try
+	{
+		if (!bytes.empty())
+			file.Write(&bytes[0], (UINT)bytes.size());
+		file.Close();
+	}
+	catch (CFileException* e)
+	{
+		TCHAR reason[256] = { 0 };
+		e->GetErrorMessage(reason, _countof(reason));
+		CString msg;
+		msg.Format(_T("Файл «%s»: ошибка записи «%s»: %s"),
+			(LPCTSTR)relativePath, (LPCTSTR)tmpPath, reason);
+		ctx.Error(msg);
+		e->Delete();
+		writeOk = FALSE;
+	}
+	if (!writeOk)
+	{
+		::DeleteFile(tmpPath);
+		return FALSE;
+	}
+	if (!::MoveFileEx(tmpPath, full, MOVEFILE_REPLACE_EXISTING))
+	{
+		const DWORD err = ::GetLastError();
+		CString msg;
+		msg.Format(_T("Файл «%s»: не удалось заменить «%s» (код %lu)"),
+			(LPCTSTR)relativePath, (LPCTSTR)full, (unsigned long)err);
+		ctx.Error(msg);
+		::DeleteFile(tmpPath);
+		return FALSE;
+	}
+
+	// Учёт в отчёте: userFile = TRUE — в манифест не попадает и не удаляется.
+	GuExportFileInfo info;
+	info.m_relativePath = relativePath;
+	info.m_bytes = bytes.size();
+	info.m_userFile = TRUE;
+	ctx.m_report.m_files.push_back(info);
+	return TRUE;
+}
+
+// Список имён через запятую (для текста предупреждения).
+static CString FuncNamesList(const std::vector<CString>& names)
+{
+	CString out;
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		if (i > 0)
+			out += _T(", ");
+		out += names[i];
+	}
+	return out;
+}
+
+// Создать funcs.h/.cpp экрана или аддитивно дополнить существующие: в них
+// дописываются только отсутствующие прототипы и заглушки, пользовательский
+// текст не перезаписывается и не удаляется. names — функции, ВПЕРВЫЕ
 // встреченные на этом экране (одинаковое имя на нескольких экранах — одна заглушка).
 static void WriteScreenStubs(GuExportContext& ctx, const GuScreen& scr,
 	const std::vector<CString>& names)
@@ -987,105 +1549,108 @@ static void WriteScreenStubs(GuExportContext& ctx, const GuScreen& scr,
 
 	CString base;
 	base.Format(_T("tgui/tgui_generated_%sfuncs"), (LPCTSTR)scr.GetName());
-	CString headerRel = base + _T(".h");
-	CString cppRel = base + _T(".cpp");
+	const CString headerRel = base + _T(".h");
+	const CString cppRel = base + _T(".cpp");
+	const CString headerFull = FuncsFullPath(ctx.m_root, headerRel);
+	const CString cppFull = FuncsFullPath(ctx.m_root, cppRel);
 
-	CString headerSlash(headerRel);
-	headerSlash.Replace(_T('/'), _T('\\'));
-	CString cppSlash(cppRel);
-	cppSlash.Replace(_T('/'), _T('\\'));
-	const CString headerFull = ctx.m_root + _T("\\") + headerSlash;
-	const CString cppFull = ctx.m_root + _T("\\") + cppSlash;
+	const BOOL existsHeader = FileExists(headerFull);
+	const BOOL existsCpp = FileExists(cppFull);
 
-	// Если файлы уже есть — не трогаем: там пользовательский код.
-	if (FileExists(headerFull) || FileExists(cppFull))
+	// Существующие funcs-файлы — пользовательские: читаем как UTF-8 и далее
+	// только дописываем недостающее. Нечитаемый файл не трогаем и предупреждаем.
+	GuFuncsTextFile headerFile;
+	GuFuncsTextFile cppFile;
+	BOOL readOk = TRUE;
+	if (existsHeader && !ReadFuncsTextFile(headerFull, headerFile))
+		readOk = FALSE;
+	if (readOk && existsCpp && !ReadFuncsTextFile(cppFull, cppFile))
+		readOk = FALSE;
+	if (!readOk)
 	{
-		ctx.m_report.m_keptFiles.push_back(headerRel);
-		ctx.m_report.m_keptFiles.push_back(cppRel);
+		if (existsHeader)
+			ctx.m_report.m_keptFiles.push_back(headerRel);
+		if (existsCpp)
+			ctx.m_report.m_keptFiles.push_back(cppRel);
 		CString msg;
-		msg.Format(_T("Экран «%s»: funcs-файлы уже существуют и не перезаписывались (%s, %s). ")
-			_T("Новые функции добавьте в них вручную."),
-			(LPCTSTR)scr.GetName(), (LPCTSTR)headerRel, (LPCTSTR)cppRel);
+		msg.Format(_T("Экран «%s»: существующие funcs-файлы не изменены (%s, %s) — ")
+			_T("не удалось прочитать их как UTF-8. Новые функции (%s) добавьте вручную."),
+			(LPCTSTR)scr.GetName(), (LPCTSTR)headerRel, (LPCTSTR)cppRel,
+			(LPCTSTR)FuncNamesList(names));
 		ctx.Warning(msg);
 		return;
 	}
 
-	GuExportWriter header;
-	header.Line(_T("// Сгенерировано gui_construct (E5). Файл создаётся ОДИН РАЗ:"));
-	header.Line(_T("// экспорт его не перезаписывает — здесь живёт пользовательский код."));
-	CString line;
-	line.Format(_T("#ifndef %s"), (LPCTSTR)FuncsHeaderGuard(scr));
-	header.Line(line);
-	line.Format(_T("#define %s"), (LPCTSTR)FuncsHeaderGuard(scr));
-	header.Line(line);
-	header.Blank();
-	header.Line(_T("#include \"tgui.h\""));
-	// Обработчики по умолчанию (_tgui_DefaultButtonPaint и т.п.) объявлены здесь:
-	// тело сгенерированной заглушки начинается с их вызова.
-	header.Line(_T("#include \"tgui_defaultfuncs.h\""));
-	header.Blank();
-	line.Format(_T("// Обработчики экрана «%s» и его элементов."), (LPCTSTR)scr.GetName());
-	header.Line(line);
+	// Какие имена ещё не объявлены в .h и не определены в .cpp. Наличие
+	// проверяется по всему файлу вне комментариев/строк: уже вписанный
+	// пользователем прототип или реализация не дублируются.
+	std::vector<CString> headerMissing;
+	std::vector<CString> cppMissing;
 	for (size_t i = 0; i < names.size(); ++i)
 	{
-		line.Format(_T("void %s(void *tguiobj, void *param);"), (LPCTSTR)names[i]);
-		header.Line(line);
+		if (!existsHeader || !ContainsIdentifierOutsideComments(headerFile.m_text, names[i]))
+			headerMissing.push_back(names[i]);
+		if (!existsCpp || !ContainsIdentifierOutsideComments(cppFile.m_text, names[i]))
+			cppMissing.push_back(names[i]);
 	}
-	header.Blank();
-	line.Format(_T("#endif // %s"), (LPCTSTR)FuncsHeaderGuard(scr));
-	header.Line(line);
 
-	GuExportWriter cpp;
-	cpp.Line(_T("// Сгенерировано gui_construct (E5). Файл создаётся ОДИН РАЗ:"));
-	cpp.Line(_T("// экспорт его не перезаписывает — реализуйте обработчики здесь."));
-	line.Format(_T("#include \"tgui_generated_%sfuncs.h\""), (LPCTSTR)scr.GetName());
-	cpp.Line(line);
-	// Обработчики по умолчанию: их вызывает тело каждой заглушки, поэтому
-	// include нужен и в .cpp (не полагаемся на транзитивное включение).
-	cpp.Line(_T("#include \"tgui_defaultfuncs.h\""));
-	cpp.Blank();
-	for (size_t i = 0; i < names.size(); ++i)
+	// Собираем текст обоих файлов ДО записи: нестандартный заголовок (нет
+	// #endif) не должен привести к частичному изменению пары файлов.
+	CString newHeader;
+	CString newCpp;
+	const BOOL headerChanged = !existsHeader || !headerMissing.empty();
+	const BOOL cppChanged = !existsCpp || !cppMissing.empty();
+
+	if (!existsHeader)
 	{
-		line.Format(_T("void %s(void *tguiobj, void *param)"), (LPCTSTR)names[i]);
-		cpp.Line(line);
-		cpp.Line(_T("{"));
-		cpp.Line(_T("\t(void)tguiobj;"));
-		cpp.Line(_T("\t(void)param;"));
-		cpp.Line(_T("\t// TODO: обработчик сгенерирован как заглушка."));
-
-		// Вызов типового обработчика tgui: заглушка сразу повторяет поведение
-		// прошивки (как если бы пользовательская функция не задавалась), а
-		// собственный код можно дописать до или после вызова.
-		switch (StubKindForName(scr, names[i]))
+		newHeader = BuildFuncsHeader(scr, names);
+	}
+	else if (!headerMissing.empty())
+	{
+		newHeader = headerFile.m_text;
+		if (!AppendFuncsDeclarations(newHeader, headerMissing, headerFile.m_eol))
 		{
-		case GuStub_ButtonPaint:
-			cpp.Line(_T("\t_tgui_DefaultButtonPaint(tguiobj, param);"));
-			break;
-		case GuStub_ButtonProcess:
-			cpp.Line(_T("\t_tgui_DefaultButtonProcess(tguiobj, param);"));
-			break;
-		case GuStub_ScreenPaint:
-			cpp.Line(_T("\t_tgui_DefaultScreenPaint(tguiobj, param);"));
-			break;
-		case GuStub_ScreenProcess:
-			cpp.Line(_T("\t_tgui_DefaultScreenProcess(tguiobj, param);"));
-			break;
-		case GuStub_None:
-		default:
-			// У press/longpress обработчика по умолчанию нет: оставляем пусто,
-			// чтобы заглушка не подменяла переход, заданный в поле функции.
-			cpp.Line(_T("\t// Обработчика по умолчанию для press/longpress нет."));
-			break;
+			ctx.m_report.m_keptFiles.push_back(headerRel);
+			if (existsCpp)
+				ctx.m_report.m_keptFiles.push_back(cppRel);
+			CString msg;
+			msg.Format(_T("Экран «%s»: в %s не найдена строка #endif — файлы не изменены. ")
+				_T("Добавьте вручную прототипы и заглушки: %s."),
+				(LPCTSTR)scr.GetName(), (LPCTSTR)headerRel, (LPCTSTR)FuncNamesList(names));
+			ctx.Warning(msg);
+			return;
 		}
-		cpp.Line(_T("}"));
-		cpp.Blank();
 	}
 
-	// Пишем оба файла; каждый сохраняется атомарно. Это create-once файлы
-	// пользователя: в манифест экспорта они не попадают (userFile = TRUE).
-	if (!GuExportWriteGeneratedFile(ctx, headerRel, header, TRUE))
-		return;
-	GuExportWriteGeneratedFile(ctx, cppRel, cpp, TRUE);
+	if (!existsCpp)
+	{
+		newCpp = BuildFuncsCpp(scr, names);
+	}
+	else if (!cppMissing.empty())
+	{
+		newCpp = cppFile.m_text;
+		AppendFuncsDefinitions(newCpp, scr, cppMissing, cppFile.m_eol);
+	}
+
+	// Изменённые файлы пишутся атомарно; неизменённые попадают в отчёт как
+	// сохранённые. Кодировку и BOM существующего файла сохраняем.
+	if (headerChanged)
+	{
+		if (!WriteFuncsFile(ctx, headerRel, newHeader, existsHeader ? headerFile.m_hasBom : FALSE))
+			return;
+	}
+	else
+	{
+		ctx.m_report.m_keptFiles.push_back(headerRel);
+	}
+	if (cppChanged)
+	{
+		WriteFuncsFile(ctx, cppRel, newCpp, existsCpp ? cppFile.m_hasBom : FALSE);
+	}
+	else
+	{
+		ctx.m_report.m_keptFiles.push_back(cppRel);
+	}
 }
 
 // ============================================================================

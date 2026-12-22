@@ -87,10 +87,11 @@ void GuLogicalSurface::Clear()
 
 // COLORREF GDI хранит цвет как 0x00BBGGRR, а пиксель DIB 32 bpp — как
 // 0x00RRGGBB (байты в памяти: B, G, R, 0). Поэтому каналы R и B меняются местами.
-// Старший байт 0xFF — признак «пиксель нарисован» (см. заголовок файла).
-DWORD GuLogicalSurface::MakePixel(COLORREF color)
+// Старший байт — alpha: 0x00 «не рисовалось», 0xFF «нарисовано непрозрачно»,
+// промежуточные значения — полупрозрачный пиксель (см. заголовок файла).
+DWORD GuLogicalSurface::MakePixel(COLORREF color, BYTE alpha)
 {
-	return 0xFF000000u
+	return ((DWORD)alpha << 24)
 		| ((DWORD)GetRValue(color) << 16)
 		| ((DWORD)GetGValue(color) << 8)
 		| (DWORD)GetBValue(color);
@@ -128,6 +129,79 @@ void GuLogicalSurface::FillRun(int lx, int ly, int count, COLORREF color)
 	DWORD* row = m_bits + (size_t)ly * (size_t)m_width;
 	for (int x = x0; x < x1; ++x)
 		row[x] = px;
+}
+
+// Полупрозрачный горизонтальный пробег: source-over поверх уже нарисованного.
+//
+// Инвариант: если в растре пиксель пуст (A = 0), записываем цвет как есть с
+// alpha источника — смешение с кадром (фон, примитивы, подложка, сетка) сделает
+// FlushLogicalSurface. Если пиксель уже нарисован (A > 0), смешиваем сразу, чтобы
+// элементы, нарисованные ранее в этом же растре, просвечивали сквозь пробег.
+//
+// Формула straight-alpha source-over на целых (каналы 0..255, без float):
+//   wSrc = sa * 255, wDst = da * (255 - sa), wSum = wSrc + wDst (= outA * 255)
+//   outA = (wSum + 127) / 255
+//   outC = (sc * wSrc + dc * wDst + wSum / 2) / wSum
+// При da = 255 получается wSum = 255 * 255, outA = 255, т.е. обычное смешение
+// непрозрачного фона с полупрозрачным источником.
+void GuLogicalSurface::FillRunBlend(int lx, int ly, int count, COLORREF color, BYTE alpha)
+{
+	if (m_bits == NULL || count <= 0 || alpha == 0)
+		return;
+	if (ly < 0 || ly >= m_height)
+		return;
+	// alpha == 0xFF — частный случай полной замены: быстрый путь без смешения.
+	if (alpha == 0xFF)
+	{
+		FillRun(lx, ly, count, color);
+		return;
+	}
+
+	int x0 = lx;
+	int x1 = lx + count;
+	if (x0 < 0)
+		x0 = 0;
+	if (x1 > m_width)
+		x1 = m_width;
+	if (x1 <= x0)
+		return;
+
+	const int sr = GetRValue(color);	// канал R источника, 0..255
+	const int sg = GetGValue(color);	// канал G источника, 0..255
+	const int sb = GetBValue(color);	// канал B источника, 0..255
+	const int sa = (int)alpha;			// alpha источника, 1..254
+	const int inv = 255 - sa;			// «прозрачная» доля источника
+
+	DWORD* row = m_bits + (size_t)ly * (size_t)m_width;
+	for (int x = x0; x < x1; ++x)
+	{
+		const DWORD dst = row[x];
+		const int da = (int)((dst >> 24) & 0xFF);
+		// Пустой пиксель (не рисовался) — сохраняем цвет с alpha источника.
+		if (da == 0)
+		{
+			row[x] = ((DWORD)alpha << 24)
+				| ((DWORD)sr << 16)
+				| ((DWORD)sg << 8)
+				| (DWORD)sb;
+			continue;
+		}
+
+		const int dr = (int)((dst >> 16) & 0xFF);
+		const int dg = (int)((dst >> 8) & 0xFF);
+		const int db = (int)(dst & 0xFF);
+		const int wSrc = sa * 255;
+		const int wDst = da * inv;
+		const int wSum = wSrc + wDst;	// > 0: sa >= 1 и da >= 1
+		const int outA = (wSum + 127) / 255;
+		const int outR = (sr * wSrc + dr * wDst + wSum / 2) / wSum;
+		const int outG = (sg * wSrc + dg * wDst + wSum / 2) / wSum;
+		const int outB = (sb * wSrc + db * wDst + wSum / 2) / wSum;
+		row[x] = ((DWORD)outA << 24)
+			| ((DWORD)outR << 16)
+			| ((DWORD)outG << 8)
+			| (DWORD)outB;
+	}
 }
 
 const DWORD* GuLogicalSurface::GetRow(int ly) const

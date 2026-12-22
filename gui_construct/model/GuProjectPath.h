@@ -17,3 +17,14 @@ CString GuPathGetExecutableDirectory();
 // path — путь из диалога (может быть относительным); outFullGuip — результат.
 // Возвращает TRUE при успехе, FALSE — для пустого/слишком длинного пути.
 BOOL GuPathNormalizeGuipFilePath(LPCTSTR path, CString& outFullGuip);
+
+// Нормализовать каталог к абсолютному пути без завершающего '\\'
+// (корень тома вида "C:\\" сохраняет разделитель).
+// folder — путь каталога (может быть относительным); outFolder — результат.
+// Возвращает TRUE при успехе, FALSE — для пустого/слишком длинного пути.
+BOOL GuPathNormalizeFolder(LPCTSTR folder, CString& outFolder);
+
+// Выделить каталог из пути файла (полный абсолютный путь без завершающего '\\',
+// кроме корня тома). filePath — путь к файлу; outDir — результат (пустой при ошибке).
+// Возвращает TRUE при успехе, FALSE — путь пуст/слишком длинный или каталога нет.
+BOOL GuPathGetContainingDirectory(LPCTSTR filePath, CString& outDir);

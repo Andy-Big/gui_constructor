@@ -1,4 +1,4 @@
-﻿// GuExportFonts.cpp : генерация fonts/lcd_ui_fonts.h и fonts/<font>.cpp (E5).
+﻿// GuExportFonts.cpp : генерация fonts/lcd_ui_fonts.h и fonts/<font>.cpp (E6).
 //
 // В generated попадают ТОЛЬКО используемые шрифты (TG_CONFIG, экраны, элементы):
 // прошивке не нужен весь импортированный в проект набор. Значения макросов
@@ -17,7 +17,7 @@ static BOOL WriteOneFont(GuExportContext& ctx, const GuExportFontInfo& info,
 {
 	GuExportWriter writer;
 
-	writer.Line(_T("// Сгенерировано gui_construct (E5). Ручная правка будет перезаписана."));
+	writer.Line(_T("// Сгенерировано gui_construct (E6). Ручная правка будет перезаписана."));
 	writer.Line(_T("#include \"lcd_ui_fonts.h\""));
 	writer.Blank();
 
@@ -100,7 +100,7 @@ BOOL GuExportContext::WriteFonts()
 {
 	// 1) Заголовок с макросами и extern'ами — общий для всех шрифтов проекта.
 	GuExportWriter header;
-	header.Line(_T("// lcd_ui_fonts.h : сгенерировано gui_construct (E5)."));
+	header.Line(_T("// lcd_ui_fonts.h : сгенерировано gui_construct (E6)."));
 	header.Line(_T("// Ручная правка будет перезаписана при следующем экспорте."));
 	header.Line(_T("// Здесь только шрифты, используемые проектом; порядок и значения"));
 	header.Line(_T("// макросов GUIFNT_* детерминированы (сортировка по имени)."));

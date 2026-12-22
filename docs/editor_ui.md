@@ -46,9 +46,27 @@
   сохранение — в `OnClose` после подтверждения сохранения проекта. Непригодная
   запись (версия, границы < 640×480, вывернутые, не пересекаются ни с одним
   монитором через `MONITOR_DEFAULTTONULL`) — окно по ресурсу `IDR_MAINFRAME`;
-- `Layout\ResourcePaneHeight`, ширина дерева (`DesignHostWnd`), `Resources\ActiveTab`,
-  `Import\FontsDir`, `Import\ImagesDir`, `ExportDir`, MRU проектов
-  (`LoadStdProfileSettings(10)`).
+- `Layout\ResourcePaneHeight`, ширина дерева (`DesignHostWnd`), `Resources\ActiveTab`;
+- MRU проектов (`LoadStdProfileSettings(10)`).
+
+### Стартовые папки диалогов (в `.guip` v22)
+
+Хранятся в модели `GuProject::m_lastFolders` (`GuProjectFolderKind`) как
+абсолютные пути и попадают в `.guip` v22 (пустая строка — папка не задана).
+Диалоги открываются в сохранённой папке (`lpstrInitialDir`/стартовая папка
+`CFolderPickerDialog`):
+
+- «Открыть» и «Сохранить как» — `GuProjectFolder_OpenProject`; при успешном
+  открытии `.guip` и при сохранении (`SaveToFile`, включая «Сохранить как»)
+  путь устанавливается в каталог файла проекта;
+- импорт шрифтов / изображений / подложек — свои `GuProjectFolder_Import*`
+  (`CMainFrame::ImportFontFiles`/`ImportImageFiles`);
+- экспорт — `GuProjectFolder_Export` (`CMainFrame::OnFileExport`).
+
+После успешного открытия/импорта/экспорта соответствующий путь обновляется;
+«Отмена» в диалоге путь не меняет. `SetLastFolder` помечает документ
+изменённым, если путь действительно изменился (в том числе после экспорта —
+заголовок получает «*», и путь сохраняется вместе с проектом).
 
 ## Дерево проекта (`view/GuProjectTreeCtrl.*`)
 
@@ -501,10 +519,11 @@
 ### Состояния элементов, «Настройки GUI» и дефолты
 
 - **Состояние отображения** (`GuVisualState`: Enabled/Pressed/Disabled/Active) —
-  свойство группы «Дизайн», определяет цвета предпросмотра на холсте; в export
-  не попадает. Устанавливается в панели свойств, в контекстном меню элемента
-  (radio-пункты `CheckMenuRadioItem`) через
-  `GuScreen::SetElementDesignPreviewState`.
+  свойство группы «Дизайн», определяет цвета предпросмотра на холсте и
+  начальные `options.active/pressed/disabled` кнопки в export (Enabled — все 0,
+  Pressed — `pressed = 1`, Disabled — `disabled = 1`, Active — `active = 1`).
+  Устанавливается в панели свойств, в контекстном меню элемента (radio-пункты
+  `CheckMenuRadioItem`) через `GuScreen::SetElementDesignPreviewState`.
 - **`options.repaintonpress`** (v19, по умолчанию включён): «Другое →
   Перерисовывать при нажатии». При выключенном флаге `GetPreviewVisualState()`
   подменяет «Pressed» на «Enabled» (на МК press-цвета не выбираются — см.

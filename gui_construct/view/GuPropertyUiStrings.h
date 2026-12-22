@@ -43,7 +43,7 @@ enum GuPropUiId
 	GuPropUi_BmpImageDis,
 	GuPropUi_BmpImageAct,
 	GuPropUi_BmpFileFilter,	// фильтр диалога выбора BMP
-	GuPropUi_DesignGroup,	// группа «Дизайн» (только редактор)
+	GuPropUi_DesignGroup,	// группа «Дизайн» (имя и состояние идут в export, фиксация — только редактор)
 	GuPropUi_DesignPreviewState,	// «Состояние отображения»
 	GuPropUi_DesignPreviewDesc,	// описание предпросмотра
 	GuPropUi_DesignLocked,		// «Зафиксирован»

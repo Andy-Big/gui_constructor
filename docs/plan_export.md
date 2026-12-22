@@ -1,18 +1,21 @@
-# Экспорт `tgui_generated` (E5 реализован; изображения и cimg — E6)
+# Экспорт `tgui_generated` (E5 и E6 реализованы)
 
 Единственный источник сведений об экспорте. Реализация: `gui_construct/export/`
 (`GuExport.*`, `GuExportInternal.h`, `GuExportWriter.h`, `GuExportFonts.cpp`,
-`GuExportScreens.cpp`), меню **«Файл → Экспорт...»** (`ID_FILE_EXPORT`,
-`CMainFrame::OnFileExport`). Контракт с прошивкой — [tgui_contract.md](tgui_contract.md),
-формат ресурсов — [resources.md](resources.md), инвариант декора — ниже и в
+`GuExportImages.cpp`, `GuExportScreens.cpp`, `export/cimg/GuCimgEncoder.*`), меню
+**«Файл → Экспорт...»** (`ID_FILE_EXPORT`, `CMainFrame::OnFileExport`). Контракт с
+прошивкой — [tgui_contract.md](tgui_contract.md), формат ресурсов —
+[resources.md](resources.md), инвариант фона/декора — ниже и в
 [architecture.md](architecture.md).
 
-Экспорт не меняет `.guip`: всё генерируется из модели в памяти. Сначала
-выполняется **preflight**, запись начинается только при отсутствии ошибок —
-частично записанного набора не бывает (атомарность пофайловая, см. «Запись и
-манифест»).
+Экспорт не пишет `.guip`: всё генерируется из модели в памяти. Диалог открывается
+в последней папке экспорта из `.guip` v22 (`GuProjectFolder_Export`); после
+успешного экспорта путь обновляется в модели и проект помечается изменённым
+(сохранится при следующем сохранении). Сначала выполняется **preflight**, запись
+начинается только при отсутствии ошибок — частично записанного набора не бывает
+(атомарность пофайловая, см. «Запись и манифест»).
 
-## Состояние: E5 реализовано, E6 — нет
+## Состояние: E5 и E6 реализованы
 
 **Реализовано в E5:**
 
@@ -21,16 +24,25 @@
 - декор экрана отдельным `const`-массивом и собственной paint-функцией экрана;
 - create-once заглушки пользовательских обработчиков;
 - манифест и безопасное удаление устаревших generated-файлов;
-- отчёт и обязательные предупреждения (в т.ч. о невыгружаемых картинках).
+- отчёт и предупреждения.
 
-**Не реализовано (E6):**
+**Реализовано в E6 (способ вывода картинок согласован пользователем):**
 
-- встроенный BMP→cimg encoder (порт `bmp2cimg_conversion` в `export/cimg/`);
-- выгрузка изображений элементов и фона экрана (`images/*.cimg` и
-  `bgimagename*` в generated);
-- выгрузка декоративных/фоновых картинок экрана;
-- выбор способа интеграции cimg с tgui — **открытый вопрос**, агент не должен
-  выбирать его самостоятельно (варианты — в [todo_fixes.md](../todo_fixes.md)).
+- встроенный кодировщик cimg (`export/cimg/GuCimgEncoder.*`, порт
+  `bmp2cimg_conversion/bmp_comp.cpp`) — без внешнего процесса;
+- выгрузка используемых ресурсов `IMAGE` в `images/<name>.h/.cpp` (C-массив
+  байтов cimg), `images/<name>.cimg` (бинарный cimg) и собирательный
+  `images/gui_images.h` (include всех `<name>.h`);
+- указатели `bgimagename_*` кнопок и `TG_SCREEN::bgimagename` в generated;
+  `options.bgpaint = BGP_IMAGE` печатается как есть;
+- фон-картинка экрана рисуется собственной generated-функцией
+  `_tgui_<Screen>ScreenPaint` через `_tgui_DrawCimg` (прошивка **не менялась**:
+  штатный `_tgui_DefaultScreenPaint` по-прежнему вызывает закомментированную
+  `_tgui_DrawCimgBackground`, поэтому экран с фон-картинкой получает свою
+  отрисовку);
+- примитивы фона «Изображение» (`kind = 4`) печатаются через `_tgui_DrawCimg`;
+- preflight проверяет/кодирует изображения до записи; отчёт содержит счётчик
+  выгруженных изображений.
 
 ## Структура выходного каталога
 
@@ -44,17 +56,26 @@
     tgui_generated_init.cpp
     tgui_generated_<screen>.h
     tgui_generated_<screen>.cpp
-    tgui_generated_<screen>funcs.h      // create-once, не перезаписывается
+    tgui_generated_<screen>funcs.h      // create-once; дополняется заглушками
     tgui_generated_<screen>funcs.cpp
     tgui_generated_manifest.txt         // относительные пути прошлого экспорта
   fonts/
     lcd_ui_fonts.h
     <name>.cpp                           // имя ресурса, например font_fnt14.cpp
-  images/                               // E5: создаётся пустой; cimg — E6
+  images/
+    <name>.h                             // extern-объявление массива байтов cimg
+    <name>.cpp                           // extern "C" unsigned char <name>[N] = { ... } (cimg)
+    <name>.cimg                          // тот же cimg бинарным файлом
+    gui_images.h                         // include всех сгенерированных <name>.h
 ```
 
-Каталог изображений называется **`images/`** (латинское). В E5 картинки и cimg
-не выгружаются; подложки «Дизайн» не экспортируются никогда.
+Каталог изображений называется **`images/`** (латинское). В него попадают только
+**используемые** ресурсы `IMAGE` (фон экрана, 4 фона элементов, примитивы фона
+«Изображение»); `UNDERLAY` (подложки «Дизайн») не экспортируются никогда. Имя
+ресурса `IMAGE` — одновременно C-символ массива и имя файлов (`images/<name>.*`).
+`images/gui_images.h` пишется всегда (при отсутствии используемых изображений —
+пустой, только include guard) и повторяет роль одноимённого заголовка прошивки
+(`src/gui/images/gui_images.h`): `#include "<name>.h"` для каждого ресурса.
 
 ## Правила кодогенерации (общие)
 
@@ -84,12 +105,14 @@
 
 - тип декора `TguiGeneratedPrimitive` (kind/style/borderWidth/radius/colorFill/
   colorBorder + четыре `INT16` геометрии; для вида «Текст» — `const char *text`
-  (UTF-8, у фигур `NULL`), `font` (`GUIFNT_*`), `alignH`/`alignV` (`HTA_*`/`VTA_*`);
-  вид `kind = 4` зарезервирован под «Изображение» — до E6 не печатается, см.
-  правила печати примитивов ниже);
+  (UTF-8, у прочих `NULL`), `font` (`GUIFNT_*`), `alignH`/`alignV` (`HTA_*`/`VTA_*`);
+  для вида «Изображение» (`kind = 4`) — `const uint8_t *image` (указатель на
+  массив cimg, у остальных видов `NULL`), см. правила печати примитивов ниже);
 - `extern TG_SCREEN tguiScreen<Screen>`, `extern TG_BUTTON
   tguiScr<Screen>Buttons[]`, `extern const TguiGeneratedPrimitive
   tguiScr<Screen>Decor[]` для всех экранов (при необходимости);
+- `extern "C" { extern unsigned char <image>[N]; }` для каждого выгруженного
+  ресурса `IMAGE` (массивы определены в `images/<name>.cpp`);
 - прототипы `_tgui_Generated_<Screen>Init()`, `TGUI_ApplyGeneratedConfig()`,
   `TGUI_InitGenerated()`, `TGUI_GeneratedDrawDecor()`;
 - прототипы **всех** пользовательских функций (одна функция может использоваться
@@ -108,7 +131,8 @@
   `DrawLine`); текст (`kind = 3`) — `FillRect` цветом фона региона →
   `SetFont((LCDUI_FONT_TYPE)p->font)` → `_tgui_DrawStringInRect` с
   `HTA_*`/`VTA_*` в `TG_TEXTOPTIONS` (переносами управляет библиотека по
-  правому краю дисплея).
+  правому краю дисплея); изображение (`kind = 4`) — `_tgui_DrawCimg((uint8_t*)p->image, p->x1, p->y1)`
+  (при `image == NULL` функция сразу возвращает управление).
 
 ### `tgui/tgui_generated_<screen>.h/.cpp`
 
@@ -123,27 +147,32 @@
   присваивания 1:1 с полями `TG_SCREEN`/`TG_BUTTON` (каждая кнопка — отдельный
   блок `{ TG_BUTTON *tgb = &tguiScr<Screen>Buttons[TG_BTN_<SCR>_<ELEM>]; ... }`):
   - экран: `prevscreen` — указатель по имени или `NULL`, `btns_count`, `buttons`,
-    `font`, `textcolor`, `backcolor`, `funcs._callpaint`/`_process`;
-    `bgimagename` остаётся `NULL` после `memset` (до E6, с комментарием);
-  - кнопка: `button_id`, `group_id`, `position.left/top/right/bottom`,
+    `font`, `textcolor`, `backcolor`, `bgimagename` (указатель на массив cimg или
+    `NULL`), `funcs._callpaint`/`_process`;
+  - кнопка: `bgimagename_en/press/dis/act` (указатели на массивы cimg или
+    `NULL`), `button_id`, `group_id`, `position.left/top/right/bottom`,
     `parentscreen = tgs`, `childscreen` (указатель или `NULL`), `text` (UTF-8
     строковый литерал), `textposition.*` (включительные `TG_RECT`), `font`,
     цвета текста/фона/рамки по en/press/dis/act, `corner_radius`,
-    `border_width`, `options.repaintonpress`, `options.bgpaint` (`BGP_FILL` в
-    E5), `textoptions.textalign_h/v`, `funcs._call_paint/_call_press/
-    _call_longpress/_call_process`; `bgimagename_*` остаются `NULL` после
-    `memset` (E5);
-  - `options.active/pressed/disabled/needrepaint` — состояние выполнения, **не**
-    присваиваются;
+    `border_width`, `options.repaintonpress`, `options.bgpaint` (`BGP_IMAGE`
+    печатается как есть), `textoptions.textalign_h/v`, `funcs._call_paint/_call_press/
+    _call_longpress/_call_process`;
+  - `options.active/pressed/disabled` присваиваются по «Состоянию отображения»
+    элемента (Enabled — 0/0/0, Pressed — `pressed = 1`, Disabled —
+    `disabled = 1`, Active — `active = 1`); `options.needrepaint` — служебный
+    флаг выполнения, **не** присваивается (остаётся 0 после `memset`);
   - `funcs` — типовые (`_tgui_DefaultButtonPaint`/`Process`, `_tgui_DefaultScreen*`)
     или пользовательские по режиму `GuElementFuncKind`/`GuScreenFuncKind`
     («Нет» → `NULL`, «След. экран»/«Пред. экран» → типовой переход, «Своя» →
     объявленное имя).
-- **Декор** (при наличии примитивов): `static const TguiGeneratedPrimitive
-  tguiScr<Screen>Decor[]` (имя без `Buttons` — это декор экрана, не кнопок) и
-  своя `_tgui_<Screen>ScreenPaint`: `backcolor` → фон-картинка → декор → кнопки →
-  восстановление цветов/шрифта. Слот `funcs._callpaint` экрана указывает на неё.
-  Правила печати одного примитива:
+- **Декор и собственная отрисовка** (при наличии примитивов или фон-картинки
+  экрана): `static const TguiGeneratedPrimitive tguiScr<Screen>Decor[]` (имя без
+  `Buttons` — это декор экрана, не кнопок; только если примитивы есть) и своя
+  `_tgui_<Screen>ScreenPaint`: если `thisscr->bgimagename != NULL` —
+  `_tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0)`, иначе заливка
+  `backcolor`; затем декор (если есть) → кнопки → восстановление цветов/шрифта.
+  Слот `funcs._callpaint` экрана указывает на неё. Правила печати одного
+  примитива:
 
 | `kind` | `style` | Вызов в generated |
 |--------|---------|-------------------|
@@ -152,7 +181,7 @@
 | `Circle` | Fill / Border / Fill \| Border | `FillCircle(r)` / `DrawCircle(r, w)` / `DrawFillCircle(r, w)` |
 | `Line` | Border | `DrawLine(w)` |
 | `Text` | Fill | `FillRect` (цвет фона региона) → `SetFont`/`SetColor` → `_tgui_DrawStringInRect(text, rect, opt, LCDUI_TEXT_REGULAR)` |
-| `Image` (v21) | Fill | до E6 не печатается: элемент таблицы декора (`kind = 4`) есть, `TGUI_GeneratedDrawDecor` пропускает его через `default`; preflight предупреждает, что примитивы-изображения не выгружаются |
+| `Image` (v21) | Fill | `_tgui_DrawCimg((uint8_t*)p->image, p->x1, p->y1)`; в таблице декора `kind = 4`, `text = NULL`, `font = 0xFF`, `image` — указатель на массив cimg (или `NULL`, если картинка не выбрана; preflight предупреждает) |
 
 `borderWidth` печатается только при `style & Border` (при одной заливке поле
 хранится, чтобы переключение не теряло толщину); у `Line` заливки нет; `radius` —
@@ -162,11 +191,21 @@
 
 ### `tgui/tgui_generated_<screen>funcs.h/.cpp`
 
-- Создаются **один раз** и никогда не перезаписываются: заглушки пользовательских
-  обработчиков. Если функция впервые встречена на нескольких экранах, заглушка
-  создаётся один раз (владелец — первый экран), прототип — в общем заголовке.
-  Уже существующие файлы экспорт только перечисляет в отчёте.
+- Создаются **один раз** и не перезаписываются: пользовательский код сохраняется.
+  Если функция впервые встречена на нескольких экранах, заглушка создаётся один
+  раз (владелец — первый экран), прототип — в общем заголовке. Существующие
+  funcs-файлы экспорт **аддитивно дополняет**: недостающие прототипы
+  дописываются в `.h` перед последним `#endif`, недостающие заглушки — в конец
+  `.cpp`; существующие строки, кодировка (UTF-8 с BOM или без) и переводы строк
+  (CRLF/LF) файла не меняются. Имя, уже встречающееся в файле как C-идентификатор
+  вне комментариев/строк, повторно не добавляется. Если оба файла полны —
+  они перечисляются в отчёте как сохранённые без изменений. Нечитаемый как UTF-8
+  файл или `.h` без строки `#endif` не изменяется: выводится предупреждение с
+  перечнем функций, которые нужно добавить вручную (парой файлов целиком).
 - Оба файла включают `tgui_defaultfuncs.h` (объявления типовых обработчиков).
+  Создаваемый `tgui_generated_<screen>funcs.cpp` дополнительно включает
+  `tgui_generated_<screen>.h` (объявления `TG_BUTTON`/`TG_SCREEN`, константы
+  кнопок и `extern`-массивы экрана) перед своим `funcs.h`.
   Тело заглушки после строки `// TODO: обработчик сгенерирован как заглушка.`
   вызывает **типовой обработчик своего вида**:
   - элемент, `_call_paint` → `_tgui_DefaultButtonPaint`, `_call_process` →
@@ -219,19 +258,27 @@
   префикса; расхождение зафиксировано в [todo_fixes.md](../todo_fixes.md)
   (P2.22).
 
-## Инвариант декора
+## Инвариант фона/декора
 
-`GuScreen::SyncDecorPaintInvariant()` (вызывается из `AddPrimitive`,
-`InsertPrimitiveAt`, `RemovePrimitive`, `ClearPrimitives`, `SetName`):
+`GuScreen::RequiresGeneratedPaint()` = есть примитивы фона **или** фон-картинка
+экрана (`GetBgImageIndex() != kGuImageNone`). `GuScreen::SyncDecorPaintInvariant()`
+вызывается из `AddPrimitive`, `InsertPrimitiveAt`, `RemovePrimitive`,
+`ClearPrimitives`, `SetBgImageIndex`, `SetName`, а также после чтения тела экрана
+в `GuipFile.cpp`:
 
-- есть примитивы → `_callpaint = Custom`, имя = `_tgui_<Screen>ScreenPaint`;
-- примитивов нет, а имя совпадает с декорным → `Default` и пустое имя;
-- `SetCallPaintKind(Default)` при примитивах игнорируется.
+- нужно generated-отрисовывание → `_callpaint = Custom`, имя =
+  `_tgui_<Screen>ScreenPaint`;
+- ни примитивов, ни фон-картинки, а имя совпадает с декорным → `Default` и
+  пустое имя;
+- `SetCallPaintKind(Default)` при наличии примитивов/фон-картинки игнорируется.
 
-В property grid при наличии примитивов строка «Отрисовка» показывает
-«Своя (декор)» и заблокирована вместе с полем имени. При добавлении первого
+В property grid при наличии примитивов или фон-картинки строка «Отрисовка»
+показывает «Своя (декор)» и заблокирована вместе с полем имени; смена
+фон-картинки обновляет эту строку без перестройки сетки. При добавлении первого
 примитива в экран с пользовательской функцией отрисовки дерево спрашивает
-подтверждение (функция будет заменена).
+подтверждение (функция будет заменена). При загрузке `.guip` старая
+пользовательская функция отрисовки у экрана с фон-картинкой заменяется generated
+(иначе фон-картинка не рисовалась бы на МК).
 
 ## Решения по открытым пунктам (принятые ранее)
 
@@ -242,13 +289,23 @@
 - **Имена файлов** — `tgui_generated_<screen>.*` (префикс не конфликтует с
   `tgui_*screenfuncs.*` прошивки).
 - **`TGUI_InitGenerated()`** активный экран не выставляет.
-- **`BGP_IMAGE` до E6** — в generated печатается `BGP_FILL`, в отчёт добавляется
-  предупреждение со счётчиком; ссылки на изображения перечисляются в
-  предупреждении «не выгружаются».
+- **`BGP_IMAGE` (E6)** — печатается как есть; `bgimagename_en/press/dis/act` —
+  `(char*)<массив cimg>` или `NULL`. Если у элемента с `BGP_IMAGE` часть
+  состояний без картинки, на МК в этих состояниях фон не рисуется
+  (`_tgui_DefaultButtonPaint` при `img == NULL` не заходит и в `BGP_FILL`) —
+  preflight предупреждает со счётчиком.
+- **Фон экрана (E6)** — прошивку не меняем: экран с `bgimagename` получает
+  собственную `_tgui_<Screen>ScreenPaint`, рисующую cimg через `_tgui_DrawCimg`
+  (штатный `_tgui_DefaultScreenPaint` вызывает закомментированную
+  `_tgui_DrawCimgBackground`).
+- **Файлы картинок (E6)** — `images/<name>.h/.cpp` с массивом байтов cimg
+  (`extern "C"` — символ с C-линковкой, как в `tgui_generated.h`),
+  `images/<name>.cimg` (бинарный cimg) и `images/gui_images.h` (include всех
+  `<name>.h`).
 - **Форма хука декора** — собственная paint-функция экрана; изменения
   `TG_SCREEN` в прошивке не требуются.
-- **Пустые строки/имена:** экспорт не переписывает существующие create-once
-  funcs-файлы, только сообщает о них в отчёте.
+- **Пустые строки/имена:** экспорт не переписывает существующий текст create-once
+  funcs-файлов, а только дописывает в них недостающие прототипы и заглушки.
 
 ## Preflight, ошибки и предупреждения
 
@@ -258,27 +315,30 @@
 - пустой растр шрифта;
 - несовпадение `width[]` и `symCount` (длина `data[]` по таблице ширин preflight
   и генерация шрифта не проверяются — см. P1.6 в [todo_fixes.md](../todo_fixes.md));
-- имя шрифта/экрана/элемента не C-идентификатор;
-- коллизии имён без учёта регистра;
+- имя шрифта/экрана/элемента/изображения не C-идентификатор;
+- коллизии имён без учёта регистра (включая имена изображений → символы/файлы);
 - > 255 элементов на экране;
 - пользовательская функция с зарезервированным generated-префиксом или пустым
-  именем.
+  именем;
+- ссылка на `IMAGE` вне таблицы проекта;
+- изображение не декодируется (BMP/PNG/JPEG), сторона больше 2560 px, закодированный
+  cimg больше 65535 байт (в `_tgui_DrawRawImg` позиция потока — `uint16_t`).
 
 **Предупреждения — экспорт выполняется:**
 
 - висячие `prevscreen`/`childscreen` → `NULL`;
 - подстановка первого шрифта вместо `0xFF` (resolve каскада);
 - неиспользуемые импортированные шрифты;
-- `BGP_IMAGE` → `BGP_FILL`;
-- ссылки на изображения не выгружаются (E5; в проекте N изображений);
-- примитивы фона «Изображение» (v21) до E6 не печатаются в generated (счётчик
-  в предупреждении, в т.ч. если картинка ещё не выбрана);
+- `BGP_IMAGE` с неполным набором картинок состояний (bgimagename_* = NULL для
+  пропущенных состояний; на МК фон в них не рисуется);
+- примитив фона «Изображение» без выбранной картинки (указатель `image = NULL`,
+  примитив не рисуется);
 - прочие мягкие расхождения (например, отсутствие шрифта у текстового
   примитива — разрешается тем же каскадом).
 
-**Отчёт** показывает: папку, счётчики экранов/элементов/примитивов, записанные
-файлы, ошибки, предупреждения, сохранённые funcs-файлы и удалённые по манифесту
-старые generated-файлы.
+**Отчёт** показывает: папку, счётчики экранов/элементов/примитивов/изображений,
+записанные файлы, ошибки, предупреждения, сохранённые funcs-файлы и удалённые по
+манифесту старые generated-файлы.
 
 ## Запись, атомарность и манифест
 
@@ -289,10 +349,12 @@
   следующим экспортом).
 - `tgui/tgui_generated_manifest.txt` хранит относительные пути прошлого экспорта
   и используется для удаления устаревших generated-файлов. Файлы, которых нет в
-  новом наборе, удаляются **только** из `tgui/tgui_generated_*` и `fonts/`
-  (защита от правки манифеста вручную). **create-once funcs-файлы в манифест не
-  попадают и не удаляются.**
-- Уже существующие funcs-файлы не перезаписываются; новые — создаются.
+  новом наборе, удаляются **только** из `tgui/tgui_generated_*`, `fonts/` и
+  `images/` (защита от правки манифеста вручную). **create-once funcs-файлы в
+  манифест не попадают и не удаляются.**
+- Уже существующие funcs-файлы не перезаписываются; новые создаются, а в
+  существующие аддитивно дописываются недостающие прототипы и заглушки (см.
+  «`tgui/tgui_generated_<screen>funcs.h/.cpp`»).
 
 ## Интеграция с прошивкой и границы владения
 
@@ -300,39 +362,54 @@
 |-----------|-------------|
 | `tgui.cpp`, message box, screensaver, `tgui_defaultfuncs.*` | Прошивка; без запроса не менять |
 | Legacy-экраны в `TGUI_Init()` | Ручной код прошивки; не экспортируются |
-| `tgui_generated*`, `fonts/*` | Генерируется экспортом |
-| `tgui_generated_<screen>funcs.h/.cpp` | Заглушки создаются один раз; далее — разработчик |
+| `tgui_generated*`, `fonts/*`, `images/*` | Генерируется экспортом |
+| `tgui_generated_<screen>funcs.h/.cpp` | Заглушки создаются один раз, новые дописываются экспортом; правки — за разработчиком |
 | Обработчики `press`/`longpress` | Имя в generated; реализация в прошивке |
 
 Порядок ручной интеграции в прошивку:
 
 1. Скопировать `fonts/*` в каталог шрифтов прошивки (например
-   `src/tft/fonts`), `tgui/*` — в `src/gui`; заменить старый `lcd_ui_fonts.h`
-   сгенерированным.
+   `src/tft/fonts`), `tgui/*` — в `src/gui`, `images/*` — в каталог images
+   прошивки (или добавить в проект сборки путь `images/`); заменить старый
+   `lcd_ui_fonts.h` сгенерированным.
 2. В `TGUI_Init()` вызвать `TGUI_ApplyGeneratedConfig()` после `memset` и до
    настройки message box; вызвать `TGUI_InitGenerated()`.
 3. При необходимости установить активный экран (`tguiActiveScreen = …`) —
    generated его не назначает.
 4. Собрать прошивку; декор требует библиотеки `ili9341` с `DrawFill*` и
-   параметром `width`.
+   параметром `width`; картинки — актуального эталона tgui с
+   `_tgui_DrawCimg(uint8_t*, int16_t, int16_t)` (без `image_size`) и включённой
+   веткой `BGP_IMAGE` в `_tgui_DefaultButtonPaint`.
 
-## Будущий E6: изображения, BMP→cimg
+## Изображения и BMP→cimg (E6)
 
-- **Предпочтительно:** encoder **внутри gui_construct** (порт `bmp_comp.cpp` из
-  `bmp2cimg_conversion` в `export/cimg/`), без внешнего процесса.
-- **Fallback:** запуск внешнего `bmp2cimg.exe` — только если порт отложен.
-- **Не реализовано:** в E5 `images/` пуста, `bgimagename* = NULL`,
-  `BGP_IMAGE` → `BGP_FILL`, выводится предупреждение «N изображений не
-  выгружаются».
-- **Открытый вопрос:** способ вывода картинки в generated-коде. `char*` без
-  размера, `_tgui_DrawCimg` требует `image_size`, ветки `BGP_IMAGE`/
-  `_tgui_DrawCimgBackground` в эталоне закомментированы. Варианты (не выбраны):
-  обёртка «нарисовать cimg → `_tgui_DefaultButtonPaint`»; сгенерированная
-  таблица «указатель → размер» с универсальной paint-функцией; правка прошивки
-  (тип поля/отдельное поле размера). **Агент не должен выбирать способ
-  самостоятельно.**
-- Дедупликация картинок по содержимому в v17 сознательно не делается (одно имя —
-  одна запись).
+- **Кодировщик:** встроенный (`export/cimg/GuCimgEncoder.cpp`), порт
+  `bmp_comp.cpp`; внешний `bmp2cimg.exe` не запускается.
+- **Вход:** байты ресурса `IMAGE` из таблицы проекта (BMP/PNG/JPEG как есть),
+  декодируются GDI+ в RGB565 (`GuElementBgBmp`, как на холсте), поэтому
+  поддержаны все три формата, а не только BMP. Растр всегда кодируется сверху
+  вниз (в заголовке cimg выставлен бит 0x8000 «стандартный порядок строк»).
+- **Формат cimg:** заголовок `width` (uint16 LE), `height|0x8000` (uint16 LE),
+  затем поток: байт `0x00..0x7F` — `n+1` несжатых 16-битных пикселей RGB565;
+  байт `0x80..0xFF` — `(n&0x7F)+1` повторов одного 16-битного пикселя.
+  Серии от 3 пикселей (до 128), несжатые пакеты до 128 пикселей — RLE-алгоритм
+  эквивалентен `bmp2cimg`; отличие только в порядке строк: экспорт всегда
+  кодирует растр сверху вниз с флагом 0x8000 (декодирование на МК даёт ту же
+  картинку).
+- **Пределы:** сторона ≤ 2560 px (как `bmp2cimg`), закодированный поток ≤ 65535
+  байт (в `_tgui_DrawRawImg` позиция `uint16_t`) — превышение останавливает
+  экспорт на preflight.
+- **Выгрузка:** для каждого используемого `IMAGE` пишутся `images/<name>.h/.cpp`
+  (копия байтов cimg в `extern "C" unsigned char <name>[N]`) и
+  `images/<name>.cimg` (бинарный файл), а также собирательный
+  `images/gui_images.h` (`#include "<name>.h"` для всех ресурсов). В generated —
+  `bgimagename_*`/`bgimagename` как `(char*)<name>`; при `kGuImageNone` — `NULL`.
+- **Фон экрана:** штатный `_tgui_DefaultScreenPaint` прошивки фон-картинку не
+  рисует (`_tgui_DrawCimgBackground` закомментирована), поэтому экран с
+  `bgimagename` получает собственную `_tgui_<Screen>ScreenPaint`, печатающую
+  `_tgui_DrawCimg` от (0,0) до декора и кнопок. Прошивка при этом не меняется.
+- **Дедупликация картинок по содержимому** в v17 не делается (одно имя — одна
+  запись); разные ресурсы с одинаковыми байтами дают разные файлы.
 - Подкаталог `fonts/` принят условно: при интеграции сверить с include-путями
   прошивки (иначе пользователь правит их в проекте сборки).
 
@@ -342,8 +419,8 @@
 - Экспорт тестового проекта (2 экрана, кириллица, несколько шрифтов, декор,
   кастомные функции, `childscreen`/`prevscreen`) — корректный набор файлов и
   отчёт.
-- Ручная проверка в IAR: скопировать `fonts/*` и `tgui/*` в прошивку, заменить
-  `lcd_ui_fonts.h`, добавить вызовы `TGUI_ApplyGeneratedConfig()` и
+- Ручная проверка в IAR: скопировать `fonts/*`, `tgui/*` и `images/*` в прошивку,
+  заменить `lcd_ui_fonts.h`, добавить вызовы `TGUI_ApplyGeneratedConfig()` и
   `TGUI_InitGenerated()`, собрать прошивку.
 - Приложение без явного указания пользователя не запускается; проверка — только
   сборка.
@@ -368,6 +445,7 @@ void TGUI_GeneratedDrawDecor(const TguiGeneratedPrimitive *items, uint16_t count
         const uint8_t border = (uint8_t)(p->style & 0x02);
         // switch (p->kind): вызовы devLcd.Fill*/Draw*/DrawLine;
         // kind == 3: FillRect фона → SetColor/SetFont → _tgui_DrawStringInRect.
+        // kind == 4: _tgui_DrawCimg((uint8_t*)p->image, p->x1, p->y1).
         // ... (фрагмент опущен)
     }
 }
@@ -388,17 +466,22 @@ void _tgui_Generated_SettingsDemoInit(void)
     tgs->buttons = tguiScrSettingsDemoButtons;
     tgs->font = GUIFNT_FONT_FNT14;
     tgs->textcolor = LCD_RGB(0x00272E);
-    tgs->backcolor = LCD_RGB(0x000000);
-    // tgs->bgimagename = NULL: изображения не выгружаются до E6 (memset).
-    tgs->funcs._callpaint = _tgui_DefaultScreenPaint;
-    tgs->funcs._process = _tgui_SettingsDemoScreenProcess;
+	tgs->backcolor = LCD_RGB(0x000000);
+	// При фон-картинке здесь стоит (char*)img_bgmain, а _callpaint указывает
+	// на _tgui_SettingsDemoScreenPaint (инвариант фона/декора).
+	tgs->bgimagename = NULL;
+	tgs->funcs._callpaint = _tgui_DefaultScreenPaint;
+	tgs->funcs._process = _tgui_SettingsDemoScreenProcess;
 
-    // OK
-    {
-        TG_BUTTON *tgb = &tguiScrSettingsDemoButtons[TG_BTN_SETTINGSDEMO_OK];
-        memset(tgb, 0, sizeof(TG_BUTTON));
-        // bgimagename_* = NULL: изображения не выгружаются до E6 (memset).
-        tgb->button_id = 1;
+	// OK
+	{
+		TG_BUTTON *tgb = &tguiScrSettingsDemoButtons[TG_BTN_SETTINGSDEMO_OK];
+		memset(tgb, 0, sizeof(TG_BUTTON));
+		tgb->bgimagename_en = (char*)img_btn_ok_en;
+		tgb->bgimagename_press = (char*)img_btn_ok_press;
+		tgb->bgimagename_dis = NULL;
+		tgb->bgimagename_act = NULL;
+		tgb->button_id = 1;
         tgb->group_id = 0;
         tgb->position.left = 10;
         tgb->position.top = 200;
@@ -409,8 +492,10 @@ void _tgui_Generated_SettingsDemoInit(void)
         tgb->text = (char*)"Отменить";
         // textposition.left/top/right/bottom, font, цвета en/press/dis/act,
         // corner_radius, border_width — присваиваются по модели:
+        // options.active/pressed/disabled — начальное состояние из «Состояния
+        // отображения» элемента; needrepaint не присваивается (0 после memset).
         tgb->options.repaintonpress = 1;
-        tgb->options.bgpaint = BGP_FILL;
+        tgb->options.bgpaint = BGP_IMAGE;
         tgb->textoptions.textalign_h = HTA_CENTER;
         tgb->textoptions.textalign_v = VTA_CENTER;
         tgb->funcs._call_paint = _tgui_DefaultButtonPaint;

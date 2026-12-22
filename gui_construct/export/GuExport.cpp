@@ -1,4 +1,4 @@
-﻿// GuExport.cpp : каркас экспорта E5 — контекст, writer, preflight, каталоги и манифест.
+﻿// GuExport.cpp : каркас экспорта E6 — контекст, writer, preflight, каталоги и манифест.
 //
 // Здесь нет генерации C++-кода экранов и шрифтов (см. GuExportScreens.cpp и
 // GuExportFonts.cpp): файл отвечает за порядок операций и за то, чтобы при ошибке
@@ -594,6 +594,26 @@ static void RegisterGeneratedName(GuExportContext& ctx,
 	places.push_back(place);
 }
 
+// Учесть ссылку на изображение IMAGE в preflight: увеличить счётчик ссылок и
+// пометить ресурс используемым для выгрузки в cimg. Индекс вне таблицы IMAGE —
+// ошибка экспорта (generated не должен молча ссылаться на отсутствующий массив).
+static void PreflightImageRef(GuExportContext& ctx, UINT16 index, int& refs, LPCTSTR where)
+{
+	if (index == kGuImageNone)
+		return;
+	++refs;
+	const size_t count = ctx.m_project.GetResources().GetImageCount();
+	if ((size_t)index >= count)
+	{
+		CString msg;
+		msg.Format(_T("%s: ссылка на изображение index %u вне таблицы IMAGE (записей: %d)."),
+			where, (unsigned)index, (int)count);
+		ctx.Error(msg);
+		return;
+	}
+	ctx.MarkImageUsed((size_t)index);
+}
+
 // Проверить экраны/элементы перед генерацией и посчитать объекты для отчёта.
 static void PreflightScreens(GuExportContext& ctx)
 {
@@ -615,8 +635,8 @@ static void PreflightScreens(GuExportContext& ctx)
 	int elementTotal = 0;
 	int primitiveTotal = 0;
 	int imageRefs = 0;
-	int imagePaintFallbacks = 0;
-	int imagePrimitiveTotal = 0;	// примитивы фона «Изображение» (v21)
+	int imagePaintIncomplete = 0;	// BGP_IMAGE, но часть состояний без картинки
+	int imagePrimitiveUnset = 0;	// примитивы «Изображение» без выбранной картинки
 
 	// Сгенерированные идентификаторы кнопок (enum-константы индексов и счётчики):
 	// проверяются на коллизии без учёта регистра по всему проекту.
@@ -675,7 +695,7 @@ static void PreflightScreens(GuExportContext& ctx)
 		if (scr->GetCallPaintKind() == GuScreenFunc_Custom)
 		{
 			const CString& paintName = scr->GetCustomCallPaintName();
-			const BOOL isDecor = scr->HasDecor()
+			const BOOL isDecor = scr->RequiresGeneratedPaint()
 				&& paintName.Compare(scr->MakeDecorPaintName()) == 0;
 			if (!isDecor)
 			{
@@ -699,20 +719,30 @@ static void PreflightScreens(GuExportContext& ctx)
 		elementTotal += (int)scr->GetElementCount();
 		primitiveTotal += (int)scr->GetPrimitiveCount();
 
-		// Фоновое изображение экрана в E5 не выгружается, но ссылка считается.
+		// Фоновое изображение экрана: ссылка на IMAGE и пометка ресурса к выгрузке.
 		if (scr->GetBgImageIndex() != kGuImageNone)
-			++imageRefs;
+		{
+			CString imgWhere;
+			imgWhere.Format(_T("Экран «%s», фон"), (LPCTSTR)scr->GetName());
+			PreflightImageRef(ctx, scr->GetBgImageIndex(), imageRefs, imgWhere);
+		}
 
-		// Примитивы-изображения фона (v21): до E6 картинки не выгружаются,
-		// поэтому считаем их для отчёта/предупреждения и ссылки на IMAGE.
+		// Примитивы-изображения фона (v21): ссылка на IMAGE; без картинки
+		// примитив выгружается с указателем NULL (предупреждение ниже).
 		for (size_t p = 0; p < scr->GetPrimitiveCount(); ++p)
 		{
 			const GuPrimitive* prim = scr->GetPrimitive(p);
 			if (prim == NULL || prim->kind != GuPrim_Image)
 				continue;
-			++imagePrimitiveTotal;
-			if (prim->imageIndex != kGuImageNone)
-				++imageRefs;
+			if (prim->imageIndex == kGuImageNone)
+			{
+				++imagePrimitiveUnset;
+				continue;
+			}
+			CString imgWhere;
+			imgWhere.Format(_T("Экран «%s», примитив «Изображение» #%d"),
+				(LPCTSTR)scr->GetName(), (int)p);
+			PreflightImageRef(ctx, prim->imageIndex, imageRefs, imgWhere);
 		}
 
 		for (size_t e = 0; e < scr->GetElementCount(); ++e)
@@ -755,18 +785,26 @@ static void PreflightScreens(GuExportContext& ctx)
 				RegisterGeneratedName(ctx, buttonNames, buttonPlaces, buttonName, place);
 			}
 
-			// BGP_IMAGE до E6 не выгружается: картинок в generated нет, поэтому
-			// доезжает сплошная заливка (fallback) и одно общее предупреждение.
+			// BGP_IMAGE: все заданные картинки состояний — ссылки на IMAGE;
+			// неполный набор состояний отмечаем предупреждением (на МК состояние
+			// без картинки не рисует фон: bgpaint == BGP_IMAGE, img == NULL).
 			if (elem->GetBgPaint() == GuBgPaint_Image)
-				++imagePaintFallbacks;
-			if (elem->GetBgImageEnIndex() != kGuImageNone)
-				++imageRefs;
-			if (elem->GetBgImagePressIndex() != kGuImageNone)
-				++imageRefs;
-			if (elem->GetBgImageDisIndex() != kGuImageNone)
-				++imageRefs;
-			if (elem->GetBgImageActIndex() != kGuImageNone)
-				++imageRefs;
+			{
+				if (elem->GetBgImageEnIndex() == kGuImageNone
+					|| elem->GetBgImagePressIndex() == kGuImageNone
+					|| elem->GetBgImageDisIndex() == kGuImageNone
+					|| elem->GetBgImageActIndex() == kGuImageNone)
+				{
+					++imagePaintIncomplete;
+				}
+			}
+			CString imgWhere;
+			imgWhere.Format(_T("Экран «%s», элемент «%s»"),
+				(LPCTSTR)scr->GetName(), (LPCTSTR)elem->GetElementName());
+			PreflightImageRef(ctx, elem->GetBgImageEnIndex(), imageRefs, imgWhere);
+			PreflightImageRef(ctx, elem->GetBgImagePressIndex(), imageRefs, imgWhere);
+			PreflightImageRef(ctx, elem->GetBgImageDisIndex(), imageRefs, imgWhere);
+			PreflightImageRef(ctx, elem->GetBgImageActIndex(), imageRefs, imgWhere);
 
 			// Пользовательские обработчики элемента.
 			if (elem->GetCallPaint() == GuElementFunc_Custom)
@@ -810,26 +848,20 @@ static void PreflightScreens(GuExportContext& ctx)
 	ctx.m_report.m_elementCount = elementTotal;
 	ctx.m_report.m_primitiveCount = primitiveTotal;
 	ctx.m_report.m_imageRefs = imageRefs;
-	if (imagePaintFallbacks > 0)
+	if (imagePaintIncomplete > 0)
 	{
 		CString msg;
-		msg.Format(_T("У %d элементов тип фона BGP_IMAGE: до E6 картинки не выгружаются, ")
-			_T("в generated записан BGP_FILL (сплошная заливка)."), imagePaintFallbacks);
+		msg.Format(_T("У %d элементов тип фона BGP_IMAGE, но часть состояний (en/press/dis/act) ")
+			_T("без изображения: в generated bgimagename_* = NULL, и на МК в этих состояниях ")
+			_T("фон не рисуется."), imagePaintIncomplete);
 		ctx.Warning(msg);
 	}
-	if (imagePrimitiveTotal > 0)
+	if (imagePrimitiveUnset > 0)
 	{
 		CString msg;
-		msg.Format(_T("Примитивы фона «Изображение» (%d) до E6 не печатаются в generated: ")
-			_T("в таблице декора они есть, но TGUI_GeneratedDrawDecor их пропускает ")
-			_T("(кодирование cimg — этап E6)."), imagePrimitiveTotal);
-		ctx.Warning(msg);
-	}
-	if (imageRefs > 0)
-	{
-		CString msg;
-		msg.Format(_T("Изображения (ссылок: %d) в E5 не выгружаются: bgimagename* и TG_SCREEN::bgimagename = NULL. ")
-			_T("Кодирование cimg — этап E6."), imageRefs);
+		msg.Format(_T("Примитивы фона «Изображение» без выбранной картинки (%d): ")
+			_T("в таблице декора указатель image = NULL, примитив не рисуется."),
+			imagePrimitiveUnset);
 		ctx.Warning(msg);
 	}
 }
@@ -882,6 +914,10 @@ static BOOL IsDeletableGeneratedPath(const CString& rel)
 		return TRUE;
 	if (path.Left(20).Compare(_T("tgui/tgui_generated_")) == 0)
 		return TRUE;
+	// E6: images/<name>.h/.cpp/.cimg и gui_images.h — тоже целиком генерируемый каталог
+	// (пользовательские исходники картинок в него не кладутся).
+	if (path.Left(7).Compare(_T("images/")) == 0)
+		return TRUE;
 	return FALSE;
 }
 
@@ -914,8 +950,8 @@ static void UpdateManifest(GuExportContext& ctx, const std::vector<CString>& new
 
 	// Новый манифест пишется тем же writer'ом (атомарно, UTF-8/CRLF).
 	GuExportWriter writer;
-	writer.Line(_T("// Сгенерировано gui_construct (E5). Список файлов прошлого экспорта;"));
-	writer.Line(_T("// удаляются только файлы tgui/tgui_generated_* и fonts/*, которых нет в новом наборе."));
+	writer.Line(_T("// Сгенерировано gui_construct (E6). Список файлов прошлого экспорта;"));
+	writer.Line(_T("// удаляются только файлы tgui/tgui_generated_*, fonts/* и images/*, которых нет в новом наборе."));
 	for (size_t i = 0; i < newFiles.size(); ++i)
 		writer.Line(newFiles[i]);
 	CString error;
@@ -941,6 +977,72 @@ BOOL GuExportWriteGeneratedFile(GuExportContext& ctx, const CString& relativePat
 	WIN32_FILE_ATTRIBUTE_DATA attr;
 	if (::GetFileAttributesEx(full, GetFileExInfoStandard, &attr))
 		info.m_bytes = ((SIZE_T)attr.nFileSizeHigh << 32) | (SIZE_T)attr.nFileSizeLow;
+	ctx.m_report.m_files.push_back(info);
+	return TRUE;
+}
+
+// Записать относительный бинарный generated-файл (images/<name>.cimg) атомарно:
+// <path>.tmp + MoveFileEx(REPLACE_EXISTING), как у текстового writer'а.
+BOOL GuExportWriteGeneratedBinaryFile(GuExportContext& ctx, const CString& relativePath,
+	const std::vector<BYTE>& data)
+{
+	const CString full = MakeFullPath(ctx.m_root, relativePath);
+	CString tmpPath;
+	tmpPath.Format(_T("%s.tmp"), full);
+
+	CFile file;
+	CFileException ex;
+	if (!file.Open(tmpPath, CFile::modeCreate | CFile::modeWrite | CFile::shareExclusive, &ex))
+	{
+		TCHAR reason[256] = { 0 };
+		ex.GetErrorMessage(reason, _countof(reason));
+		CString msg;
+		msg.Format(_T("Файл «%s»: не удалось создать «%s»: %s"),
+			(LPCTSTR)relativePath, (LPCTSTR)tmpPath, reason);
+		ctx.Error(msg);
+		return FALSE;
+	}
+
+	BOOL writeOk = TRUE;
+	try
+	{
+		if (!data.empty())
+			file.Write(&data[0], (UINT)data.size());
+		file.Close();
+	}
+	catch (CFileException* e)
+	{
+		TCHAR reason[256] = { 0 };
+		e->GetErrorMessage(reason, _countof(reason));
+		CString msg;
+		msg.Format(_T("Файл «%s»: ошибка записи «%s»: %s"),
+			(LPCTSTR)relativePath, (LPCTSTR)tmpPath, reason);
+		ctx.Error(msg);
+		e->Delete();
+		writeOk = FALSE;
+	}
+
+	if (!writeOk)
+	{
+		::DeleteFile(tmpPath);
+		return FALSE;
+	}
+
+	if (!::MoveFileEx(tmpPath, full, MOVEFILE_REPLACE_EXISTING))
+	{
+		const DWORD err = ::GetLastError();
+		CString msg;
+		msg.Format(_T("Файл «%s»: не удалось заменить «%s» (код %lu)"),
+			(LPCTSTR)relativePath, (LPCTSTR)full, (unsigned long)err);
+		ctx.Error(msg);
+		::DeleteFile(tmpPath);
+		return FALSE;
+	}
+
+	GuExportFileInfo info;
+	info.m_relativePath = relativePath;
+	info.m_bytes = data.size();
+	info.m_userFile = FALSE;
 	ctx.m_report.m_files.push_back(info);
 	return TRUE;
 }
@@ -973,6 +1075,9 @@ BOOL GuExportProject(const GuProject& project, const CString& rootDir, GuExportR
 
 	ctx.CollectUsedFonts();
 	PreflightScreens(ctx);
+	// Изображения кодируются в preflight: ошибки декодирования/кодирования/имён
+	// должны остановить экспорт до записи файлов.
+	ctx.BuildImages();
 
 	// Ошибки preflight'а останавливают экспорт ДО записи: частичного набора не бывает.
 	if (report.HasErrors())
@@ -994,6 +1099,10 @@ BOOL GuExportProject(const GuProject& project, const CString& rootDir, GuExportR
 
 	// Шрифты пишутся первыми: экраны ссылаются на макросы из lcd_ui_fonts.h.
 	if (!ctx.WriteFonts())
+		return FALSE;
+	// Изображения: images/<name>.h/.cpp/.cimg и gui_images.h — до экранов, которые
+	// ссылаются на массивы.
+	if (!ctx.WriteImages())
 		return FALSE;
 	if (!GuExportWriteScreens(ctx))
 		return FALSE;

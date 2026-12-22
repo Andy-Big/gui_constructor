@@ -1,9 +1,10 @@
-﻿// GuExportInternal.h : общий контекст генерации E5 (только для модуля export/).
+﻿// GuExportInternal.h : общий контекст генерации E6 (только для модуля export/).
 //
-// Контекст собирает всё, что нужно и шрифтам, и экранам:
+// Контекст собирает всё, что нужно шрифтам, изображениям и экранам:
 //   * отсортированную таблицу шрифтов с макросами GUIFNT_*;
 //   * пометки «шрифт используется» (обход TG_CONFIG, экранов и элементов);
-//   * разрешение ссылок на экраны (prevscreen/childscreen) и шрифтов (0xFF).
+//   * разрешение ссылок на экраны (prevscreen/childscreen) и шрифтов (0xFF);
+//   * таблицу используемых изображений, закодированных в cimg (массивы + .cimg).
 
 #pragma once
 
@@ -20,6 +21,16 @@ struct GuExportFontInfo
 	CString	m_fileName;	// имя файла в fonts/, например "font_fnt14.cpp"
 	size_t	m_index;	// индекс в таблице шрифтов проекта (исходный порядок)
 	BOOL	m_used;		// TRUE — шрифт попал в generated (используется проектом)
+};
+
+// Одно используемое изображение проекта в generated-виде (cimg).
+struct GuExportImageInfo
+{
+	CString	m_name;			// имя ресурса IMAGE = C-символ массива (C-идентификатор)
+	size_t	m_index;		// индекс в таблице IMAGE проекта (исходный порядок)
+	UINT	m_width;		// ширина растра, px
+	UINT	m_height;		// высота растра, px
+	std::vector<BYTE> m_cimg;	// байты cimg: заголовок (4 байта) + RLE-поток
 };
 
 // Контекст одного экспорта: модель (только чтение), отчёт и производные таблицы.
@@ -68,11 +79,28 @@ public:
 	// Экран по имени; -1 — не найден (индекс возвращается через indexOut).
 	const GuScreen* FindScreen(const CString& name, int& indexOut) const;
 
+	// --- Изображения (cimg, E6) ---
+	// Пометить ресурс IMAGE используемым (индекс таблицы проекта; повтор не плодит дубль).
+	void MarkImageUsed(size_t index);
+	// Декодировать и закодировать используемые IMAGE в cimg, проверить C-имена и
+	// коллизии; заполняет m_images (сортировка по имени) и report.m_imageCount.
+	// Вызывать после PreflightScreens (ссылки на изображения уже помечены).
+	// FALSE — есть ошибки (добавлены в отчёт).
+	BOOL BuildImages();
+	// Записать images/<name>.h/.cpp (массив байтов cimg), images/<name>.cimg
+	// и собирательный images/gui_images.h.
+	BOOL WriteImages();
+	// Символ массива cimg для модели-индекса IMAGE; пустая строка — индекс
+	// не выгружается (kGuImageNone или неизвестен).
+	CString ImageSymbol(UINT16 index) const;
+
 	// --- Общие данные ---
 	const GuProject& m_project;		// экспортируемый проект (только чтение)
 	GuExportReport& m_report;		// отчёт (ошибки/предупреждения/файлы)
 	CString m_root;					// корень экспорта без завершающего '\'
 	std::vector<GuExportFontInfo> m_fonts;	// шрифты, отсортированные по имени
+	std::vector<GuExportImageInfo> m_images;	// используемые изображения (cimg), по имени
+	std::vector<size_t> m_usedImageIndices;	// отмеченные индексы IMAGE (порядок первого упоминания)
 };
 
 // --- Генерация по разделам (реализация в отдельных .cpp) ---
@@ -94,3 +122,7 @@ CString GuExportTextLiteral(const CString& text);
 // userFile = TRUE — funcs-заглушка: файл не попадает в манифест и не удаляется.
 BOOL GuExportWriteGeneratedFile(GuExportContext& ctx, const CString& relativePath,
 	GuExportWriter& writer, BOOL userFile = FALSE);
+// Записать относительный бинарный generated-файл (images/<name>.cimg) атомарно
+// через <path>.tmp + MoveFileEx и учесть его в отчёте. FALSE — ошибка записи.
+BOOL GuExportWriteGeneratedBinaryFile(GuExportContext& ctx, const CString& relativePath,
+	const std::vector<BYTE>& data);

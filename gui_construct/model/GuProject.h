@@ -19,6 +19,18 @@ enum GuSelectionKind
 	GuSelection_Primitive = 3	// графический примитив фона активного экрана
 };
 
+// Вид стартовой папки диалога, хранимой в .guip (v22). Порядок фиксирован:
+// он же порядок записи пяти UTF-8 строк в файл (см. GuipFile.cpp).
+enum GuProjectFolderKind
+{
+	GuProjectFolder_OpenProject = 0,		// открытие проекта (.guip) и «Сохранить как»
+	GuProjectFolder_ImportFonts = 1,		// импорт шрифтов lcd_ui
+	GuProjectFolder_ImportImages = 2,		// импорт изображений (IMAGE)
+	GuProjectFolder_ImportUnderlays = 3,	// импорт подложек «Дизайн» (UNDERLAY)
+	GuProjectFolder_Export = 4,				// экспорт generated-набора
+	GuProjectFolder_Count = 5				// число хранимых папок (не значение вида)
+};
+
 // Параметры текущего проекта; сериализация .guip (E2+).
 //
 // Один экземпляр-синглтон на приложение (см. GuGetProject()); панели и холст
@@ -67,6 +79,16 @@ public:
 
 	const CString& GetPath() const { return m_path; }	// полный путь к .guip (пусто — новый)
 	void SetPath(const CString& path);
+
+	// --- Стартовые папки диалогов (.guip v22) ---
+	// Хранятся в модели как абсолютные пути; пустая строка — папка не задана
+	// (диалог открывается по умолчанию Windows). GetLastFolder(kind) возвращает
+	// пустую строку для недопустимого kind.
+	const CString& GetLastFolder(GuProjectFolderKind kind) const;
+	// Запомнить абсолютный путь папки (нормализуется: относительный путь
+	// приводится к полному, хвостовые '\\' убираются). Если значение реально
+	// изменилось, документ помечается изменённым — путь входит в .guip.
+	void SetLastFolder(GuProjectFolderKind kind, const CString& folder);
 
 	size_t GetScreenCount() const { return m_screens.size(); }
 	// Экран по индексу; NULL, если индекс вне диапазона.
@@ -440,6 +462,7 @@ private:
 	BOOL    m_gridVisible;			// показ линий сетки на холсте
 	BOOL    m_modified;				// документ изменён с момента сохранения
 	CString m_path;					// путь к файлу .guip (пусто — документ не сохранён)
+	CString m_lastFolders[GuProjectFolder_Count];	// стартовые папки диалогов (.guip v22), абсолютные пути
 	std::vector<GuScreen> m_screens;	// экраны проекта (индекс = номер в списке слева)
 	size_t  m_activeScreenIndex;	// индекс активного экрана
 	GuSelectionKind m_selectionKind;	// вид выделения (None/Config/Element/Primitive)

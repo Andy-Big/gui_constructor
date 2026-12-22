@@ -102,6 +102,10 @@ struct GuipElementAttrsV3
 //      (v20 + UINT16 imageIndex — индекс таблицы IMAGE, 0xFFFF — нет), за ней та
 //      же UTF-8 строка текста (у изображения пустая). Файлы v20 и ниже читаются
 //      с imageIndex = 0xFFFF.
+// v22: в конце тела (после секций ресурсов) — 5 UTF-8 строк стартовых папок
+//      диалогов (абсолютные пути, пустая строка — не задана) в порядке
+//      GuProjectFolderKind: открытие проекта, импорт шрифтов, импорт изображений,
+//      импорт подложек, экспорт. Файлы v21 и ниже читаются с пустыми папками.
 //
 // --- v17: встроенные ресурсы, внешних путей нет (§7.1–7.4) ---
 // Изменения в блоках экрана и элемента:
@@ -225,10 +229,11 @@ struct GuipProjectConfigV14
 
 #pragma pack(push, 1)
 
-// Поля группы «Дизайн» на элемент (v6+); не экспортируются в tgui.
+// Поля группы «Дизайн» на элемент (v6+): состояние отображения экспортируется
+// в options.* TG_BUTTON, флаг фиксации — только редактор.
 struct GuipElementDesignV6
 {
-	UINT8 previewState;	// GuVisualState: предпросмотр на холсте
+	UINT8 previewState;	// GuVisualState: предпросмотр на холсте и начальное состояние в export
 	UINT8 flags;		// бит0: зафиксирован (1 — нельзя двигать и править свойства)
 };
 
@@ -342,7 +347,7 @@ struct GuipImageRecordV17
 };
 #pragma pack(pop)
 
-static const UINT kGuipFormatVersion = 21;
+static const UINT kGuipFormatVersion = 22;
 // Размер заголовка в байтах (directoryOffset для файлов с телом).
 static const SIZE_T kGuipHeaderSize = sizeof(GuipFileHeader);
 // Размер базовой записи примитива фона (v18) — проверяется при чтении, чтобы

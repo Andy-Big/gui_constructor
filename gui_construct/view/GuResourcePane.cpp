@@ -38,10 +38,8 @@ static const int kSearchRowHeightPx = 24;
 // Ширина квадратной кнопки «+»/«−», px.
 static const int kToolButtonWidthPx = 24;
 
-// Префикс ключей профиля приложения для стартовых папок импорта.
-static LPCTSTR kProfileFontDir = _T("Import\\FontsDir");
-static LPCTSTR kProfileImageDir = _T("Import\\ImagesDir");
-// Ключ профиля приложения для активной вкладки панели.
+// Ключ профиля приложения для активной вкладки панели (стартовые папки
+// импорта хранятся в .guip v22, см. GuProject::Get/SetLastFolder).
 static LPCTSTR kProfileActiveTab = _T("Resources\\ActiveTab");
 
 // Номера вкладок панели. Порядок фиксирован: вкладка «Подложки» добавлена в конец,
@@ -52,17 +50,6 @@ static const int kTabUnderlays = 2;		// таблица UNDERLAY — подлож
 
 namespace
 {
-
-// Запись профиля приложения (реестр) для строковых настроек панели.
-CString ProfileGetString(LPCTSTR key)
-{
-	return AfxGetApp()->GetProfileString(_T("Settings"), key, _T(""));
-}
-
-void ProfileSetString(LPCTSTR key, const CString& value)
-{
-	AfxGetApp()->WriteProfileString(_T("Settings"), key, value);
-}
 
 // Целая настройка панели из профиля приложения (активная вкладка и т.п.).
 int ProfileGetInt(LPCTSTR key, int defaultValue)
@@ -942,16 +929,4 @@ void CGuResourcePane::DeleteSelectedResources()
 	CMainFrame* pFrame = DYNAMIC_DOWNCAST(CMainFrame, AfxGetMainWnd());
 	if (pFrame != NULL)
 		pFrame->RefreshAfterSelectionChange();
-}
-
-// Стартовая папка импорта шрифтов/картинок хранится в профиле приложения:
-// в .guip путей нет, но диалогу удобно открываться там, где пользователь импортировал.
-CString CGuResourcePane::GetLastImportDir(BOOL fontImport)
-{
-	return ProfileGetString(fontImport ? kProfileFontDir : kProfileImageDir);
-}
-
-void CGuResourcePane::SetLastImportDir(BOOL fontImport, const CString& dir)
-{
-	ProfileSetString(fontImport ? kProfileFontDir : kProfileImageDir, dir);
 }

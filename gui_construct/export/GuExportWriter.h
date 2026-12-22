@@ -1,4 +1,4 @@
-﻿// GuExportWriter.h : построитель текста generated-файла (E5, plan_export.md).
+﻿// GuExportWriter.h : построитель текста generated-файла (E6, plan_export.md).
 //
 // Требования к файлам прошивки: UTF-8 БЕЗ BOM и переводы строк CRLF (IAR/VS). Поэтому
 // текст копится в CString (UTF-16), а при сохранении конвертируется в UTF-8 целиком.

@@ -109,7 +109,7 @@ private:
 		PropCustomCallProcess,
 		PropCustomCallPress,
 		PropCustomCallLongpress,
-		PropDesignPreviewState,	// «Состояние отображения» (группа «Дизайн», .guip v6+)
+		PropDesignPreviewState,	// «Состояние отображения» (.guip v6+, export options.active/pressed/disabled)
 		PropDesignLocked,		// «Зафиксирован» (.guip v6+)
 		PropDesignElementName,	// «Имя» элемента (.guip v7+)
 

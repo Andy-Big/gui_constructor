@@ -28,9 +28,9 @@
 | [docs/architecture.md](docs/architecture.md) | Архитектура `model/` / `view/` / `export/`, инварианты модели |
 | [docs/editor_ui.md](docs/editor_ui.md) | Интерфейс редактора: панели, холст, меню, клавиатура, диалоги |
 | [docs/rendering.md](docs/rendering.md) | Отрисовка: логический растр, примитивы, текст, кэши, инвалидация |
-| [docs/plan_export.md](docs/plan_export.md) | Экспорт и кодогенерация (E5 реализовано, E6 отложено) |
+| [docs/plan_export.md](docs/plan_export.md) | Экспорт и кодогенерация (E5–E6: tgui, шрифты, изображения/cimg) |
 | [todo_fixes.md](todo_fixes.md) | Открытые ошибки, технический долг и риски |
 
 Эталон прошивки (вне репозитория): `D:\Projects\laser_z\PRG\laser_z_v1\src\gui`.
-Связанный код на PC: `D:\Projects\bmp2image\bmp2cimg_conversion` (BMP → cimg,
-порт запланирован на E6).
+Связанный код на PC: `D:\Projects\bmp2image\bmp2cimg_conversion` (BMP → cimg;
+порт выполнен в E6 — `gui_construct/export/cimg/GuCimgEncoder.*`).

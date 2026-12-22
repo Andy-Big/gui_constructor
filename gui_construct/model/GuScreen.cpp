@@ -49,14 +49,23 @@ void GuScreen::SetCallPaintKind(GuScreenFuncKind kind)
 {
 	if (kind < GuScreenFunc_Default || kind >= GuScreenFunc_Count)
 		kind = GuScreenFunc_Default;
-	// Декор фона печатается только своей функцией экрана: пока в экране есть
-	// примитивы, «По умолчанию» выставить нельзя (plan_export.md).
-	if (kind == GuScreenFunc_Default && !m_primitives.empty())
+	// Фон/декор печатается только своей функцией экрана: пока в экране есть
+	// примитивы или фон-картинка, «По умолчанию» выставить нельзя (plan_export.md).
+	if (kind == GuScreenFunc_Default && RequiresGeneratedPaint())
 		return;
 	m_callPaintKind = kind;
-	// При наличии декора имя custom paint всегда производное от имени экрана.
-	if (m_callPaintKind == GuScreenFunc_Custom && !m_primitives.empty())
+	// При наличии фона/декора имя custom paint всегда производное от имени экрана.
+	if (m_callPaintKind == GuScreenFunc_Custom && RequiresGeneratedPaint())
 		m_customCallPaintName = MakeDecorPaintName();
+}
+
+// Задать фон-картинку экрана. Наличие картинки требует собственной отрисовки
+// экрана: штатный _tgui_DefaultScreenPaint прошивки её не рисует (E6), поэтому
+// режим _callpaint переводится в декорную generated-функцию.
+void GuScreen::SetBgImageIndex(UINT16 index)
+{
+	m_bgImageIndex = index;
+	SyncDecorPaintInvariant();
 }
 
 // Производное имя функции отрисовки декора.
@@ -69,11 +78,11 @@ CString GuScreen::MakeDecorPaintName() const
 	return name;
 }
 
-// Привести режим отрисовки к инварианту декора (см. GuScreen.h).
+// Привести режим отрисовки к инварианту фона/декора (см. GuScreen.h).
 BOOL GuScreen::SyncDecorPaintInvariant()
 {
 	const CString decorName = MakeDecorPaintName();
-	if (!m_primitives.empty())
+	if (RequiresGeneratedPaint())
 	{
 		// Пользовательская функция отрисовки заменяется декорной — сообщаем об этом.
 		const BOOL replacedUserPaint = (m_callPaintKind == GuScreenFunc_Custom
@@ -85,7 +94,8 @@ BOOL GuScreen::SyncDecorPaintInvariant()
 		return replacedUserPaint;
 	}
 
-	// Примитивов нет: декорная функция больше не нужна, режим освобождается.
+	// Ни примитивов, ни фон-картинки нет: декорная функция больше не нужна,
+	// режим освобождается (возврат к штатной отрисовке экрана).
 	if (m_callPaintKind == GuScreenFunc_Custom && m_customCallPaintName == decorName)
 	{
 		m_callPaintKind = GuScreenFunc_Default;

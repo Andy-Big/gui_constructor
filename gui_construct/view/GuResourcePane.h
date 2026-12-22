@@ -52,10 +52,6 @@ public:
 	// Домены/индексы выделенных ресурсов (для удаления); пусто — ничего не выбрано.
 	void GetSelectedResources(std::vector<BOOL>& underlays, std::vector<size_t>& indices) const;
 
-	// Стартовые папки диалогов импорта (профиль приложения, не .guip).
-	static CString GetLastImportDir(BOOL fontImport);
-	static void SetLastImportDir(BOOL fontImport, const CString& dir);
-
 protected:
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnSize(UINT nType, int cx, int cy);

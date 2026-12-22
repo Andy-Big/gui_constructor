@@ -82,7 +82,7 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 	case GuPropUi_DesignPreviewState:
 		return _T("Состояние отображения");
 	case GuPropUi_DesignPreviewDesc:
-		return _T("Предпросмотр цветов на холсте; в .guip, не в export");
+		return _T("Цвета на холсте и начальное состояние кнопки в export (options.active/pressed/disabled)");
 	case GuPropUi_DesignLocked:
 		return _T("Зафиксирован");
 	case GuPropUi_DesignLockedDesc:
