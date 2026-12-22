@@ -1,0 +1,27 @@
+// Сгенерировано gui_construct (E6). Список файлов прошлого экспорта;
+// удаляются только файлы tgui/tgui_generated_*, fonts/* и images/*, которых нет в новом наборе.
+fonts/lcd_ui_fonts.h
+fonts/font_fnt12.cpp
+fonts/font_fnt14.cpp
+fonts/font_fnt14bold.cpp
+fonts/font_fnt18.cpp
+fonts/font_fnt48num1_lcd.cpp
+images/img_levelgreen.h
+images/img_levelgreen.cpp
+images/img_levelgreen.cimg
+images/img_levelred.h
+images/img_levelred.cpp
+images/img_levelred.cimg
+images/img_levels.h
+images/img_levels.cpp
+images/img_levels.cimg
+images/img_logoname.h
+images/img_logoname.cpp
+images/img_logoname.cimg
+images/gui_images.h
+tgui/tgui_generated.h
+tgui/tgui_generated_init.cpp
+tgui/tgui_generated_MainMove.h
+tgui/tgui_generated_MainMove.cpp
+tgui/tgui_generated_StartLogo.h
+tgui/tgui_generated_StartLogo.cpp
