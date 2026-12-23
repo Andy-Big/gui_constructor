@@ -758,18 +758,29 @@ static void PreflightScreens(GuExportContext& ctx)
 					(LPCTSTR)scr->GetName(), (LPCTSTR)elem->GetElementName());
 				ctx.Error(msg);
 			}
-			// Дубликаты в макросах TG_BTN_<SCREEN>_<ELEMENT> недопустимы.
-			for (size_t t = e + 1; t < scr->GetElementCount(); ++t)
+			// Имена элементов должны быть уникальны по ВСЕМУ проекту (без учёта
+			// регистра): из них строятся enum-константы TGE_<NAME>_ID и TG_BTN_*.
+			for (size_t os = 0; os < screenCount; ++os)
 			{
-				const GuElement* other = scr->GetElement(t);
-				if (other != NULL
-					&& elem->GetElementName().CompareNoCase(other->GetElementName()) == 0)
+				const GuScreen* otherScr = project.GetScreen(os);
+				if (otherScr == NULL)
+					continue;
+				for (size_t oe = 0; oe < otherScr->GetElementCount(); ++oe)
 				{
-					CString msg;
-					msg.Format(_T("Экран «%s»: имена элементов «%s» и «%s» совпадают без учёта регистра."),
-						(LPCTSTR)scr->GetName(),
-						(LPCTSTR)elem->GetElementName(), (LPCTSTR)other->GetElementName());
-					ctx.Error(msg);
+					if (otherScr == scr && oe == e)
+						continue;
+					const GuElement* other = otherScr->GetElement(oe);
+					if (other != NULL
+						&& elem->GetElementName().CompareNoCase(other->GetElementName()) == 0)
+					{
+						CString msg;
+						msg.Format(_T("Имена элементов «%s» (экран «%s») и «%s» (экран «%s») ")
+							_T("совпадают без учёта регистра — имена элементов должны быть ")
+							_T("уникальны по всему проекту."),
+							(LPCTSTR)elem->GetElementName(), (LPCTSTR)scr->GetName(),
+							(LPCTSTR)other->GetElementName(), (LPCTSTR)otherScr->GetName());
+						ctx.Error(msg);
+					}
 				}
 			}
 
@@ -913,6 +924,9 @@ static BOOL IsDeletableGeneratedPath(const CString& rel)
 	if (path.Left(6).Compare(_T("fonts/")) == 0)
 		return TRUE;
 	if (path.Left(20).Compare(_T("tgui/tgui_generated_")) == 0)
+		return TRUE;
+	// Глобальные списки указателей по id (tgui/tgui_elements.cpp) — генерируемый файл.
+	if (path.CompareNoCase(_T("tgui/tgui_elements.cpp")) == 0)
 		return TRUE;
 	// E6: images/<name>.h/.cpp/.cimg и gui_images.h — тоже целиком генерируемый каталог
 	// (пользовательские исходники картинок в него не кладутся).

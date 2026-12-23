@@ -116,6 +116,33 @@ public:
 	// Возвращает записанное имя; пустая строка — нет экрана или имя пустое.
 	CString SetScreenName(size_t index, const CString& name);
 
+	// --- Вычисляемые идентификаторы (экспорт/панель свойств) ---
+	// id экрана — индекс в списке экранов проекта (сквозная нумерация без пропусков);
+	// id элемента — сквозной индекс по обходу проекта: экраны в порядке списка,
+	// внутри экрана элементы в порядке списка. В .guip не хранятся.
+	// Возвращает -1, если объект не найден.
+	int GetScreenId(const GuScreen* scr) const;
+	int GetElementId(const GuScreen* scr, size_t elementIndex) const;
+	// Общее число элементов проекта (все экраны).
+	size_t GetElementCountTotal() const;
+
+	// --- Глобальная уникальность имён элементов (без учёта регистра) ---
+	// Имена элементов должны быть уникальны по всему проекту: из них строятся
+	// enum-константы TGE_<NAME>_ID в tgui_generated.h.
+	// TRUE — имя занято другим элементом; exceptScreen/exceptIndex — исключаемый
+	// элемент (NULL/(size_t)-1 — не исключать ни одного).
+	BOOL IsElementNameTaken(const CString& name, const GuScreen* exceptScreen,
+		size_t exceptIndex) const;
+	// Подобрать свободное имя element_N (N с 1) по всему проекту.
+	CString AllocateDefaultElementName() const;
+	// Привести desired к идентификатору C (GuIdentifierSanitize) и сделать
+	// уникальным по проекту (без учёта регистра): при коллизии — _1, _2, …
+	CString MakeUniqueElementName(const CString& desired, const GuScreen* exceptScreen,
+		size_t exceptIndex) const;
+	// Записать элементу scr/index имя с глобальной проверкой уникальности;
+	// возвращает итоговую строку. Пустая строка — элемента нет.
+	CString SetElementNameUnique(GuScreen* scr, size_t index, const CString& desired);
+
 	// Добавить экран и сделать его активным; возвращает индекс нового экрана.
 	size_t AddScreen();
 	// Вставить новый экран в позицию insertIndex (0..GetScreenCount();
@@ -166,7 +193,7 @@ public:
 	//
 	// «Копировать стиль» снимает копируемые настройки элемента (GuElementStyle:
 	// цвета, шрифт, выравнивание, заливка, фон-изображения, граница, repaintOnPress
-	// и флаг «Весь элемент»). Имя, геометрия, текст, функции, button_id/group_id,
+	// и флаг «Весь элемент»). Имя, геометрия, текст, функции,
 	// childscreen и группа «Дизайн» в снимок не входят.
 	// Снимок один на проект; сбрасывается при новом документе и загрузке .guip
 	// (таблицы ресурсов другого проекта другие).

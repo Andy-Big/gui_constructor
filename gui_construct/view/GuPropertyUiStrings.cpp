@@ -97,6 +97,10 @@ LPCTSTR GuPropUiStr(GuPropUiId id)
 		return _T("Имя");
 	case GuPropUi_ScreenNameDesc:
 		return _T("Идентификатор C: [A-Za-z_][A-Za-z0-9_]*; уникален; для export");
+	case GuPropUi_Id:
+		return _T("ID");
+	case GuPropUi_IdDesc:
+		return _T("Вычисляемый сквозной идентификатор (назначается конструктором, только чтение)");
 	case GuPropUi_ScreenTextColor:
 		return _T("Цвет текста");
 	case GuPropUi_ScreenBackColor:

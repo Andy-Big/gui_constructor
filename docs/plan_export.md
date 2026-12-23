@@ -54,6 +54,7 @@
   tgui/
     tgui_generated.h
     tgui_generated_init.cpp
+    tgui_elements.cpp                   // глобальные списки указателей по id
     tgui_generated_<screen>.h
     tgui_generated_<screen>.cpp
     tgui_generated_<screen>funcs.h      // create-once; дополняется заглушками
@@ -95,11 +96,12 @@
 - `TGUI_InitGenerated()` активный экран **не выставляет** — его выбирает прошивка
   после инициализации.
 - Имена файлов/массивов/функций:
-  `tgui_generated_<screen>.*`, `_tgui_Generated_<Screen>Init()`,
+  `tgui_generated_<screen>.*`, `tgui_elements.cpp`, `_tgui_Generated_<Screen>Init()`,
   `tguiScreen<Screen>`, `tguiScr<Screen>Buttons[]`, `TG_BTN_CNT_SCREEN_<SCREEN>`,
   `TG_BTN_<SCREEN>_<ELEMENT>`, `_tgui_<Screen>ScreenPaint`,
   `tguiScr<Screen>Decor[]`, `TGUI_ApplyGeneratedConfig()`,
-  `TGUI_InitGenerated()`, `TGUI_GeneratedDrawDecor()`.
+  `TGUI_InitGenerated()`, `TGUI_GeneratedDrawDecor()`, `TGSE_SCREENS` (`TGS_<SCREEN>_ID`),
+  `TGSE_ELEMENTS` (`TGE_<ELEMENT>_ID`), `tgui_screenlist[]`, `tgui_elementlist[]`.
 
 ### `tgui/tgui_generated.h`
 
@@ -111,12 +113,28 @@
 - `extern TG_SCREEN tguiScreen<Screen>`, `extern TG_BUTTON
   tguiScr<Screen>Buttons[]`, `extern const TguiGeneratedPrimitive
   tguiScr<Screen>Decor[]` для всех экранов (при необходимости);
+- `enum TGSE_SCREENS { TGS_<SCREEN>_ID = <id>, ... }` (id экрана = позиция в
+  списке экранов проекта), `enum TGSE_ELEMENTS { TGE_<ELEMENT>_ID = <id>, ... }`
+  (сквозной id элементов: экраны в порядке проекта, элементы внутри — в порядке
+  отрисовки); пустые enum не печатаются; счётчики `TG_SE_SCREENS_COUNT` /
+  `TG_SE_ELEMENTS_COUNT`; `extern TG_SCREEN *tgui_screenlist[...]` и
+  `extern TG_BUTTON *tgui_elementlist[...]` (определения — в `tgui/tgui_elements.cpp`);
 - `extern "C" { extern unsigned char <image>[N]; }` для каждого выгруженного
   ресурса `IMAGE` (массивы определены в `images/<name>.cpp`);
 - прототипы `_tgui_Generated_<Screen>Init()`, `TGUI_ApplyGeneratedConfig()`,
   `TGUI_InitGenerated()`, `TGUI_GeneratedDrawDecor()`;
 - прототипы **всех** пользовательских функций (одна функция может использоваться
   несколькими элементами/экранами — прототип печатается один раз).
+
+### `tgui/tgui_elements.cpp`
+
+Перезаписывается при каждом экспорте (как `tgui_generated_init.cpp`). Включает
+`tgui_generated.h` и per-screen заголовки, определяет два массива указателей:
+`TG_SCREEN *tgui_screenlist[]` (порядок = порядок экранов проекта) и
+`TG_BUTTON *tgui_elementlist[]` (сквозной порядок элементов). Элементы массива —
+`&tguiScreen<Screen>` и `&tguiScr<Screen>Buttons[TG_BTN_<SCR>_<ELEM>]`; индекс
+равен соответствующему `TGS_*_ID` / `TGE_*_ID`. При отсутствии элементов массив
+имеет размер 1 с нулевым указателем (C++ не допускает нулевой размер).
 
 ### `tgui/tgui_generated_init.cpp`
 
@@ -139,20 +157,21 @@
 - `#define TG_BTN_CNT_SCREEN_<SCREEN> N` — число кнопок (`btns_count` и размер
   массива); при 0 кнопок массив/декремент печатаются корректно.
 - безымянный `enum { TG_BTN_<SCREEN>_<ELEMENT> = <индекс>, ... }` — **индексы
-  кнопок в массиве** `tguiScr<Screen>Buttons[]` в порядке отрисовки (поле
-  `TG_BUTTON::button_id` — отдельное свойство модели и печатается как есть). При
+  кнопок в массиве** `tguiScr<Screen>Buttons[]` в порядке отрисовки (это не
+  `TG_BUTTON::button_id`: он равен сквозному id элемента `TGE_*_ID`). При
   0 кнопок enum не печатается (пустой enum в C++ недопустим).
 - `TG_BUTTON tguiScr<Screen>Buttons[...]`, `TG_SCREEN tguiScreen<Screen>`.
 - `_tgui_Generated_<Screen>Init()`: `memset` экрана и каждой кнопки, затем
   присваивания 1:1 с полями `TG_SCREEN`/`TG_BUTTON` (каждая кнопка — отдельный
   блок `{ TG_BUTTON *tgb = &tguiScr<Screen>Buttons[TG_BTN_<SCR>_<ELEM>]; ... }`):
-  - экран: `prevscreen` — указатель по имени или `NULL`, `btns_count`, `buttons`,
-    `font`, `textcolor`, `backcolor`, `bgimagename` (указатель на массив cimg или
-    `NULL`), `funcs._callpaint`/`_process`;
+  - экран: `header.screen_id` (`TGS_*_ID`), `header.prevscreen` — указатель по
+    имени или `NULL`, `btns_count`, `buttons`, `font`, `textcolor`, `backcolor`,
+    `header.bgimagename` (указатель на массив cimg или `NULL`),
+    `funcs._callpaint`/`_process`;
   - кнопка: `bgimagename_en/press/dis/act` (указатели на массивы cimg или
-    `NULL`), `button_id`, `group_id`, `position.left/top/right/bottom`,
-    `parentscreen = tgs`, `childscreen` (указатель или `NULL`), `text` (UTF-8
-    строковый литерал), `textposition.*` (включительные `TG_RECT`), `font`,
+    `NULL`), `button_id` (`TGE_*_ID` — сквозной id элемента), `position.left/top/right/bottom`,
+    `parentscreen = tgs`, `parentscreen_id` (`TGS_*_ID`), `childscreen`
+    (указатель или `NULL`), `text` (UTF-8
     цвета текста/фона/рамки по en/press/dis/act, `corner_radius`,
     `border_width`, `options.repaintonpress`, `options.bgpaint` (`BGP_IMAGE`
     печатается как есть), `textoptions.textalign_h/v`, `funcs._call_paint/_call_press/
@@ -168,8 +187,8 @@
 - **Декор и собственная отрисовка** (при наличии примитивов или фон-картинки
   экрана): `static const TguiGeneratedPrimitive tguiScr<Screen>Decor[]` (имя без
   `Buttons` — это декор экрана, не кнопок; только если примитивы есть) и своя
-  `_tgui_<Screen>ScreenPaint`: если `thisscr->bgimagename != NULL` —
-  `_tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0)`, иначе заливка
+  `_tgui_<Screen>ScreenPaint`: если `thisscr->header.bgimagename != NULL` —
+  `_tgui_DrawCimg((uint8_t*)thisscr->header.bgimagename, 0, 0)`, иначе заливка
   `backcolor`; затем декор (если есть) → кнопки → восстановление цветов/шрифта.
   Слот `funcs._callpaint` экрана указывает на неё. Правила печати одного
   примитива:
@@ -207,16 +226,21 @@
   `tgui_generated_<screen>.h` (объявления `TG_BUTTON`/`TG_SCREEN`, константы
   кнопок и `extern`-массивы экрана) перед своим `funcs.h`.
   Тело заглушки после строки `// TODO: обработчик сгенерирован как заглушка.`
-  вызывает **типовой обработчик своего вида**:
+  вызывает **типовой обработчик своего вида**, а для press/longpress кнопки
+  дополнительно выставляет событие:
   - элемент, `_call_paint` → `_tgui_DefaultButtonPaint`, `_call_process` →
-    `_tgui_DefaultButtonProcess`;
+    `return _tgui_DefaultButtonProcess(tguiobj, param, processed);`;
   - экран, `_callpaint` → `_tgui_DefaultScreenPaint`, `_process` →
-    `_tgui_DefaultScreenProcess`;
-  - `_call_press`/`_call_longpress` типового обработчика **не имеют** (переход
-    `BTNA_*` или `NULL`) — заглушка остаётся пустой с поясняющим комментарием.
-- Вид функции определяется по имени на экране-владельце (`StubKindForName`):
-  сигнатура у всех одна, при совпадении имени в нескольких слотах берётся первое
-  совпадение в порядке «экран → элементы».
+    `return _tgui_DefaultScreenProcess(tguiobj, param, processed);`;
+  - `_call_press` → `TGUI_SetAction(TG_EACTION_RELEASE, thisbtn->button_id)` +
+    `_tgui_DefaultButtonPress(tguiobj, param)`;
+  - `_call_longpress` → `TGUI_SetAction(TG_EACTION_LONGPRESS, thisbtn->button_id)` +
+    `_tgui_DefaultButtonLongpress(tguiobj, param)`.
+  Прототипы в заголовках: process-обработчики — `bool name(void *tguiobj, void *param, bool processed)`,
+  остальные — `void name(void *tguiobj, void *param)`.
+- Вид функции определяется по имени на экране-владельце (`StubKindForName`);
+  при совпадении имени в нескольких слотах берётся первое совпадение в порядке
+  «экран → элементы».
 - **Автоимя пользовательской функции:** при переключении на «Своя» пустое имя
   заполняется `<имя элемента>_<Paint|Process|Press|Longpress>Func`, у экрана —
   `<имя экрана>_<Paint|Process>Func` (`MakeDefaultCustomFuncName`); заданное имя
@@ -316,7 +340,8 @@
 - несовпадение `width[]` и `symCount` (длина `data[]` по таблице ширин preflight
   и генерация шрифта не проверяются — см. P1.6 в [todo_fixes.md](../todo_fixes.md));
 - имя шрифта/экрана/элемента/изображения не C-идентификатор;
-- коллизии имён без учёта регистра (включая имена изображений → символы/файлы);
+- коллизии имён без учёта регистра (включая имена изображений → символы/файлы и
+  имена элементов по всему проекту — из них строятся `TGE_<ELEMENT>_ID`);
 - > 255 элементов на экране;
 - пользовательская функция с зарезервированным generated-префиксом или пустым
   именем;
@@ -349,8 +374,9 @@
   следующим экспортом).
 - `tgui/tgui_generated_manifest.txt` хранит относительные пути прошлого экспорта
   и используется для удаления устаревших generated-файлов. Файлы, которых нет в
-  новом наборе, удаляются **только** из `tgui/tgui_generated_*`, `fonts/` и
-  `images/` (защита от правки манифеста вручную). **create-once funcs-файлы в
+  новом наборе, удаляются **только** из `tgui/tgui_generated_*`,
+  `tgui/tgui_elements.cpp`, `fonts/` и `images/` (защита от правки манифеста
+  вручную). **create-once funcs-файлы в
   манифест не попадают и не удаляются.**
 - Уже существующие funcs-файлы не перезаписываются; новые создаются, а в
   существующие аддитивно дописываются недостающие прототипы и заглушки (см.
@@ -461,7 +487,8 @@ void _tgui_Generated_SettingsDemoInit(void)
     TG_SCREEN *tgs = &tguiScreenSettingsDemo;
     memset(tgs, 0, sizeof(TG_SCREEN));
 
-    tgs->prevscreen = NULL;
+    tgs->header.screen_id = TGS_SETTINGSDEMO_ID;
+    tgs->header.prevscreen = NULL;
     tgs->btns_count = (uint8_t)TG_BTN_CNT_SCREEN_SETTINGSDEMO;
     tgs->buttons = tguiScrSettingsDemoButtons;
     tgs->font = GUIFNT_FONT_FNT14;
@@ -469,7 +496,7 @@ void _tgui_Generated_SettingsDemoInit(void)
 	tgs->backcolor = LCD_RGB(0x000000);
 	// При фон-картинке здесь стоит (char*)img_bgmain, а _callpaint указывает
 	// на _tgui_SettingsDemoScreenPaint (инвариант фона/декора).
-	tgs->bgimagename = NULL;
+	tgs->header.bgimagename = NULL;
 	tgs->funcs._callpaint = _tgui_DefaultScreenPaint;
 	tgs->funcs._process = _tgui_SettingsDemoScreenProcess;
 
@@ -481,13 +508,13 @@ void _tgui_Generated_SettingsDemoInit(void)
 		tgb->bgimagename_press = (char*)img_btn_ok_press;
 		tgb->bgimagename_dis = NULL;
 		tgb->bgimagename_act = NULL;
-		tgb->button_id = 1;
-        tgb->group_id = 0;
+		tgb->button_id = TGE_OK_ID;
         tgb->position.left = 10;
         tgb->position.top = 200;
         tgb->position.right = 90;
         tgb->position.bottom = 232;
         tgb->parentscreen = tgs;
+        tgb->parentscreen_id = TGS_SETTINGSDEMO_ID;
         tgb->childscreen = NULL;
         tgb->text = (char*)"Отменить";
         // textposition.left/top/right/bottom, font, цвета en/press/dis/act,

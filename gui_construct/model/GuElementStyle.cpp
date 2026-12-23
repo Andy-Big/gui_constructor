@@ -69,7 +69,7 @@ void GuElementStyle::CaptureFrom(const GuElement& element)
 }
 
 // Применить стиль к элементу: записываются только поля снимка, остальные
-// настройки цели (имя, геометрия, текст, функции, button_id/group_id/childscreen)
+// настройки цели (имя, геометрия, текст, функции, childscreen)
 // не трогаются просто потому, что соответствующие сеттеры здесь не вызываются.
 void GuElementStyle::ApplyTo(GuElement& element) const
 {

@@ -47,6 +47,18 @@ static CString CountMacro(const GuScreen& scr)
 	return CString(_T("TG_BTN_CNT_SCREEN_")) + GuExportUpper(scr.GetName());
 }
 
+// Константа id экрана в enum TGSE_SCREENS: TGS_<UPPER_SCREEN>_ID.
+static CString ScreenIdMacro(const GuScreen& scr)
+{
+	return CString(_T("TGS_")) + GuExportUpper(scr.GetName()) + _T("_ID");
+}
+
+// Константа id элемента в enum TGSE_ELEMENTS: TGE_<UPPER_ELEMENT>_ID.
+static CString ElementIdMacro(const GuElement& elem)
+{
+	return CString(_T("TGE_")) + GuExportUpper(elem.GetElementName()) + _T("_ID");
+}
+
 // Макрос идентификатора кнопки: TG_BTN_<UPPER_SCREEN>_<UPPER_ELEMENT>.
 static CString ButtonMacro(const GuScreen& scr, const GuElement& elem)
 {
@@ -222,17 +234,38 @@ static void CollectScreenCustomNames(const GuScreen& scr, std::vector<CString>& 
 	}
 }
 
-// Вид пользовательской функции: определяет, какой обработчик по умолчанию
-// вызывается из создаваемой заглушки. У press/longpress обработчика по
-// умолчанию в tgui нет (там переход BTNA_* или NULL), поэтому их тело пустое.
+// Вид пользовательской функции: определяет сигнатуру заглушки (process —
+// bool (void*, void*, bool), остальные — void (void*, void*)) и действие тела:
+// вызов типового обработчика и, для press/longpress кнопок, выставление события.
 enum GuExportStubKind
 {
-	GuStub_None = 0,		// press/longpress: вызова по умолчанию нет
+	GuStub_None = 0,		// не определён (заглушка без тела)
 	GuStub_ButtonPaint,		// элемент: _tgui_DefaultButtonPaint
 	GuStub_ButtonProcess,	// элемент: _tgui_DefaultButtonProcess
+	GuStub_ButtonPress,		// элемент: событие RELEASE + _tgui_DefaultButtonPress
+	GuStub_ButtonLongpress,	// элемент: событие LONGPRESS + _tgui_DefaultButtonLongpress
 	GuStub_ScreenPaint,		// экран: _tgui_DefaultScreenPaint
 	GuStub_ScreenProcess	// экран: _tgui_DefaultScreenProcess
 };
+
+// TRUE — вид заглушки использует сигнатуру processfunc (bool, третий аргумент).
+static BOOL StubKindIsProcess(GuExportStubKind kind)
+{
+	return kind == GuStub_ButtonProcess || kind == GuStub_ScreenProcess;
+}
+
+// Строка прототипа функции для заголовков (tgui_generated.h / funcs.h).
+// process-обработчики в tgui.h имеют тип processfunc — bool (void*, void*, bool);
+// остальные (paint/press/longpress) — void (void*, void*).
+static CString FuncPrototypeLine(const CString& name, GuExportStubKind kind)
+{
+	CString line;
+	if (StubKindIsProcess(kind))
+		line.Format(_T("bool %s(void *tguiobj, void *param, bool processed);"), (LPCTSTR)name);
+	else
+		line.Format(_T("void %s(void *tguiobj, void *param);"), (LPCTSTR)name);
+	return line;
+}
 
 // Определить вид пользовательской функции по её имени.
 // Параметры: scr — экран-владелец заглушки (заглушка создаётся на экране первого
@@ -264,6 +297,12 @@ static GuExportStubKind StubKindForName(const GuScreen& scr, const CString& name
 		if (elem->GetCallProcess() == GuElementFunc_Custom
 			&& elem->GetCustomCallProcessName() == name)
 			return GuStub_ButtonProcess;
+		if (elem->GetCallPress() == GuElementFunc_Custom
+			&& elem->GetCustomCallPressName() == name)
+			return GuStub_ButtonPress;
+		if (elem->GetCallLongpress() == GuElementFunc_Custom
+			&& elem->GetCustomCallLongpressName() == name)
+			return GuStub_ButtonLongpress;
 	}
 	return GuStub_None;
 }
@@ -272,7 +311,8 @@ static GuExportStubKind StubKindForName(const GuScreen& scr, const CString& name
 // Общий заголовок tgui_generated.h
 // ============================================================================
 
-static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& customNames)
+static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& customNames,
+	const std::vector<GuExportStubKind>& customKinds)
 {
 	GuExportWriter w;
 	w.Line(_T("// tgui_generated.h : сгенерировано gui_construct (E6)."));
@@ -332,6 +372,67 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 		w.Blank();
 	}
 
+	// --- Идентификаторы экранов и элементов (сквозная нумерация без пропусков) ---
+	// id экрана = индекс в списке экранов проекта; id элемента = сквозной индекс
+	// при обходе экранов (в порядке проекта) и элементов внутри экрана.
+	// Значения совпадают с индексами в глобальных списках tgui_screenlist[] /
+	// tgui_elementlist[] (определены в tgui/tgui_elements.cpp).
+	{
+		const size_t screenCount = ctx.m_project.GetScreenCount();
+		w.Line(_T("// Идентификаторы экранов (id = индекс в tgui_screenlist[])."));
+		if (screenCount > 0)
+		{
+			w.Line(_T("enum TGSE_SCREENS"));
+			w.Line(_T("{"));
+			for (size_t s = 0; s < screenCount; ++s)
+			{
+				const GuScreen* scr = ctx.m_project.GetScreen(s);
+				CString line;
+				line.Format(_T("\tTGS_%s_ID = %d,\t// экран «%s»"),
+					(LPCTSTR)GuExportUpper(scr->GetName()), (int)s, (LPCTSTR)scr->GetName());
+				w.Line(line);
+			}
+			w.Line(_T("};"));
+		}
+		CString line;
+		line.Format(_T("#define TG_SE_SCREENS_COUNT %d"), (int)screenCount);
+		w.Line(line);
+		w.Blank();
+
+		const size_t elemTotal = ctx.m_project.GetElementCountTotal();
+		w.Line(_T("// Идентификаторы элементов всех экранов (сквозная нумерация по проекту)."));
+		if (elemTotal > 0)
+		{
+			w.Line(_T("enum TGSE_ELEMENTS"));
+			w.Line(_T("{"));
+			for (size_t s = 0; s < screenCount; ++s)
+			{
+				const GuScreen* scr = ctx.m_project.GetScreen(s);
+				for (size_t e = 0; e < scr->GetElementCount(); ++e)
+				{
+					const GuElement* elem = scr->GetElement(e);
+					if (elem == NULL)
+						continue;
+					const int id = ctx.m_project.GetElementId(scr, e);
+					line.Format(_T("\tTGE_%s_ID = %d,\t// экран «%s», элемент «%s»"),
+						(LPCTSTR)GuExportUpper(elem->GetElementName()), id,
+						(LPCTSTR)scr->GetName(), (LPCTSTR)elem->GetElementName());
+					w.Line(line);
+				}
+			}
+			w.Line(_T("};"));
+		}
+		line.Format(_T("#define TG_SE_ELEMENTS_COUNT %d"), (int)elemTotal);
+		w.Line(line);
+		w.Blank();
+
+		w.Line(_T("// Глобальные списки указателей на канонические экраны и кнопки"));
+		w.Line(_T("// (определены в tgui/tgui_elements.cpp); индекс = id из TGSE_*."));
+		w.Line(_T("extern TG_SCREEN *tgui_screenlist[TG_SE_SCREENS_COUNT > 0 ? TG_SE_SCREENS_COUNT : 1];"));
+		w.Line(_T("extern TG_BUTTON *tgui_elementlist[TG_SE_ELEMENTS_COUNT > 0 ? TG_SE_ELEMENTS_COUNT : 1];"));
+		w.Blank();
+	}
+
 	// Экраны проекта: extern'ы и инициализация.
 	w.Line(_T("// Экраны проекта (порядок — порядок проекта)."));
 	for (size_t s = 0; s < ctx.m_project.GetScreenCount(); ++s)
@@ -377,15 +478,89 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 		w.Line(_T("// Пользовательские обработчики (реализация — tgui_generated_*funcs.cpp)."));
 		for (size_t i = 0; i < customNames.size(); ++i)
 		{
-			CString line;
-			line.Format(_T("void %s(void *tguiobj, void *param);"), (LPCTSTR)customNames[i]);
-			w.Line(line);
+			const GuExportStubKind kind = (i < customKinds.size()) ? customKinds[i] : GuStub_None;
+			w.Line(FuncPrototypeLine(customNames[i], kind));
 		}
 		w.Blank();
 	}
 
 	w.Line(_T("#endif // GUI_GENERATED_TGUI_H"));
 	return GuExportWriteGeneratedFile(ctx, _T("tgui/tgui_generated.h"), w);
+}
+
+// ============================================================================
+// tgui/tgui_elements.cpp: глобальные списки указателей по id
+// ============================================================================
+
+// Записать tgui/tgui_elements.cpp: два массива указателей на канонические
+// объекты generated-экранов — tgui_screenlist[] (порядок экранов проекта) и
+// tgui_elementlist[] (сквозной порядок элементов: экраны в порядке проекта,
+// элементы внутри экрана в порядке отрисовки). Индекс массива совпадает с id
+// (TGS_*_ID / TGE_*_ID из tgui_generated.h). Массивы не копируют структуры:
+// указатели ведут на те же tguiScreen<Screen>/tguiScr<Screen>Buttons[], что
+// использует прошивка, поэтому состояние кнопок и экранов единое.
+static BOOL WriteElementsCpp(GuExportContext& ctx)
+{
+	GuExportWriter w;
+	w.Line(_T("// tgui_elements.cpp : сгенерировано gui_construct (E6)."));
+	w.Line(_T("// Ручная правка будет перезаписана при следующем экспорте."));
+	w.Line(_T("// Глобальные списки указателей: индекс = id из enum TGSE_SCREENS/TGSE_ELEMENTS."));
+	w.Blank();
+	w.Line(_T("#include \"tgui_generated.h\""));
+	for (size_t s = 0; s < ctx.m_project.GetScreenCount(); ++s)
+	{
+		const GuScreen* scr = ctx.m_project.GetScreen(s);
+		if (scr == NULL)
+			continue;
+		CString inc;
+		inc.Format(_T("#include \"tgui_generated_%s.h\""), (LPCTSTR)scr->GetName());
+		w.Line(inc);
+	}
+	w.Blank();
+
+	// Список экранов: порядок = порядок проекта (id экрана = индекс).
+	w.Line(_T("// Указатели на экраны в порядке id (TGS_<SCREEN>_ID)."));
+	w.Line(_T("TG_SCREEN *tgui_screenlist[TG_SE_SCREENS_COUNT > 0 ? TG_SE_SCREENS_COUNT : 1] ="));
+	w.Line(_T("{"));
+	for (size_t s = 0; s < ctx.m_project.GetScreenCount(); ++s)
+	{
+		const GuScreen* scr = ctx.m_project.GetScreen(s);
+		if (scr == NULL)
+			continue;
+		CString line;
+		line.Format(_T("\t&%s,\t// TGS_%s_ID = %d"),
+			(LPCTSTR)ScreenSymbol(*scr), (LPCTSTR)GuExportUpper(scr->GetName()), (int)s);
+		w.Line(line);
+	}
+	w.Line(_T("};"));
+	w.Blank();
+
+	// Список элементов: сквозной обход «экран → элементы экрана».
+	w.Line(_T("// Указатели на кнопки в порядке сквозного id (TGE_<ELEMENT>_ID)."));
+	w.Line(_T("TG_BUTTON *tgui_elementlist[TG_SE_ELEMENTS_COUNT > 0 ? TG_SE_ELEMENTS_COUNT : 1] ="));
+	w.Line(_T("{"));
+	for (size_t s = 0; s < ctx.m_project.GetScreenCount(); ++s)
+	{
+		const GuScreen* scr = ctx.m_project.GetScreen(s);
+		if (scr == NULL)
+			continue;
+		for (size_t e = 0; e < scr->GetElementCount(); ++e)
+		{
+			const GuElement* elem = scr->GetElement(e);
+			if (elem == NULL)
+				continue;
+			const int id = ctx.m_project.GetElementId(scr, e);
+			CString line;
+			line.Format(_T("\t&%s[%s],\t// TGE_%s_ID = %d"),
+				(LPCTSTR)ButtonsSymbol(*scr), (LPCTSTR)ButtonMacro(*scr, *elem),
+				(LPCTSTR)GuExportUpper(elem->GetElementName()), id);
+			w.Line(line);
+		}
+	}
+	if (ctx.m_project.GetElementCountTotal() == 0)
+		w.Line(_T("\t(TG_BUTTON*)0\t// в проекте нет элементов"));
+	w.Line(_T("};"));
+	return GuExportWriteGeneratedFile(ctx, _T("tgui/tgui_elements.cpp"), w);
 }
 
 // ============================================================================
@@ -652,8 +827,8 @@ static BOOL WriteScreenHeader(GuExportContext& ctx, const GuScreen& scr)
 	// Индексы кнопок в массиве tguiScr<Screen>Buttons[] — именованные константы,
 	// чтобы прикладной код обращался к кнопке по смыслу (TG_BTN_SCRMAIN_BACK),
 	// а не по числу. Значение = позиция в массиве (порядок отрисовки, совпадает с
-	// btns_count). Это НЕ модельнее поле TG_BUTTON::button_id — оно печатается
-	// в инициализации отдельно и к индексу отношения не имеет.
+	// btns_count). Это НЕ TG_BUTTON::button_id — он теперь сквозной id элемента
+	// (TGE_<ELEMENT>_ID) и печатается в инициализации отдельно.
 	// Безымянный enum, а не #define: константы видны отладчику и не подменяют
 	// произвольный текст в чужих файлах. При 0 кнопок enum не печатается —
 	// пустой enum в C++ недопустим.
@@ -668,11 +843,11 @@ static BOOL WriteScreenHeader(GuExportContext& ctx, const GuScreen& scr)
 			const GuElement* elem = scr.GetElement(e);
 			if (elem == NULL)
 				continue;
-			line.Format(_T("\t%s = %d,\t// %s (button_id = %d)"),
+			line.Format(_T("\t%s = %d,\t// %s (id = %d)"),
 				(LPCTSTR)ButtonMacro(scr, *elem),
 				buttonIndex,
 				(LPCTSTR)elem->GetElementName(),
-				(int)elem->GetButtonId());
+				ctx.m_project.GetElementId(&scr, e));
 			w.Line(line);
 			++buttonIndex;
 		}
@@ -758,7 +933,7 @@ static void WriteScreenPaint(const GuScreen& scr, GuExportWriter& w)
 	line.Format(_T("// Отрисовка экрана «%s»: фон, декор, затем кнопки."), (LPCTSTR)scr.GetName());
 	w.Line(line);
 	w.Line(_T("// Повторяет _tgui_DefaultScreenPaint, но фон-картинка рисуется через"));
-	w.Line(_T("// _tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0), а декор — до кнопок."));
+	w.Line(_T("// _tgui_DrawCimg((uint8_t*)thisscr->header.bgimagename, 0, 0), а декор — до кнопок."));
 	line.Format(_T("void %s(void *tguiobj, void *param)"), (LPCTSTR)scr.MakeDecorPaintName());
 	w.Line(line);
 	w.Line(_T("{"));
@@ -774,10 +949,10 @@ static void WriteScreenPaint(const GuScreen& scr, GuExportWriter& w)
 	w.Line(_T("\toldbackcolor = devLcd.GetCurrentBackColor();"));
 	w.Line(_T("\toldfont = devLcd.GetCurrentFont();"));
 	w.Blank();
-	w.Line(_T("\tif (thisscr->bgimagename != NULL)"));
+	w.Line(_T("\tif (thisscr->header.bgimagename != NULL)"));
 	w.Line(_T("\t{"));
 	w.Line(_T("\t\t// Фон-картинка: cimg-массив из images/<name>.cpp, от (0, 0), без заливки."));
-	w.Line(_T("\t\t_tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0);"));
+	w.Line(_T("\t\t_tgui_DrawCimg((uint8_t*)thisscr->header.bgimagename, 0, 0);"));
 	w.Line(_T("\t}"));
 	w.Line(_T("\telse"));
 	w.Line(_T("\t{"));
@@ -828,7 +1003,7 @@ static void ButtonInitialOptions(GuVisualState state, int& active, int& pressed,
 // state — «Состояние отображения» элемента: им инициализируются
 // options.active/pressed/disabled, чтобы на МК кнопка стартовала в том же виде.
 static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuElement& elem,
-	GuVisualState state, GuExportWriter& w)
+	size_t elemIndex, GuVisualState state, GuExportWriter& w)
 {
 	CString line;
 	line.Format(_T("\t// %s"), (LPCTSTR)elem.GetElementName());
@@ -857,9 +1032,10 @@ static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuEl
 		w.Line(line);
 	}
 
-	line.Format(_T("\t\ttgb->button_id = %d;"), (int)elem.GetButtonId());
-	w.Line(line);
-	line.Format(_T("\t\ttgb->group_id = %d;"), (int)elem.GetGroupId());
+	// button_id — сквозной id элемента (индекс в tgui_elementlist[]); group_id
+	// упразднён в библиотеке и в generated не печатается.
+	line.Format(_T("\t\ttgb->button_id = %s;\t// id элемента = %d"),
+		(LPCTSTR)ElementIdMacro(elem), ctx.m_project.GetElementId(&scr, elemIndex));
 	w.Line(line);
 
 	const GuRect& pos = elem.GetPosition();
@@ -873,6 +1049,9 @@ static void WriteOneButton(GuExportContext& ctx, const GuScreen& scr, const GuEl
 	w.Line(line);
 
 	w.Line(_T("\t\ttgb->parentscreen = tgs;"));
+	line.Format(_T("\t\ttgb->parentscreen_id = %s;\t// id экрана-владельца"),
+		(LPCTSTR)ScreenIdMacro(scr));
+	w.Line(line);
 	int childIndex = -1;
 	const GuScreen* child = ctx.FindScreen(elem.GetChildScreenName(), childIndex);
 	if (child != NULL)
@@ -1021,14 +1200,18 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 	// prevscreen: ссылка по имени; «висячая» ссылка даёт NULL (preflight предупредил).
 	int prevIndex = -1;
 	const GuScreen* prev = ctx.FindScreen(scr.GetPrevScreenName(), prevIndex);
+	// header.screen_id — id экрана (индекс в tgui_screenlist[]).
+	line.Format(_T("\ttgs->header.screen_id = %s;\t// id экрана = %d"),
+		(LPCTSTR)ScreenIdMacro(scr), ctx.m_project.GetScreenId(&scr));
+	w.Line(line);
 	if (prev != NULL)
 	{
-		line.Format(_T("\ttgs->prevscreen = &%s;"), (LPCTSTR)ScreenSymbol(*prev));
+		line.Format(_T("\ttgs->header.prevscreen = &%s;"), (LPCTSTR)ScreenSymbol(*prev));
 		w.Line(line);
 	}
 	else
 	{
-		w.Line(_T("\ttgs->prevscreen = NULL;"));
+		w.Line(_T("\ttgs->header.prevscreen = NULL;"));
 	}
 	line.Format(_T("\ttgs->btns_count = (uint8_t)%s;"), (LPCTSTR)CountMacro(scr));
 	w.Line(line);
@@ -1045,9 +1228,9 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 	{
 		const CString bgSym = ctx.ImageSymbol(scr.GetBgImageIndex());
 		if (!bgSym.IsEmpty())
-			line.Format(_T("\ttgs->bgimagename = (char*)%s;"), (LPCTSTR)bgSym);
+			line.Format(_T("\ttgs->header.bgimagename = (char*)%s;"), (LPCTSTR)bgSym);
 		else
-			line = _T("\ttgs->bgimagename = NULL;");
+			line = _T("\ttgs->header.bgimagename = NULL;");
 		w.Line(line);
 	}
 	line.Format(_T("\ttgs->funcs._callpaint = %s;"), (LPCTSTR)ScreenPaintFunc(scr));
@@ -1061,7 +1244,7 @@ static BOOL WriteScreenCpp(GuExportContext& ctx, const GuScreen& scr)
 		const GuElement* elem = scr.GetElement(e);
 		if (elem == NULL)
 			continue;
-		WriteOneButton(ctx, scr, *elem, scr.GetElementDesignPreviewState(e), w);
+		WriteOneButton(ctx, scr, *elem, e, scr.GetElementDesignPreviewState(e), w);
 	}
 	// Пустой экран: тело уже содержит memset и присваивания, блоков кнопок нет.
 	w.Line(_T("}"));
@@ -1174,54 +1357,78 @@ static CString FuncsWithEol(CString text, const CString& eol)
 }
 
 // Текст объявлений функций names для вставки в funcs-заголовок (CRLF).
-static CString BuildFuncsDeclarations(const std::vector<CString>& names, const CString& eol)
+// scr нужен, чтобы определить вид функции (process — bool, остальные — void).
+static CString BuildFuncsDeclarations(const GuScreen& scr, const std::vector<CString>& names,
+	const CString& eol)
 {
 	CString out;
 	CString line;
 	out += _T("// Добавлено экспортом: прототипы новых обработчиков.\r\n");
 	for (size_t i = 0; i < names.size(); ++i)
 	{
-		line.Format(_T("void %s(void *tguiobj, void *param);\r\n"), (LPCTSTR)names[i]);
+		line = FuncPrototypeLine(names[i], StubKindForName(scr, names[i]));
+		line += _T("\r\n");
 		out += line;
 	}
 	return FuncsWithEol(out, eol);
 }
 
 // Текст одной заглушки (определение функции) с переводами строк CRLF.
-// scr — экран-владелец (по нему определяется вид заглушки и типовой вызов).
+// scr — экран-владелец (по нему определяется вид заглушки: сигнатура и действие).
+// Тело: вызов типового обработчика tgui; для press/longpress кнопки —
+// дополнительно событие через TGUI_SetAction (пользователь может удалить его,
+// если обрабатывает действие через колбэк, а не через опрос TGUI_GetAction).
 static CString StubDefinition(const GuScreen& scr, const CString& name)
 {
 	CString out;
 	CString line;
-	line.Format(_T("void %s(void *tguiobj, void *param)\r\n"), (LPCTSTR)name);
+	const GuExportStubKind kind = StubKindForName(scr, name);
+	const bool isProcess = (StubKindIsProcess(kind) != 0);
+
+	if (isProcess)
+		line.Format(_T("bool %s(void *tguiobj, void *param, bool processed)\r\n"), (LPCTSTR)name);
+	else
+		line.Format(_T("void %s(void *tguiobj, void *param)\r\n"), (LPCTSTR)name);
 	out += line;
 	out += _T("{\r\n");
-	out += _T("\t(void)tguiobj;\r\n");
-	out += _T("\t(void)param;\r\n");
+	if (kind == GuStub_ButtonPress || kind == GuStub_ButtonLongpress)
+		out += _T("\tTG_BUTTON *thisbtn = (TG_BUTTON*)tguiobj;\r\n");
 	out += _T("\t// TODO: обработчик сгенерирован как заглушка.\r\n");
 
 	// Вызов типового обработчика tgui: заглушка сразу повторяет поведение
 	// прошивки (как если бы пользовательская функция не задавалась), а
 	// собственный код можно дописать до или после вызова.
-	switch (StubKindForName(scr, name))
+	switch (kind)
 	{
 	case GuStub_ButtonPaint:
 		out += _T("\t_tgui_DefaultButtonPaint(tguiobj, param);\r\n");
 		break;
 	case GuStub_ButtonProcess:
-		out += _T("\t_tgui_DefaultButtonProcess(tguiobj, param);\r\n");
+		out += _T("\treturn _tgui_DefaultButtonProcess(tguiobj, param, processed);\r\n");
+		break;
+	case GuStub_ButtonPress:
+		// Событие отпускания после короткого нажатия (библиотека его не ставит,
+		// когда _call_press — колбэк) + типовой пустой обработчик press.
+		out += _T("\tTGUI_SetAction(TG_EACTION_RELEASE, thisbtn->button_id);\r\n");
+		out += _T("\t_tgui_DefaultButtonPress(tguiobj, param);\r\n");
+		break;
+	case GuStub_ButtonLongpress:
+		// Событие долгого нажатия + типовой пустой обработчик longpress.
+		out += _T("\tTGUI_SetAction(TG_EACTION_LONGPRESS, thisbtn->button_id);\r\n");
+		out += _T("\t_tgui_DefaultButtonLongpress(tguiobj, param);\r\n");
 		break;
 	case GuStub_ScreenPaint:
 		out += _T("\t_tgui_DefaultScreenPaint(tguiobj, param);\r\n");
 		break;
 	case GuStub_ScreenProcess:
-		out += _T("\t_tgui_DefaultScreenProcess(tguiobj, param);\r\n");
+		out += _T("\treturn _tgui_DefaultScreenProcess(tguiobj, param, processed);\r\n");
 		break;
 	case GuStub_None:
 	default:
-		// У press/longpress обработчика по умолчанию нет: оставляем пусто,
-		// чтобы заглушка не подменяла переход, заданный в поле функции.
-		out += _T("\t// Обработчика по умолчанию для press/longpress нет.\r\n");
+		// Вид не определён (имя встретилось только у press/longpress на экране,
+		// который не является владельцем): оставляем пустое тело без вызовов.
+		out += _T("\t(void)tguiobj;\r\n");
+		out += _T("\t(void)param;\r\n");
 		break;
 	}
 	out += _T("}\r\n");
@@ -1247,7 +1454,8 @@ static CString BuildFuncsHeader(const GuScreen& scr, const std::vector<CString>&
 	out += line;
 	for (size_t i = 0; i < names.size(); ++i)
 	{
-		line.Format(_T("void %s(void *tguiobj, void *param);\r\n"), (LPCTSTR)names[i]);
+		line = FuncPrototypeLine(names[i], StubKindForName(scr, names[i]));
+		line += _T("\r\n");
 		out += line;
 	}
 	out += _T("\r\n");
@@ -1317,15 +1525,15 @@ static int FindLastEndifLine(const CString& text)
 // Вставить объявления новых обработчиков в существующий заголовок перед
 // последним #endif, не меняя остальной текст. FALSE — строки #endif нет
 // (нестандартный файл не трогаем).
-static BOOL AppendFuncsDeclarations(CString& text, const std::vector<CString>& names,
-	const CString& eol)
+static BOOL AppendFuncsDeclarations(const GuScreen& scr, CString& text,
+	const std::vector<CString>& names, const CString& eol)
 {
 	if (names.empty())
 		return TRUE;
 	const int pos = FindLastEndifLine(text);
 	if (pos < 0)
 		return FALSE;
-	CString block = BuildFuncsDeclarations(names, eol);
+	CString block = BuildFuncsDeclarations(scr, names, eol);
 	CString before = text.Left(pos);
 	if (!before.IsEmpty() && before[before.GetLength() - 1] != _T('\n'))
 		before += eol;
@@ -1608,7 +1816,7 @@ static void WriteScreenStubs(GuExportContext& ctx, const GuScreen& scr,
 	else if (!headerMissing.empty())
 	{
 		newHeader = headerFile.m_text;
-		if (!AppendFuncsDeclarations(newHeader, headerMissing, headerFile.m_eol))
+		if (!AppendFuncsDeclarations(scr, newHeader, headerMissing, headerFile.m_eol))
 		{
 			ctx.m_report.m_keptFiles.push_back(headerRel);
 			if (existsCpp)
@@ -1680,9 +1888,21 @@ BOOL GuExportWriteScreens(GuExportContext& ctx)
 		}
 	}
 
-	if (!WriteCommonHeader(ctx, allCustom))
+	// Вид каждой пользовательской функции (для прототипов в общем заголовке):
+	// определяется по экрану-владельцу, как и при генерации заглушки.
+	std::vector<GuExportStubKind> customKinds;
+	customKinds.reserve(allCustom.size());
+	for (size_t i = 0; i < allCustom.size(); ++i)
+	{
+		const GuScreen* owner = ctx.m_project.GetScreen(ownerScreen[i]);
+		customKinds.push_back((owner != NULL) ? StubKindForName(*owner, allCustom[i]) : GuStub_None);
+	}
+
+	if (!WriteCommonHeader(ctx, allCustom, customKinds))
 		return FALSE;
 	if (!WriteInitCpp(ctx))
+		return FALSE;
+	if (!WriteElementsCpp(ctx))
 		return FALSE;
 
 	// 2) Экраны: заголовок и реализация.

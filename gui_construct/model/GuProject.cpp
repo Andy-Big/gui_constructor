@@ -278,6 +278,117 @@ CString GuProject::SetScreenName(size_t index, const CString& name)
 	return applied;
 }
 
+// --- Вычисляемые идентификаторы и глобальные имена элементов ---
+
+// id экрана = позиция в списке экранов проекта; -1 — экран не принадлежит проекту.
+int GuProject::GetScreenId(const GuScreen* scr) const
+{
+	if (scr == NULL)
+		return -1;
+	for (size_t s = 0; s < m_screens.size(); ++s)
+	{
+		if (&m_screens[s] == scr)
+			return (int)s;
+	}
+	return -1;
+}
+
+// id элемента = сквозной номер при обходе экранов и элементов в порядке модели.
+int GuProject::GetElementId(const GuScreen* scr, size_t elementIndex) const
+{
+	if (scr == NULL)
+		return -1;
+	int id = 0;
+	for (size_t s = 0; s < m_screens.size(); ++s)
+	{
+		const GuScreen& cur = m_screens[s];
+		if (&cur == scr)
+			return (elementIndex < cur.GetElementCount()) ? (id + (int)elementIndex) : -1;
+		id += (int)cur.GetElementCount();
+	}
+	return -1;
+}
+
+size_t GuProject::GetElementCountTotal() const
+{
+	size_t total = 0;
+	for (size_t s = 0; s < m_screens.size(); ++s)
+		total += m_screens[s].GetElementCount();
+	return total;
+}
+
+BOOL GuProject::IsElementNameTaken(const CString& name, const GuScreen* exceptScreen,
+	size_t exceptIndex) const
+{
+	if (name.IsEmpty())
+		return FALSE;
+	for (size_t s = 0; s < m_screens.size(); ++s)
+	{
+		const GuScreen& scr = m_screens[s];
+		for (size_t e = 0; e < scr.GetElementCount(); ++e)
+		{
+			if (&scr == exceptScreen && e == exceptIndex)
+				continue;
+			const GuElement* elem = scr.GetElement(e);
+			if (elem != NULL && elem->GetElementName().CompareNoCase(name) == 0)
+				return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+CString GuProject::AllocateDefaultElementName() const
+{
+	// Перебор ограничен общим числом элементов + 1: имён element_N столько же,
+	// сколько N, поэтому среди 1..total+1 свободное найдётся гарантированно.
+	const size_t total = GetElementCountTotal();
+	for (size_t n = 1; n <= total + 1; ++n)
+	{
+		CString cand;
+		cand.Format(_T("element_%u"), (unsigned)n);
+		if (!IsElementNameTaken(cand, NULL, (size_t)-1))
+			return cand;
+	}
+	return _T("element_1");	// недостижимо: граница перебора гарантирует свободное имя
+}
+
+CString GuProject::MakeUniqueElementName(const CString& desired, const GuScreen* exceptScreen,
+	size_t exceptIndex) const
+{
+	const CString base = GuIdentifierSanitize(desired, _T("element"));
+	CString baseName = base.IsEmpty() ? CString(_T("id")) : base;
+	if (baseName.GetLength() > kGuIdentifierMaxLength)
+		baseName = baseName.Left(kGuIdentifierMaxLength);
+
+	// Сравнение без учёта регистра: имена элементов идут в enum TGE_<NAME>_ID,
+	// где разный регистр дал бы одинаковые константы.
+	CString candidate = baseName;
+	for (int attempt = 0; attempt < 1000000; ++attempt)
+	{
+		if (!IsElementNameTaken(candidate, exceptScreen, exceptIndex))
+			return candidate;
+		CString suffix;
+		suffix.Format(_T("_%d"), attempt + 1);
+		int keep = kGuIdentifierMaxLength - suffix.GetLength();
+		if (keep < 1)
+			keep = 1;
+		candidate = baseName.Left(keep) + suffix;
+	}
+	return candidate;
+}
+
+CString GuProject::SetElementNameUnique(GuScreen* scr, size_t index, const CString& desired)
+{
+	if (scr == NULL)
+		return CString();
+	GuElement* elem = scr->GetElement(index);
+	if (elem == NULL)
+		return CString();
+	const CString unique = MakeUniqueElementName(desired, scr, index);
+	elem->SetElementName(unique);
+	return unique;
+}
+
 // Инвариант проекта: хотя бы один экран и валидный активный индекс.
 void GuProject::EnsureDefaultScreen()
 {
@@ -589,7 +700,7 @@ size_t GuProject::InsertElementOnScreen(
 		// (SyncAfterNewPlacement), затем цвета/шрифт/граница из «Настроек GUI».
 		elem->SyncAfterNewPlacement();
 		ApplyTguiConfigToElement(*elem);
-		elem->SetElementName(scr->AllocateDefaultElementName());
+		elem->SetElementName(AllocateDefaultElementName());
 		// «Дизайн» хранится на экране отдельно; у нового элемента — явные дефолты.
 		scr->ResetElementDesignDefaults(index);
 	}
@@ -629,11 +740,11 @@ size_t GuProject::DuplicateElement(size_t screenIndex, size_t elementIndex)
 		return (size_t)-1;
 	*dstElem = copy;
 	scr->GetElementDesignData(newIndex) = designCopy;
-	// Имя уникализируем на экране: element_1 → element_1_1 и т.д.
+	// Имя уникализируем по всему проекту: element_1 → element_1_1 и т.д.
 	if (srcName.IsEmpty())
-		dstElem->SetElementName(scr->AllocateDefaultElementName());
+		dstElem->SetElementName(AllocateDefaultElementName());
 	else
-		scr->SetElementNameUnique(newIndex, srcName);
+		SetElementNameUnique(scr, newIndex, srcName);
 
 	m_activeScreenIndex = screenIndex;
 	m_selectionKind = GuSelection_Element;
@@ -660,7 +771,7 @@ BOOL GuProject::CopyElementStyle(size_t screenIndex, size_t elementIndex)
 
 // Применить стиль из буфера к элементу elementIndex экрана screenIndex.
 // Работает как со снимком (копируемый набор полей GuElementStyle гарантирует, что
-// имя, геометрия, текст, функции, button_id/group_id/childscreen и «Дизайн» цели
+// имя, геометрия, текст, функции, childscreen и «Дизайн» цели
 // не изменятся). Зафиксированный элемент отключён: у него правится только «Дизайн».
 // Ссылки на шрифт/изображения проверяются по таблицам проекта — ресурс мог быть
 // удалён после копирования (в модели он ремапится, а в снимке остаётся старый индекс).
@@ -836,9 +947,9 @@ size_t GuProject::PasteElement(size_t screenIndex, int centerLogicalX, int cente
 	*dst = elem;
 	// Имя: как при дублировании — сохраняем исходное, при совпадении добавляем суффикс.
 	if (dst->GetElementName().IsEmpty())
-		dst->SetElementName(scr->AllocateDefaultElementName());
+		dst->SetElementName(AllocateDefaultElementName());
 	else
-		scr->SetElementNameUnique(newIndex, dst->GetElementName());
+		SetElementNameUnique(scr, newIndex, dst->GetElementName());
 	// «Состояние отображения» копируется, «Зафиксирован» — всегда FALSE.
 	scr->SetElementDesignPreviewState(newIndex, m_elementClipboardPreviewState);
 	scr->SetElementDesignLocked(newIndex, FALSE);

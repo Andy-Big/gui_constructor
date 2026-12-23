@@ -830,6 +830,15 @@ void CGuPropertiesPane::RebuildScreenGrid(const GuScreen* scr)
 		GU_PROP_STR_SCREEN_NAME_DESC);
 	pName->SetData((DWORD_PTR)PropScreenName);
 	pScreen->AddSubItem(pName);
+	// Вычисляемый id экрана (позиция в списке экранов) — только чтение.
+	{
+		const GuProject& projectForId = GuGetProject();
+		CMFCPropertyGridProperty* pScrId = AddIntProp(
+			GU_PROP_STR_ID, projectForId.GetScreenId(scr), PropScreenId);
+		pScrId->AllowEdit(FALSE);
+		pScrId->Enable(FALSE);
+		pScreen->AddSubItem(pScrId);
+	}
 	m_wndPropGrid.AddProperty(pScreen);
 
 	const GuProject& projectRef = GuGetProject();
@@ -970,7 +979,7 @@ void CGuPropertiesPane::RebuildGrid()
 	}
 
 	// Группа «Дизайн»: имя, состояние отображения, фиксация (имя и состояние
-	// пойдут в export: имя — идентификатором кнопки, состояние — options.*).
+	// пойдут в export: имя — в enum TGE_<NAME>_ID, состояние — options.*).
 	CMFCPropertyGridProperty* pDesign = new CMFCPropertyGridProperty(
 		GU_PROP_STR_DESIGN_GROUP);
 	CMFCPropertyGridProperty* pElemName = new CMFCPropertyGridProperty(
@@ -1147,11 +1156,14 @@ void CGuPropertiesPane::RebuildGrid()
 		elem->GetCallLongpress() == GuElementFunc_Custom, PropCustomCallLongpress));
 	m_wndPropGrid.AddProperty(pFuncsGroup);
 
-	// Группа «Другое»: button_id, group_id, options.repaintonpress, childscreen (TG_BUTTON).
+	// Группа «Другое»: вычисляемый ID (только чтение), options.repaintonpress, childscreen.
 	const GuProject& projectForScreens = GuGetProject();
 	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
-	pOther->AddSubItem(AddIntProp(_T("button_id"), (int)elem->GetButtonId(), PropButtonId));
-	pOther->AddSubItem(AddIntProp(_T("group_id"), (int)elem->GetGroupId(), PropGroupId));
+	CMFCPropertyGridProperty* pElemId = AddIntProp(
+		GU_PROP_STR_ID, projectForScreens.GetElementId(scr, (size_t)sel), PropElementId);
+	pElemId->AllowEdit(FALSE);
+	pElemId->Enable(FALSE);
+	pOther->AddSubItem(pElemId);
 
 	// options.repaintonpress: при выключенном флаге нажатие не перерисовывает
 	// кнопку — на МК press-цвета не видны, и предпросмотр «Pressed» тоже
@@ -1424,12 +1436,6 @@ void CGuPropertiesPane::RebuildMultiElementGrid(const GuScreen* scr,
 
 	// --- Группа «Другое» ---
 	CMFCPropertyGridProperty* pOther = new CMFCPropertyGridProperty(GU_PROP_STR_OTHER_GROUP);
-	UINT8 bi = 0;
-	same = GuCommonValue(elems, &GuElement::GetButtonId, bi);
-	pOther->AddSubItem(AddIntPropMixed(_T("button_id"), same, (int)bi, PropButtonId));
-	INT8 gi = 0;
-	same = GuCommonValue(elems, &GuElement::GetGroupId, gi);
-	pOther->AddSubItem(AddIntPropMixed(_T("group_id"), same, (int)gi, PropGroupId));
 	BOOL repaintVal = TRUE;
 	same = GuCommonValue(elems, &GuElement::GetRepaintOnPress, repaintVal);
 	pOther->AddSubItem(AddBoolFlagPropMixed(
@@ -2056,7 +2062,7 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 	case PropDesignElementName:
 	{
 		const CString before = elem->GetElementName();
-		const CString applied = scr->SetElementNameUnique((size_t)sel, str);
+		const CString applied = project.SetElementNameUnique(scr, (size_t)sel, str);
 		if (applied != before)
 			project.SetModified(TRUE);
 		CString typed = str;
@@ -2171,14 +2177,6 @@ BOOL CGuPropertiesPane::ApplyPropertyChange(CMFCPropertyGridProperty* pProp)
 			elem->SetTextAlignV(GuAlignV_Bottom);
 		else
 			elem->SetTextAlignV(GuAlignV_Top);
-		project.SetModified(TRUE);
-		return TRUE;
-	case PropButtonId:
-		elem->SetButtonId((UINT8)VariantToInt(var, elem->GetButtonId()));
-		project.SetModified(TRUE);
-		return TRUE;
-	case PropGroupId:
-		elem->SetGroupId((INT8)VariantToInt(var, elem->GetGroupId()));
 		project.SetModified(TRUE);
 		return TRUE;
 	case PropRepaintOnPress:
@@ -2636,26 +2634,6 @@ BOOL CGuPropertiesPane::ApplyMultiElementPropertyChange(CMFCPropertyGridProperty
 		else if (str == _T("Bottom")) align = GuAlignV_Bottom;
 		for (size_t k = 0; k < elems.size(); ++k)
 			elems[k]->SetTextAlignV(align);
-		project.SetModified(TRUE);
-		return TRUE;
-	}
-	case PropButtonId:
-	{
-		if (str.IsEmpty())
-			return TRUE;
-		const int value = VariantToInt(var, 0);
-		for (size_t k = 0; k < elems.size(); ++k)
-			elems[k]->SetButtonId((UINT8)value);
-		project.SetModified(TRUE);
-		return TRUE;
-	}
-	case PropGroupId:
-	{
-		if (str.IsEmpty())
-			return TRUE;
-		const int value = VariantToInt(var, 0);
-		for (size_t k = 0; k < elems.size(); ++k)
-			elems[k]->SetGroupId((INT8)value);
 		project.SetModified(TRUE);
 		return TRUE;
 	}

@@ -53,6 +53,8 @@ enum GuPropUiId
 	GuPropUi_ScreenGroup,		// группа свойств активного экрана
 	GuPropUi_ScreenName,		// имя экрана
 	GuPropUi_ScreenNameDesc,	// описание имени экрана
+	GuPropUi_Id,				// «ID» (вычисляемый идентификатор экрана/элемента, только чтение)
+	GuPropUi_IdDesc,			// описание вычисляемого идентификатора
 	GuPropUi_ScreenTextColor,	// цвет текста экрана
 	GuPropUi_ScreenBackColor,	// цвет фона экрана
 	GuPropUi_ScreenBgImage,		// фоновое изображение экрана
@@ -91,7 +93,7 @@ enum GuPropUiId
 	GuPropUi_FuncCustomName,		// «Имя функции» (при «Своя»)
 	GuPropUi_FuncCustomNameDesc,
 	GuPropUi_FuncPaintDecor,		// «Своя (декор)»: функция отрисовки фона с примитивами
-	GuPropUi_OtherGroup,			// группа «Другое» (button_id, group_id, childscreen)
+	GuPropUi_OtherGroup,			// группа «Другое» (childscreen и др.)
 	GuPropUi_RepaintOnPress,		// «Перерисовывать при нажатии» (options.repaintonpress)
 	GuPropUi_RepaintOnPressDesc,	// описание флага
 	GuPropUi_ChildScreen,			// «Дочерний экран» (TG_BUTTON::childscreen)
@@ -169,6 +171,8 @@ LPCTSTR GuPropUiStr(GuPropUiId id);
 #define GU_PROP_STR_SCREEN_GROUP        GuPropUiStr(GuPropUi_ScreenGroup)
 #define GU_PROP_STR_SCREEN_NAME         GuPropUiStr(GuPropUi_ScreenName)
 #define GU_PROP_STR_SCREEN_NAME_DESC    GuPropUiStr(GuPropUi_ScreenNameDesc)
+#define GU_PROP_STR_ID                  GuPropUiStr(GuPropUi_Id)
+#define GU_PROP_STR_ID_DESC             GuPropUiStr(GuPropUi_IdDesc)
 #define GU_PROP_STR_SCREEN_TEXT_COLOR   GuPropUiStr(GuPropUi_ScreenTextColor)
 #define GU_PROP_STR_SCREEN_BACK_COLOR   GuPropUiStr(GuPropUi_ScreenBackColor)
 #define GU_PROP_STR_SCREEN_BG_IMAGE     GuPropUiStr(GuPropUi_ScreenBgImage)

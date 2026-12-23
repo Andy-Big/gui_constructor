@@ -179,16 +179,9 @@ public:
 	const GuElementDesignData& GetElementDesignData(size_t index) const;
 	GuElementDesignData& GetElementDesignData(size_t index);
 
-	// Имя элемента: уникальность на экране (для группы «Дизайн» и export).
-	// exceptIndex — индекс, который не учитывается (текущий элемент); (size_t)-1 — ни один.
-	BOOL IsElementNameTaken(const CString& name, size_t exceptIndex) const;
-	// Подобрать свободное имя element_N (N с 1) — допустимый идентификатор C.
-	CString AllocateDefaultElementName() const;
-	// Привести desired к идентификатору C (GuIdentifierSanitize) и сделать уникальным
-	// на экране: при коллизии добавляет _1, _2, … . selfIndex из проверки исключается.
-	CString MakeUniqueElementName(const CString& desired, size_t selfIndex) const;
-	// Записать имя элементу с проверкой политики/уникальности; возвращает итоговую строку.
-	CString SetElementNameUnique(size_t index, const CString& desired);
+	// Имена элементов уникальны по всему проекту (не только внутри экрана) —
+	// проверки и подбор имён живут в GuProject (IsElementNameTaken,
+	// AllocateDefaultElementName, MakeUniqueElementName, SetElementNameUnique).
 
 private:
 	// Инвариант: m_elementDesign.size() == m_elements.size().

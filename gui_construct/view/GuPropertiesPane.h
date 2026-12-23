@@ -79,8 +79,6 @@ private:
 		PropBgPaint,			// способ заливки фона (GuBgPaint)
 		PropAlignH,				// горизонтальное выравнивание текста
 		PropAlignV,				// вертикальное выравнивание текста
-		PropButtonId,			// button_id tgui
-		PropGroupId,			// group_id радиогруппы
 		PropRepaintOnPress,		// options.repaintonpress (перерисовка при нажатии)
 		PropChildScreen,		// childscreen: имя экрана проекта
 		PropTextColorEn,		// цвет текста, Enabled
@@ -138,6 +136,8 @@ private:
 		PropPrimAlignV,			// Text: вертикальное выравнивание
 		PropPrimImage,			// Image: индекс изображения в таблице IMAGE
 		PropScreenName = 100,	// имя активного экрана
+		PropScreenId,			// вычисляемый id экрана (только чтение)
+		PropElementId,			// вычисляемый id элемента (только чтение)
 		PropScreenBackColor,	// цвет фона экрана (RGB565)
 		PropScreenTextColor,	// цвет текста экрана (RGB565)
 		PropScreenFont,			// шрифт экрана по умолчанию

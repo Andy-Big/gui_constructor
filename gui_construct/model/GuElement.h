@@ -1,7 +1,8 @@
 ﻿// GuElement.h : элемент экрана конструктора.
 //
 // Поля элемента соответствуют TG_BUTTON/TG_RECT прошивки tgui: геометрия,
-// область текста, шрифт, цвета RGB565, bgpaint, BMP-фоны, group_id/button_id.
+// область текста, шрифт, цвета RGB565, bgpaint, BMP-фоны. Идентификатор кнопки
+// (button_id) в модели не хранится: он вычисляется сквозной нумерацией при экспорте.
 //
 // Особенность редактора: границы прямоугольников включительные (как TG_RECT),
 // поэтому ширина = right - left + 1.
@@ -86,10 +87,6 @@ public:
 	GuTextAlignV GetTextAlignV() const { return m_alignV; }
 	void SetTextAlignV(GuTextAlignV align);
 
-	UINT8 GetButtonId() const { return m_buttonId; }	// идентификатор кнопки tgui (0 — нет)
-	void SetButtonId(UINT8 id);
-	INT8 GetGroupId() const { return m_groupId; }		// группа радиокнопок (-1/0 — нет)
-	void SetGroupId(INT8 id);
 
 	// options.repaintonpress (TG_BUTTON, .guip v19): TRUE — нажатие перерисовывает
 	// кнопку press-цветами (индикация нажатия); FALSE — вид при нажатии не меняется,
@@ -186,7 +183,7 @@ public:
 	// GuProject::InsertElementOnScreen (ApplyTguiConfigToElement).
 	void SyncAfterNewPlacement();
 
-	// Имя элемента в редакторе (уникально на экране); для export в идентификаторы C.
+	// Имя элемента в редакторе (уникально по всему проекту); для export в идентификаторы C.
 	const CString& GetElementName() const { return m_elementName; }
 	void SetElementName(const CString& name) { m_elementName = name; }
 
@@ -220,8 +217,6 @@ private:
 	GuTextAlignH m_alignH;		// горизонтальное выравнивание текста
 	GuTextAlignV m_alignV;		// вертикальное выравнивание текста
 
-	UINT8 m_buttonId;			// button_id для tgui (0 — не кнопка)
-	INT8  m_groupId;			// group_id радиогруппы (0 — вне группы)
 	BOOL  m_repaintOnPress;		// options.repaintonpress: перерисовывать ли при нажатии
 	CString m_childScreenName;	// childscreen: имя целевого экрана (UTF-8 в .guip v12+)
 

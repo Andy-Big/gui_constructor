@@ -530,8 +530,10 @@ static void FillAttrsFromElement(const GuElement& elem, GuipElementAttrsV3& attr
 	attrs.bgpaint = (UINT8)elem.GetBgPaint();
 	attrs.align_h = (UINT8)elem.GetTextAlignH();
 	attrs.align_v = (UINT8)elem.GetTextAlignV();
-	attrs.group_id = elem.GetGroupId();
-	attrs.button_id = elem.GetButtonId();
+	// v22: поля group_id/button_id оставлены в раскладке как резерв:
+	// group_id из библиотеки упразднён, button_id теперь вычисляется при экспорте.
+	attrs.group_id = 0;
+	attrs.button_id = 0;
 	attrs.reserved = elem.GetTextFullElement() ? 1 : 0;	// v5: флаг «Весь элемент»
 }
 
@@ -556,8 +558,8 @@ static void ApplyAttrsToElement(const GuipElementAttrsV3& attrs, GuElement& elem
 	elem.SetBgPaint((GuBgPaint)attrs.bgpaint);
 	elem.SetTextAlignH((GuTextAlignH)attrs.align_h);
 	elem.SetTextAlignV((GuTextAlignV)attrs.align_v);
-	elem.SetGroupId(attrs.group_id);
-	elem.SetButtonId(attrs.button_id);
+	// attrs.group_id/attrs.button_id не переносятся: групповые элементы упразднены,
+	// а button_id вычисляется сквозной нумерацией элементов при экспорте.
 
 	// До v5 флаг не хранился: «Весь элемент» = текстовый прямоугольник совпадает с элементом.
 	BOOL full = FALSE;
@@ -1292,6 +1294,44 @@ static CString ResolveLoadedScreenName(
 	return nameFromFile;
 }
 
+// TRUE — имя уже есть в списке без учёта регистра (имена элементов глобально
+// уникальны: из них строятся enum-константы TGE_<NAME>_ID).
+static BOOL ElementNameListContainsNoCase(const std::vector<CString>& list, const CString& name)
+{
+	for (size_t i = 0; i < list.size(); ++i)
+	{
+		if (list[i].CompareNoCase(name) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// Привести имя элемента к идентификатору C и сделать уникальным по всему проекту
+// (без учёта регистра): при коллизии добавляется суффикс _1, _2, … .
+// taken — имена уже прочитанных элементов всех экранов в порядке обхода модели.
+static CString MakeUniqueLoadedElementName(const CString& desired,
+	const std::vector<CString>& taken)
+{
+	const CString base = GuIdentifierSanitize(desired, _T("element"));
+	CString baseName = base.IsEmpty() ? CString(_T("id")) : base;
+	if (baseName.GetLength() > kGuIdentifierMaxLength)
+		baseName = baseName.Left(kGuIdentifierMaxLength);
+
+	CString candidate = baseName;
+	for (int attempt = 0; attempt < 1000000; ++attempt)
+	{
+		if (!ElementNameListContainsNoCase(taken, candidate))
+			return candidate;
+		CString suffix;
+		suffix.Format(_T("_%d"), attempt + 1);
+		int keep = kGuIdentifierMaxLength - suffix.GetLength();
+		if (keep < 1)
+			keep = 1;
+		candidate = baseName.Left(keep) + suffix;
+	}
+	return candidate;
+}
+
 // Прочитать блок байт объявленной длины (v17: содержимое шрифта/изображения).
 // byteLength — длина блоба из файла; out — прочитанные байты (очищается при ошибке).
 // Длина проверяется по остатку файла ДО выделения памяти — защита от «бомбы»
@@ -1518,6 +1558,8 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 	int normalizedCount = 0;
 	// Ссылки на внешние файлы, потерянные в файлах до v17 (пути → индексы).
 	int legacyDropped = 0;
+	// Все имена элементов всех экранов в порядке обхода (глобальная уникальность).
+	std::vector<CString> loadedElementNames;
 
 	for (UINT32 s = 0; s < header.screenCount; ++s)
 	{
@@ -1552,17 +1594,29 @@ BOOL GuipLoadFile(GuProject& project, LPCTSTR path, int* normalizedNameCount)
 				return FALSE;
 			if (header.formatVersion < 7 || elem->GetElementName().IsEmpty())
 			{
-				// Старый формат: имена не хранились — выдаём element_N (это не «исправление»).
-				elem->SetElementName(scr.AllocateDefaultElementName());
+				// Старый формат: имена не хранились — выдаём свободное element_N
+				// по всему проекту (это не «исправление»).
+				CString cand;
+				for (size_t n = 1; ; ++n)
+				{
+					cand.Format(_T("element_%u"), (unsigned)n);
+					if (!ElementNameListContainsNoCase(loadedElementNames, cand))
+						break;
+				}
+				elem->SetElementName(cand);
+				loadedElementNames.push_back(cand);
 			}
 			else
 			{
-				// Имя элемента — идентификатор C и уникально на экране (P2.10).
+				// Имя элемента — идентификатор C и уникально по всему проекту
+				// (без учёта регистра; дубликаты получают суффикс _1, _2, …).
 				const CString loadedElemName = elem->GetElementName();
-				const CString appliedElemName = scr.MakeUniqueElementName(loadedElemName, idx);
+				const CString appliedElemName =
+					MakeUniqueLoadedElementName(loadedElemName, loadedElementNames);
 				if (appliedElemName != loadedElemName)
 					++normalizedCount;
 				elem->SetElementName(appliedElemName);
+				loadedElementNames.push_back(appliedElemName);
 			}
 		}
 		screens.push_back(scr);

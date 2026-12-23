@@ -105,9 +105,14 @@ v1…v22, редактор всегда пишет v22.
 2. `GuipElementAttrsV3` (v3+): `textcolor_en/press/dis/act`,
    `backcolor_en/press/dis/act` (RGB565), `text_left/top/right/bottom`
    (абсолютный прямоугольник текста, `INT16`), `font` (`UINT8`), `bgpaint`
-   (`UINT8`), `align_h`, `align_v` (`UINT8`), `group_id` (`INT8`), `button_id`
-   (`UINT8`), `reserved` (`UINT8`, с v5 — флаг «Весь элемент» 0/1). В v3/v4 флаг
+   (`UINT8`), `align_h`, `align_v` (`UINT8`), `group_id` (`INT8` — резерв,
+   пишется 0, при чтении игнорируется), `button_id` (`UINT8` — резерв,
+   пишется 0, при чтении игнорируется: id элемента вычисляется конструктором),
+   `reserved` (`UINT8`, с v5 — флаг «Весь элемент» 0/1). В v3/v4 флаг
    выводится по совпадению прямоугольника текста с прямоугольником элемента.
+   Поля `group_id`/`button_id` оставлены в раскладке для совместимости v22;
+   `group_id` упразднён в библиотеке, `button_id` — сквозной id элемента
+   (`TGSE_ELEMENTS`/`TGE_*_ID` в generated).
 3. `GuipElementDesignV6` (v6+): `previewState` (`GuVisualState`, «Состояние
    отображения»: предпросмотр на холсте и начальные `options.active/pressed/
    disabled` в export), `flags` (бит 0 `kGuipDesignFlagLocked` — «Зафиксирован»);
@@ -286,7 +291,8 @@ v1…v22, редактор всегда пишет v22.
    1…`kGuipFormatVersion`; `SetDisplaySize` принимает размеры; при наличии тела
    `directoryOffset == 24`; файл содержит `activeIndex`.
 2. **Имена:** имена экранов и элементов нормализуются `GuIdentifierSanitize` и
-   уникализируются; `prevscreen`/`childscreen` разрешаются по **исходным** именам
+   уникализируются; имена элементов уникальны **по всему проекту** без учёта
+   регистра (дубликаты получают суффикс `_1`, `_2`, …); `prevscreen`/`childscreen` разрешаются по **исходным** именам
    после чтения всех экранов (чтобы новая нормализация не дала ложных совпадений
    со старым именем). Счётчик исправлений возвращается наружу; если он > 0,
    документ помечается изменённым (`GuProject::LoadFromFile`), чтобы исправления

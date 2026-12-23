@@ -60,7 +60,7 @@
 | `font`, `textcolor_en/press/dis/act`, `backcolor_en/press/dis/act` | Шрифт и цвета по состояниям (RGB565) |
 | `btnbordercolor_en/press/dis/act` | Цвета рамки по состояниям (RGB565) |
 | `bgimagename_en/press/dis/act` | Фоны кнопки по состояниям; в модели — индексы `IMAGE` (`0xFFFF` — нет), в generated E6 — `(char*)<массив cimg>` или `NULL` |
-| `button_id`, `group_id` | Идентификаторы tgui (поля модели; `button_id` не равен индексу кнопки в массиве) |
+| `button_id`, `parentscreen_id` | Сквозные id из конструктора: `button_id` — id элемента (`tgui_elementlist[id]`), `parentscreen_id` — id экрана-владельца (`tgui_screenlist[id]`); `group_id` в библиотеке упразднён |
 | `options` | Служебные флаги: `bgpaint`, `repaintonpress`, `active`, `pressed`, `disabled`, `needrepaint` |
 | `textoptions` | `TEXT_ALIGN_H` / `TEXT_ALIGN_V` (в generated — `HTA_*`/`VTA_*`) |
 | `parentscreen`, `childscreen` | Связи экранов; `parentscreen` задаёт экран-владелец, `childscreen` — имя дочернего экрана или `NULL` |
@@ -149,8 +149,48 @@
   `tgui_generated.h`; заглушки создаются один раз в
   `tgui_generated_<screen>funcs.h/.cpp`. Существующий текст funcs-файлов не
   перезаписывается, но экспорт аддитивно дописывает прототипы и заглушки новых
-  обработчиков. Тело заглушки вызывает типовой обработчик своего вида (элемент:
-  paint/process — кнопки; экран: paint/process — экрана), кроме press/longpress.
+  обработчиков. Сигнатуры: paint/press/longpress — `void (void*, void*)`,
+  process — `bool (void*, void*, bool)` (`processfunc`). Тело заглушки вызывает
+  типовой обработчик своего вида (`_tgui_Default*`), а для `press`/`longpress`
+  кнопки дополнительно выставляет событие: `press` —
+  `TGUI_SetAction(TG_EACTION_RELEASE, thisbtn->button_id)`, `longpress` —
+  `TGUI_SetAction(TG_EACTION_LONGPRESS, thisbtn->button_id)`; у экранных заглушек
+  события нет. Пользователь может удалить вызов события, если обрабатывает
+  действие через колбэк.
+
+### Идентификаторы экранов/элементов и события
+
+- **id экрана** — сквозной номер в списке экранов проекта (без пропусков); при
+  удалении/добавлении/перестановке номера пересчитываются по порядку модели.
+  **id элемента** — сквозной номер при обходе проекта (экраны в порядке списка,
+  элементы внутри экрана — в порядке списка/отрисовки). В `.guip` id не
+  хранятся: они вычисляются конструктором и показываются в панели свойств
+  только для чтения. Примитивы фона id не имеют.
+- Имена элементов уникальны **по всему проекту** без учёта регистра (дубликаты
+  в старых `.guip` переименовываются при загрузке суффиксом `_1`, `_2`, …).
+- В `tgui/tgui_generated.h` печатаются именованные enum
+  `enum TGSE_SCREENS { TGS_<SCREEN>_ID = id, ... };` и
+  `enum TGSE_ELEMENTS { TGE_<ELEMENT>_ID = id, ... };`, счётчики
+  `TG_SE_SCREENS_COUNT` / `TG_SE_ELEMENTS_COUNT` и
+  `extern TG_SCREEN *tgui_screenlist[...]` / `extern TG_BUTTON *tgui_elementlist[...]`.
+  Массивы определены в `tgui/tgui_elements.cpp` (перезаписывается экспортом) и
+  содержат указатели на канонические `tguiScreen<Screen>` и
+  `tguiScr<Screen>Buttons[...]`; индекс массива равен id, доступ к экрану/кнопке —
+  `tgui_screenlist[TGS_..._ID]`, `tgui_elementlist[TGE_..._ID]`.
+- **События элементов (опрос прошивкой).** Помимо необязательных колбэков
+  библиотека хранит последнее действие `TG_ELEMENT_ACTION { action, element_id }`
+  (`action`: `TG_EACTION_NONE/PRESS/LONGPRESS/RELEASE/LONGRELEASE`,
+  `element_id` = `TG_BUTTON::button_id`). Прошивка забирает событие
+  `TGUI_GetAction(&action, clear=true)` и при необходимости сбрасывает
+  `TGUI_ClearAction()`. Слот один: непрочитанное событие перезаписывается
+  следующим (намеренно); библиотека однопоточная, вызывать `TGUI_Process()` и
+  `TGUI_GetAction()` — из одного потока. Карта событий: `TS_SPRESSED` → `PRESS`;
+  `TS_LPRESSED` → `LONGPRESS`, если нет `_call_longpress`; `TS_SRELEASED` →
+  `RELEASE`, если нет `_call_press`; `TS_LRELEASED` → `LONGRELEASE` безусловно.
+  Message box дополнительно имеет выделенные id: экран `TG_SCREEN_ID_MSGBOX`,
+  кнопки `TG_BTN_ID_MSGBOX_YESOK/NOCANCEL`; экран калибровки автономен и события
+  не выставляет. У элементов с кастомным `_call_process` события ставятся в
+  stubs-заглушках.
 - Автоимя пустой «Своей» функции: у элемента
   `<имя элемента>_<Paint|Process|Press|Longpress>Func`, у экрана
   `<имя экрана>_<Paint|Process>Func`. Заданное имя не меняется; то же правило
@@ -193,7 +233,7 @@
 |-----------|----------|
 | `tgui.cpp`, message box, screensaver, `tgui_defaultfuncs.*` | Прошивка; не менять без запроса |
 | Legacy-экраны `TGUI_Init()` | Ручной код прошивки; не экспортируются, совместимость не требуется |
-| `tgui_generated.h`, `tgui_generated_init.cpp`, `tgui_generated_<screen>.*`, `fonts/*`, `images/*` | **Генерируется** экспортом; перезаписывается |
+| `tgui_generated.h`, `tgui_generated_init.cpp`, `tgui_generated_<screen>.*`, `tgui_elements.cpp`, `fonts/*`, `images/*` | **Генерируется** экспортом; перезаписывается |
 | `tgui_generated_<screen>funcs.h/.cpp` | Заглушки создаются один раз, новые дописываются экспортом; правки — за разработчиком |
 | Обработчики `press`/`longpress` | Имена в generated; реализация — в прошивке |
 

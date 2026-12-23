@@ -64,8 +64,8 @@ struct GuipElementAttrsV3
 	UINT8 bgpaint;				// индекс GuBgPaint
 	UINT8 align_h;				// индекс GuTextAlignH
 	UINT8 align_v;				// индекс GuTextAlignV
-	INT8  group_id;				// group_id радиогруппы
-	UINT8 button_id;			// button_id кнопки tgui
+	INT8  group_id;				// резерв (бывший group_id; пишется 0, при чтении игнорируется)
+	UINT8 button_id;			// резерв (бывший button_id; пишется 0, при чтении игнорируется)
 	UINT8 reserved;              // v5: «Весь элемент» (0/1)
 };
 
@@ -75,7 +75,7 @@ struct GuipElementAttrsV3
 // (text, bg_en, bg_press, bg_dis, bg_act).
 // v5: GuipElementAttrsV3.reserved = флаг «Весь элемент» (0/1).
 // v6: после GuipElementAttrsV3 — GuipElementDesignV6 (поля группы «Дизайн»).
-// v7: после design — UTF-8 имя элемента (уникально на экране, для export).
+// v7: после design — UTF-8 имя элемента (уникально по проекту, для export).
 // v8: после UTF-8 имени экрана — GuipScreenAttrsV8 и две UTF-8 строки (фон BMP, legacy имя _process).
 // v13: вместо второй строки v8 — GuipScreenFuncsV13 + UTF-8 (custom paint, custom process, prevscreen).
 // v14: после настроек сетки — GuipProjectConfigV14 (TG_CONFIG редактора).

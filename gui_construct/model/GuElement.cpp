@@ -29,8 +29,6 @@ void GuElement::ApplyDefaultStyle()
 	m_bgPaint = GuBgPaint_Fill;
 	m_alignH = GuAlignH_Center;
 	m_alignV = GuAlignV_Center;
-	m_buttonId = 0;
-	m_groupId = 0;
 	// Дефолт редактора — press-индикация включена (пользователь задаёт отдельные
 	// press-цвета и ожидает их увидеть). На МК обнулённый TG_BUTTON даёт 0, но
 	// generated-код E5 пишет бит явно, поэтому расхождения нет.
@@ -284,18 +282,6 @@ void GuElement::SetTextAlignV(GuTextAlignV align)
 {
 	if (align >= GuAlignV_Top && align <= GuAlignV_Bottom)
 		m_alignV = align;
-}
-
-// Идентификатор кнопки tgui (связь элемента с обработчиком нажатия).
-void GuElement::SetButtonId(UINT8 id)
-{
-	m_buttonId = id;
-}
-
-// Идентификатор радиогруппы tgui (0 — элемент вне группы).
-void GuElement::SetGroupId(INT8 id)
-{
-	m_groupId = id;
 }
 
 // Имя пользовательской функции по умолчанию: <имя элемента>_<Paint|Process|Press|Longpress>Func.
