@@ -13,6 +13,7 @@
 #include "export/GuExport.h"
 #include "export/GuProjectMemory.h"
 #include "view/GuProjectSummaryDlg.h"
+#include "view/GuExportResultDlg.h"
 #include "Resource.h"
 #include <afxdlgs.h>
 
@@ -1115,7 +1116,11 @@ void CMainFrame::OnFileExport()
 		}
 	}
 
-	AfxMessageBox(msg, ok ? (MB_OK | MB_ICONINFORMATION) : (MB_OK | MB_ICONERROR));
+	// Отчёт показываем в отдельном диалоге с прокручиваемой областью: при большом
+	// числе файлов текст не помещается в MessageBox и не должен растягивать окно
+	// за пределы экрана. Текст с '\n' диалог сам приводит к CRLF для EDIT.
+	GuExportResultDlg resultDlg(msg, this);
+	resultDlg.DoModal();
 }
 
 // Показать причину неудачи сохранения (P2.18).

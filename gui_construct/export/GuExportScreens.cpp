@@ -430,10 +430,12 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 		w.Line(line);
 		w.Blank();
 
+		// Списки — const-указатели (сам массив в FLASH), адресаты остаются в RAM.
 		w.Line(_T("// Глобальные списки указателей на канонические экраны и кнопки"));
 		w.Line(_T("// (определены в tgui/tgui_elements.cpp); индекс = id из TGSE_*."));
-		w.Line(_T("extern TG_SCREEN *tgui_screenlist[TG_SE_SCREENS_COUNT > 0 ? TG_SE_SCREENS_COUNT : 1];"));
-		w.Line(_T("extern TG_BUTTON *tgui_elementlist[TG_SE_ELEMENTS_COUNT > 0 ? TG_SE_ELEMENTS_COUNT : 1];"));
+		w.Line(_T("// Массив — const-указатели: сам список размещается во FLASH."));
+		w.Line(_T("extern TG_SCREEN * const tgui_screenlist[TG_SE_SCREENS_COUNT > 0 ? TG_SE_SCREENS_COUNT : 1];"));
+		w.Line(_T("extern TG_BUTTON * const tgui_elementlist[TG_SE_ELEMENTS_COUNT > 0 ? TG_SE_ELEMENTS_COUNT : 1];"));
 		w.Blank();
 	}
 
@@ -503,6 +505,8 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 // (TGS_*_ID / TGE_*_ID из tgui_generated.h). Массивы не копируют структуры:
 // указатели ведут на те же tguiScreen<Screen>/tguiScr<Screen>Buttons[], что
 // использует прошивка, поэтому состояние кнопок и экранов единое.
+// Указатели объявлены const: сам массив попадает в .rodata/FLASH, а объекты
+// по адресам остаются в RAM и по-прежнему изменяемы.
 static BOOL WriteElementsCpp(GuExportContext& ctx)
 {
 	GuExportWriter w;
@@ -524,7 +528,8 @@ static BOOL WriteElementsCpp(GuExportContext& ctx)
 
 	// Список экранов: порядок = порядок проекта (id экрана = индекс).
 	w.Line(_T("// Указатели на экраны в порядке id (TGS_<SCREEN>_ID)."));
-	w.Line(_T("TG_SCREEN *tgui_screenlist[TG_SE_SCREENS_COUNT > 0 ? TG_SE_SCREENS_COUNT : 1] ="));
+	w.Line(_T("// const: сам массив в FLASH, экраны по адресам — в RAM."));
+	w.Line(_T("TG_SCREEN * const tgui_screenlist[TG_SE_SCREENS_COUNT > 0 ? TG_SE_SCREENS_COUNT : 1] ="));
 	w.Line(_T("{"));
 	for (size_t s = 0; s < ctx.m_project.GetScreenCount(); ++s)
 	{
@@ -541,7 +546,8 @@ static BOOL WriteElementsCpp(GuExportContext& ctx)
 
 	// Список элементов: сквозной обход «экран → элементы экрана».
 	w.Line(_T("// Указатели на кнопки в порядке сквозного id (TGE_<ELEMENT>_ID)."));
-	w.Line(_T("TG_BUTTON *tgui_elementlist[TG_SE_ELEMENTS_COUNT > 0 ? TG_SE_ELEMENTS_COUNT : 1] ="));
+	w.Line(_T("// const: сам массив в FLASH, кнопки по адресам — в RAM."));
+	w.Line(_T("TG_BUTTON * const tgui_elementlist[TG_SE_ELEMENTS_COUNT > 0 ? TG_SE_ELEMENTS_COUNT : 1] ="));
 	w.Line(_T("{"));
 	for (size_t s = 0; s < ctx.m_project.GetScreenCount(); ++s)
 	{

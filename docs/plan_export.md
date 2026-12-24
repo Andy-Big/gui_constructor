@@ -117,8 +117,9 @@
   списке экранов проекта), `enum TGSE_ELEMENTS { TGE_<ELEMENT>_ID = <id>, ... }`
   (сквозной id элементов: экраны в порядке проекта, элементы внутри — в порядке
   отрисовки); пустые enum не печатаются; счётчики `TG_SE_SCREENS_COUNT` /
-  `TG_SE_ELEMENTS_COUNT`; `extern TG_SCREEN *tgui_screenlist[...]` и
-  `extern TG_BUTTON *tgui_elementlist[...]` (определения — в `tgui/tgui_elements.cpp`);
+  `TG_SE_ELEMENTS_COUNT`; `extern TG_SCREEN * const tgui_screenlist[...]` и
+  `extern TG_BUTTON * const tgui_elementlist[...]` (определения — в
+  `tgui/tgui_elements.cpp`; `const`-указатели — сам массив в FLASH, адресаты в RAM);
 - `extern "C" { extern const unsigned char <image>[N]; }` для каждого
   выгруженного ресурса `IMAGE` (массивы определены в `images/<name>.cpp`);
   `const` обязателен, чтобы массивы cimg размещались во FLASH, а не в RAM;
@@ -131,8 +132,10 @@
 
 Перезаписывается при каждом экспорте (как `tgui_generated_init.cpp`). Включает
 `tgui_generated.h` и per-screen заголовки, определяет два массива указателей:
-`TG_SCREEN *tgui_screenlist[]` (порядок = порядок экранов проекта) и
-`TG_BUTTON *tgui_elementlist[]` (сквозной порядок элементов). Элементы массива —
+`TG_SCREEN * const tgui_screenlist[]` (порядок = порядок экранов проекта) и
+`TG_BUTTON * const tgui_elementlist[]` (сквозной порядок элементов). Указатели
+`const`, поэтому сами массивы размещаются во FLASH (`.rodata`), а объекты
+экранов/кнопок по адресам остаются в RAM. Элементы массива —
 `&tguiScreen<Screen>` и `&tguiScr<Screen>Buttons[TG_BTN_<SCR>_<ELEM>]`; индекс
 равен соответствующему `TGS_*_ID` / `TGE_*_ID`. При отсутствии элементов массив
 имеет размер 1 с нулевым указателем (C++ не допускает нулевой размер).
@@ -366,7 +369,10 @@
 
 **Отчёт** показывает: папку, счётчики экранов/элементов/примитивов/изображений,
 записанные файлы, ошибки, предупреждения, сохранённые funcs-файлы и удалённые по
-манифесту старые generated-файлы.
+манифесту старые generated-файлы. Выводится в диалоге фиксированного размера
+(`view/GuExportResultDlg.*`, шаблон `IDD_GU_EXPORT_RESULT`) с прокручиваемым
+многострочным полем только для чтения — длинный список файлов прокручивается, а
+не растягивает окно за пределы экрана.
 
 ## Запись, атомарность и манифест
 

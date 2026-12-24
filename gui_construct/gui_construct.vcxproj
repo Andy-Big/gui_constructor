@@ -215,6 +215,7 @@
     <ClInclude Include="export\GuExportInternal.h" />
     <ClInclude Include="export\GuProjectMemory.h" />
     <ClInclude Include="view\GuProjectSummaryDlg.h" />
+    <ClInclude Include="view\GuExportResultDlg.h" />
     <ClInclude Include="export\GuExportWriter.h" />
     <ClInclude Include="export\cimg\GuCimgEncoder.h" />
     <ClInclude Include="GuGridSizeDlg.h" />
@@ -263,6 +264,7 @@
     <ClCompile Include="export\GuExportScreens.cpp" />
     <ClCompile Include="export\GuProjectMemory.cpp" />
     <ClCompile Include="view\GuProjectSummaryDlg.cpp" />
+    <ClCompile Include="view\GuExportResultDlg.cpp" />
     <ClCompile Include="export\cimg\GuCimgEncoder.cpp" />
     <ClCompile Include="GuGridSizeDlg.cpp" />
     <ClCompile Include="GuDisplaySettingsDlg.cpp" />

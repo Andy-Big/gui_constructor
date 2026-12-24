@@ -8,6 +8,7 @@
 #define IDD_GU_DISPLAY_SETTINGS         310
 #define IDD_GU_GRID_SIZE                311
 #define IDD_GU_PROJECT_SUMMARY          312
+#define IDD_GU_EXPORT_RESULT            313
 #define IDC_GU_SUMMARY_FONTS_LABEL      1100
 #define IDC_GU_SUMMARY_FONTS_RAM        1101
 #define IDC_GU_SUMMARY_FONTS_FLASH      1102
@@ -26,6 +27,7 @@
 #define IDC_GU_SUMMARY_TOTAL_RAM        1115
 #define IDC_GU_SUMMARY_TOTAL_FLASH      1116
 #define IDC_GU_SUMMARY_NOTE              1117
+#define IDC_GU_EXPORT_RESULT_TEXT        1118
 #define IDC_GU_EDIT_WIDTH               1000
 #define IDC_GU_EDIT_HEIGHT              1001
 #define IDC_GU_EDIT_GRID_SIZE           1002
@@ -98,9 +100,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        313
+#define _APS_NEXT_RESOURCE_VALUE        314
 #define _APS_NEXT_COMMAND_VALUE         32811
-#define _APS_NEXT_CONTROL_VALUE         1118
+#define _APS_NEXT_CONTROL_VALUE         1119
 #define _APS_NEXT_SYMED_VALUE           313
 #endif
 #endif

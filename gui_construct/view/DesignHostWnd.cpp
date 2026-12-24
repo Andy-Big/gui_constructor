@@ -15,8 +15,11 @@ IMPLEMENT_DYNAMIC(CDesignHostWnd, CWnd)
 namespace
 {
 
-// Ключ профиля приложения для высоты панели ресурсов (в .guip раскладка не хранится).
+// Ключи профиля приложения для раскладки панелей (в .guip раскладка не хранится).
+// Высота панели ресурсов, ширина дерева проекта и ширина панели свойств, px.
 static LPCTSTR kProfileResourcePaneHeight = _T("Layout\\ResourcePaneHeight");
+static LPCTSTR kProfileScreenListPaneWidth = _T("Layout\\ScreenListPaneWidth");
+static LPCTSTR kProfilePropertiesPaneWidth = _T("Layout\\PropertiesPaneWidth");
 
 // Прочитать целое из профиля приложения (реестр); при отсутствии — значение по умолчанию.
 int LoadLayoutInt(LPCTSTR key, int defaultValue)
@@ -32,11 +35,14 @@ void SaveLayoutInt(LPCTSTR key, int value)
 
 } // namespace
 
-// Конструктор: ширины панелей по умолчанию, ни один разделитель не тянут.
-// Высота панели ресурсов берётся из профиля приложения (последняя раскладка).
+// Конструктор: ни один разделитель не тянут; ширины дерева/панели свойств и
+// высота панели ресурсов берутся из профиля приложения (последняя раскладка),
+// при отсутствии записи — значения по умолчанию.
 CDesignHostWnd::CDesignHostWnd()
-	: m_screenListPaneWidth(kScreenListPaneWidthDefault)
-	, m_propertiesPaneWidth(kPropertiesPaneWidthDefault)
+	: m_screenListPaneWidth(LoadLayoutInt(kProfileScreenListPaneWidth,
+		kScreenListPaneWidthDefault))
+	, m_propertiesPaneWidth(LoadLayoutInt(kProfilePropertiesPaneWidth,
+		kPropertiesPaneWidthDefault))
 	, m_listSplitterDrag(FALSE)
 	, m_listSplitterDragStartX(0)
 	, m_listSplitterDragStartWidth(0)
@@ -392,6 +398,15 @@ void CDesignHostWnd::LayoutChildren()
 {
 	CRect client;
 	GetClientRect(&client);
+	// Пока окно ещё не получило реальный размер (создание с нулевым прямоугольником,
+	// свёрнутое окно, слишком маленький клиент), ограничители не применяем: иначе
+	// они навсегда затрут размеры панелей, прочитанные из профиля приложения.
+	const int minTotalW = kScreenListPaneWidthMin + kPropertiesPaneWidthMin
+		+ 2 * kSplitterGapPx + kCanvasMinWidth;
+	const int minTotalH = kProjectTreeHeightMin + kResourcePaneHeightMin
+		+ kSplitterGapPx;
+	if (client.Width() < minTotalW || client.Height() < minTotalH)
+		return;
 	ClampScreenListPaneWidth();
 	ClampPropertiesPaneWidth();
 	ClampResourcePaneHeight();
@@ -501,6 +516,10 @@ void CDesignHostWnd::SyncPropertiesPaneGeometry()
 void CDesignHostWnd::OnSize(UINT nType, int cx, int cy)
 {
 	CWnd::OnSize(nType, cx, cy);
+	// Свёрнутое окно имеет нулевой клиент — не пересчитываем раскладку,
+	// чтобы не потерять сохранённые размеры панелей.
+	if (nType == SIZE_MINIMIZED)
+		return;
 	LayoutChildren();
 }
 
@@ -588,17 +607,24 @@ void CDesignHostWnd::EndSplitterDrag()
 {
 	if (!m_propSplitterDrag && !m_listSplitterDrag && !m_leftHSplitterDrag)
 		return;
-	// Высота панели ресурсов запоминается в профиле приложения только в конце drag
+	// Размеры панелей запоминаются в профиле приложения только в конце drag
 	// (а не на каждом шаге мыши): раскладка — настройка вида, в .guip её нет.
 	const BOOL resourcePaneResized = m_leftHSplitterDrag;
+	const BOOL listPaneResized = m_listSplitterDrag;
+	const BOOL propsPaneResized = m_propSplitterDrag;
 	m_propSplitterDrag = FALSE;
 	m_listSplitterDrag = FALSE;
 	m_leftHSplitterDrag = FALSE;
 	if (GetCapture() == this)
 		ReleaseCapture();
 	LayoutChildren();
+	// Сохраняем уже после LayoutChildren: ширина/высота ограничены под размер окна.
 	if (resourcePaneResized)
 		SaveLayoutInt(kProfileResourcePaneHeight, m_resourcePaneHeight);
+	if (listPaneResized)
+		SaveLayoutInt(kProfileScreenListPaneWidth, m_screenListPaneWidth);
+	if (propsPaneResized)
+		SaveLayoutInt(kProfilePropertiesPaneWidth, m_propertiesPaneWidth);
 	// EndSplitterFreeze сам перерисует холст полным кадром (Invalidate + UpdateWindow).
 	if (m_wndView.GetSafeHwnd())
 		m_wndView.EndSplitterFreeze();

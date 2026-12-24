@@ -568,7 +568,8 @@ size_t GuProject::InsertScreenAt(size_t insertIndex)
 
 // Дублировать экран: копия вставляется сразу за исходным.
 // prevscreen/childscreen и параметры экрана копируются как есть (это копия,
-// а не новый независимый экран); уникализируется только имя экрана.
+// а не новый независимый экран); уникализируются имя экрана и имена всех
+// элементов копии — они должны быть уникальны по всему проекту.
 size_t GuProject::DuplicateScreen(size_t screenIndex)
 {
 	const GuScreen* src = GetScreen(screenIndex);
@@ -579,6 +580,26 @@ size_t GuProject::DuplicateScreen(size_t screenIndex)
 	copy.SetName(MakeDefaultScreenName());
 	const size_t insertIndex = screenIndex + 1;
 	m_screens.insert(m_screens.begin() + (ptrdiff_t)insertIndex, copy);
+	// Имена элементов копии совпадают с исходным экраном (и, возможно, друг с
+	// другом), поэтому после вставки каждому подбираем свободное имя по проекту
+	// (как при DuplicateElement: element_1 → element_1_1, …). Обрабатываем по
+	// порядку: уже переименованные элементы копии учитываются при выборе
+	// следующих, поэтому дубликаты получают разные суффиксы.
+	GuScreen* dst = GetScreen(insertIndex);
+	if (dst != NULL)
+	{
+		for (size_t e = 0; e < dst->GetElementCount(); ++e)
+		{
+			GuElement* elem = dst->GetElement(e);
+			if (elem == NULL)
+				continue;
+			const CString oldName = elem->GetElementName();
+			if (oldName.IsEmpty())
+				elem->SetElementName(AllocateDefaultElementName());
+			else
+				SetElementNameUnique(dst, e, oldName);
+		}
+	}
 	m_activeScreenIndex = insertIndex;
 	m_selectionKind = GuSelection_None;
 	m_selectionIndex = -1;

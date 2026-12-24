@@ -172,7 +172,8 @@
   `enum TGSE_SCREENS { TGS_<SCREEN>_ID = id, ... };` и
   `enum TGSE_ELEMENTS { TGE_<ELEMENT>_ID = id, ... };`, счётчики
   `TG_SE_SCREENS_COUNT` / `TG_SE_ELEMENTS_COUNT` и
-  `extern TG_SCREEN *tgui_screenlist[...]` / `extern TG_BUTTON *tgui_elementlist[...]`.
+  `extern TG_SCREEN * const tgui_screenlist[...]` / `extern TG_BUTTON * const tgui_elementlist[...]`
+  (`const`-указатели — сам массив во FLASH, адресаты в RAM).
   Массивы определены в `tgui/tgui_elements.cpp` (перезаписывается экспортом) и
   содержат указатели на канонические `tguiScreen<Screen>` и
   `tguiScr<Screen>Buttons[...]`; индекс массива равен id, доступ к экрану/кнопке —
