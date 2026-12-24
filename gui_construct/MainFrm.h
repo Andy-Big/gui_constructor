@@ -120,6 +120,7 @@ protected:
 	afx_msg void OnProjectImportImages();
 	afx_msg void OnProjectImportUnderlays();
 	afx_msg void OnProjectImportFonts();
+	afx_msg void OnProjectSummary();
 	afx_msg void OnAppExit();
 	afx_msg void OnClose();
 	// Показать/скрыть панель инструментов (пункты меню «Вид → Панели инструментов»).

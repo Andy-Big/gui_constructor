@@ -11,6 +11,8 @@
 #include "model/GuResourceImport.h"
 #include "model/GuLcdUiFontParser.h"
 #include "export/GuExport.h"
+#include "export/GuProjectMemory.h"
+#include "view/GuProjectSummaryDlg.h"
 #include "Resource.h"
 #include <afxdlgs.h>
 
@@ -44,6 +46,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_PROJECT_IMPORT_IMAGES, &CMainFrame::OnProjectImportImages)
 	ON_COMMAND(ID_PROJECT_IMPORT_UNDERLAYS, &CMainFrame::OnProjectImportUnderlays)
 	ON_COMMAND(ID_PROJECT_IMPORT_FONTS, &CMainFrame::OnProjectImportFonts)
+	ON_COMMAND(ID_PROJECT_SUMMARY, &CMainFrame::OnProjectSummary)
 	ON_COMMAND(ID_APP_EXIT, &CMainFrame::OnAppExit)
 	ON_COMMAND_RANGE(ID_VIEW_TOOLBAR_FILE, ID_VIEW_TOOLBAR_BACKGROUND, &CMainFrame::OnViewToolBarToggle)
 	ON_UPDATE_COMMAND_UI_RANGE(ID_VIEW_TOOLBAR_FILE, ID_VIEW_TOOLBAR_BACKGROUND, &CMainFrame::OnUpdateViewToolBarToggle)
@@ -1176,7 +1179,7 @@ void CMainFrame::OnViewGridSize()
 	RefreshAfterProjectChange();
 }
 
-// «Файл → Параметры дисплея...»: размер экрана проекта (элементы подгоняются).
+// «Проект → Параметры дисплея...»: размер экрана проекта (элементы подгоняются).
 void CMainFrame::OnFileDisplaySettings()
 {
 	GuProject& project = GuGetProject();
@@ -1187,6 +1190,17 @@ void CMainFrame::OnFileDisplaySettings()
 		return;
 	project.SetModified(TRUE);
 	RefreshAfterProjectChange();
+}
+
+// «Проект → Сводка по проекту»: оценка ОЗУ/ПЗУ МК по текущей модели.
+// Экспорт не выполняется и модель не меняется; изображения декодируются и
+// кодируются в cimg для точного размера, поэтому на время расчёта — курсор ожидания.
+void CMainFrame::OnProjectSummary()
+{
+	CWaitCursor wait;
+	const GuProjectMemorySummary summary = GuComputeProjectMemory(GuGetProject());
+	GuProjectSummaryDlg dlg(summary, this);
+	dlg.DoModal();
 }
 
 // «Файл → Выход»: спросить о сохранении и закрыть окно.

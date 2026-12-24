@@ -35,11 +35,13 @@ typedef struct
 
 // Изображения проекта (cimg-массивы из images/<name>.cpp).
 // extern "C": определения в .cpp дают символы с C-линковкой.
+// const: сами массивы в images/<name>.cpp лежат во FLASH, не в RAM;
+// поля tgui (char*/uint8_t*) получают их через явное приведение const.
 extern "C" {
-extern unsigned char	img_levelgreen[325];
-extern unsigned char	img_levelred[335];
-extern unsigned char	img_levels[1333];
-extern unsigned char	img_logoname[3958];
+extern const unsigned char	img_levelgreen[325];
+extern const unsigned char	img_levelred[335];
+extern const unsigned char	img_levels[1333];
+extern const unsigned char	img_logoname[3958];
 }
 
 // Экраны проекта (порядок — порядок проекта).

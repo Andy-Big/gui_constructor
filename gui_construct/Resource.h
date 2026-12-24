@@ -7,6 +7,25 @@
 #define IDR_gui_constructTYPE           130
 #define IDD_GU_DISPLAY_SETTINGS         310
 #define IDD_GU_GRID_SIZE                311
+#define IDD_GU_PROJECT_SUMMARY          312
+#define IDC_GU_SUMMARY_FONTS_LABEL      1100
+#define IDC_GU_SUMMARY_FONTS_RAM        1101
+#define IDC_GU_SUMMARY_FONTS_FLASH      1102
+#define IDC_GU_SUMMARY_IMAGES_LABEL     1103
+#define IDC_GU_SUMMARY_IMAGES_RAM       1104
+#define IDC_GU_SUMMARY_IMAGES_FLASH     1105
+#define IDC_GU_SUMMARY_DECOR_LABEL      1106
+#define IDC_GU_SUMMARY_DECOR_RAM        1107
+#define IDC_GU_SUMMARY_DECOR_FLASH      1108
+#define IDC_GU_SUMMARY_LISTS_LABEL      1109
+#define IDC_GU_SUMMARY_LISTS_RAM        1110
+#define IDC_GU_SUMMARY_LISTS_FLASH      1111
+#define IDC_GU_SUMMARY_CODE_LABEL       1112
+#define IDC_GU_SUMMARY_CODE_RAM         1113
+#define IDC_GU_SUMMARY_CODE_FLASH       1114
+#define IDC_GU_SUMMARY_TOTAL_RAM        1115
+#define IDC_GU_SUMMARY_TOTAL_FLASH      1116
+#define IDC_GU_SUMMARY_NOTE              1117
 #define IDC_GU_EDIT_WIDTH               1000
 #define IDC_GU_EDIT_HEIGHT              1001
 #define IDC_GU_EDIT_GRID_SIZE           1002
@@ -63,6 +82,7 @@
 #define ID_VIEW_TOOLBAR_TOOLS           32807
 #define ID_VIEW_TOOLBAR_ELEMENTS        32808
 #define ID_VIEW_TOOLBAR_BACKGROUND      32809
+#define ID_PROJECT_SUMMARY              32810
 #define IDR_TOOLBAR_FILE                140
 #define IDR_TOOLBAR_EDIT                141
 #define IDR_TOOLBAR_TOOLS               142
@@ -78,9 +98,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        312
-#define _APS_NEXT_COMMAND_VALUE         32810
-#define _APS_NEXT_CONTROL_VALUE         1003
-#define _APS_NEXT_SYMED_VALUE           312
+#define _APS_NEXT_RESOURCE_VALUE        313
+#define _APS_NEXT_COMMAND_VALUE         32811
+#define _APS_NEXT_CONTROL_VALUE         1118
+#define _APS_NEXT_SYMED_VALUE           313
 #endif
 #endif

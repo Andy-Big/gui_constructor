@@ -153,12 +153,12 @@ BEGIN
         MENUITEM "&Сохранить проект\tCtrl+S",   ID_FILE_SAVE
         MENUITEM "Сохранить проект &как...",    ID_FILE_SAVE_AS
         MENUITEM SEPARATOR
-        MENUITEM "Параметры &дисплея...",       ID_FILE_DISPLAY_SETTINGS
-        MENUITEM SEPARATOR
         MENUITEM "В&ыход",                      ID_APP_EXIT
     END
     POPUP "&Проект"
     BEGIN
+        MENUITEM "Параметры &дисплея...",       ID_FILE_DISPLAY_SETTINGS
+        MENUITEM SEPARATOR
         MENUITEM "Добавить &экран",             ID_PROJECT_ADD_SCREEN
         MENUITEM "&Удалить экран",              ID_PROJECT_DELETE_SCREEN
         MENUITEM SEPARATOR
@@ -172,6 +172,7 @@ BEGIN
         MENUITEM "Импорт &подложки...",         ID_PROJECT_IMPORT_UNDERLAYS
         MENUITEM "Импорт ш&рифтов...",          ID_PROJECT_IMPORT_FONTS
         MENUITEM SEPARATOR
+        MENUITEM "Сводка по проекту...",         ID_PROJECT_SUMMARY
         MENUITEM "&Экспорт...",                 ID_FILE_EXPORT
     END
     POPUP "&Правка"
@@ -276,6 +277,36 @@ BEGIN
     PUSHBUTTON      "Отмена",IDCANCEL,115,65,50,14
 END
 
+IDD_GU_PROJECT_SUMMARY DIALOGEX 0, 0, 380, 240
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Сводка по проекту"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "Оценка памяти, занимаемой generated-набором в микроконтроллере (32-бит, без компиляции):",IDC_STATIC,12,10,356,9
+    LTEXT           "Раздел",IDC_STATIC,12,26,210,8
+    LTEXT           "ОЗУ (RAM), байт",IDC_STATIC,226,26,66,8,SS_RIGHT
+    LTEXT           "ПЗУ (Flash), байт",IDC_STATIC,298,26,70,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_FONTS_LABEL,12,40,210,8
+    LTEXT           "",IDC_GU_SUMMARY_FONTS_RAM,226,40,66,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_FONTS_FLASH,298,40,70,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_IMAGES_LABEL,12,52,210,8
+    LTEXT           "",IDC_GU_SUMMARY_IMAGES_RAM,226,52,66,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_IMAGES_FLASH,298,52,70,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_DECOR_LABEL,12,64,210,8
+    LTEXT           "",IDC_GU_SUMMARY_DECOR_RAM,226,64,66,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_DECOR_FLASH,298,64,70,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_LISTS_LABEL,12,76,210,8
+    LTEXT           "",IDC_GU_SUMMARY_LISTS_RAM,226,76,66,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_LISTS_FLASH,298,76,70,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_CODE_LABEL,12,88,210,8
+    LTEXT           "",IDC_GU_SUMMARY_CODE_RAM,226,88,66,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_CODE_FLASH,298,88,70,8,SS_RIGHT
+    LTEXT           "Итого (без ядра библиотеки)",IDC_STATIC,12,102,210,8
+    LTEXT           "",IDC_GU_SUMMARY_TOTAL_RAM,226,102,66,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_TOTAL_FLASH,298,102,70,8,SS_RIGHT
+    LTEXT           "",IDC_GU_SUMMARY_NOTE,12,118,356,90
+    DEFPUSHBUTTON   "Закрыть",IDCANCEL,310,220,58,14
+END
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -423,6 +454,7 @@ BEGIN
     ID_PROJECT_DELETE_ELEMENT   "Удалить выделенный элемент\nУдалить элемент"
     ID_PROJECT_COPY_STYLE       "Копировать стиль элемента\nКопировать стиль"
     ID_PROJECT_PASTE_STYLE      "Вставить стиль в элемент\nВставить стиль"
+    ID_PROJECT_SUMMARY          "Оценка памяти МК по текущему проекту (ОЗУ/ПЗУ)\nСводка по проекту"
 
     ID_PROJECT_ORDER_ELEMENT_BACK    "На шаг назад\nНа шаг назад"
     ID_PROJECT_ORDER_ELEMENT_FWD     "На шаг вперёд\nНа шаг вперёд"

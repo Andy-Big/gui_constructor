@@ -4,8 +4,9 @@
 // 4 фона элементов и примитивы фона «Изображение». Для каждого ресурса растр
 // декодируется GDI+ в RGB565 (как на холсте) и кодируется встроенным портом
 // bmp2cimg (export/cimg/GuCimgEncoder.cpp). На диск пишутся:
-//   images/<name>.h    — extern-объявление массива байтов cimg;
-//   images/<name>.cpp  — сам массив (его компилирует прошивка вместе с generated);
+//   images/<name>.h    — extern-объявление const-массива байтов cimg;
+//   images/<name>.cpp  — сам const-массив (его компилирует прошивка вместе с generated);
+//                        const нужен, чтобы массив попал во FLASH, а не в RAM;
 //   images/<name>.cimg — исходный бинарный cimg (для проверки/ручного использования);
 //   images/gui_images.h — собирательный заголовок с #include всех <name>.h.
 
@@ -174,10 +175,12 @@ BOOL GuExportContext::WriteImages()
 		// extern "C" — определение в .cpp даёт символ с C-линковкой (как в
 		// прошивке и в extern-объявлениях tgui_generated.h), поэтому объявление
 		// обязано совпадать по линковке при включении из C++ и C.
+		// const — массив только читается отрисовкой cimg и должен размещаться
+		// во FLASH (без const компилятор кладёт его в .data, т.е. в RAM).
 		header.Line(_T("#ifdef __cplusplus"));
 		header.Line(_T("extern \"C\" {"));
 		header.Line(_T("#endif"));
-		line.Format(_T("extern unsigned char\t%s[%u];"), (LPCTSTR)info.m_name, (unsigned)byteCount);
+		line.Format(_T("extern const unsigned char\t%s[%u];"), (LPCTSTR)info.m_name, (unsigned)byteCount);
 		header.Line(line);
 		header.Line(_T("#ifdef __cplusplus"));
 		header.Line(_T("}"));
@@ -194,6 +197,9 @@ BOOL GuExportContext::WriteImages()
 		// 2) Исходник .cpp с определением массива. extern "C" повторяет линковку
 		//    объявления из заголовка: символ совпадает с extern-объявлением в
 		//    tgui_generated.h и не зависит от того, включает ли .cpp свой .h.
+		//    const — массив только читается отрисовкой cimg и размещается во
+		//    FLASH; предварительное extern-объявление из .h с include выше даёт
+		//    const-символу внешнюю линковку.
 		GuExportWriter cpp;
 		cpp.Line(_T("// Сгенерировано gui_construct (E6). Ручная правка будет перезаписана."));
 		line.Format(_T("// Изображение «%s»: cimg (%ux%u, %u байт) — заголовок 4 байта + RLE-поток."),
@@ -203,7 +209,7 @@ BOOL GuExportContext::WriteImages()
 		line.Format(_T("#include \"%s.h\""), (LPCTSTR)info.m_name);
 		cpp.Line(line);
 		cpp.Blank();
-		line.Format(_T("extern \"C\" unsigned char\t%s[%u] ="), (LPCTSTR)info.m_name, (unsigned)byteCount);
+		line.Format(_T("extern \"C\" const unsigned char\t%s[%u] ="), (LPCTSTR)info.m_name, (unsigned)byteCount);
 		cpp.Line(line);
 		cpp.Line(_T("{"));
 		line.Empty();

@@ -360,11 +360,15 @@ static BOOL WriteCommonHeader(GuExportContext& ctx, const std::vector<CString>& 
 	{
 		w.Line(_T("// Изображения проекта (cimg-массивы из images/<name>.cpp)."));
 		w.Line(_T("// extern \"C\": определения в .cpp дают символы с C-линковкой."));
+		w.Line(_T("// const: сами массивы в images/<name>.cpp лежат во FLASH, не в RAM;"));
+		w.Line(_T("// поля tgui (char*/uint8_t*) получают их через явное приведение const."));
 		w.Line(_T("extern \"C\" {"));
 		for (size_t i = 0; i < ctx.m_images.size(); ++i)
 		{
 			CString line;
-			line.Format(_T("extern unsigned char\t%s[%u];"),
+			// const-объявление обязано совпадать с определением images/<name>.cpp,
+			// иначе символ не слинкуется; массив только читается отрисовкой.
+			line.Format(_T("extern const unsigned char\t%s[%u];"),
 				(LPCTSTR)ctx.m_images[i].m_name, (unsigned)ctx.m_images[i].m_cimg.size());
 			w.Line(line);
 		}

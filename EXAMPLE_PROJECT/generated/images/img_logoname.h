@@ -6,7 +6,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-extern unsigned char	img_logoname[3958];
+extern const unsigned char	img_logoname[3958];
 #ifdef __cplusplus
 }
 #endif

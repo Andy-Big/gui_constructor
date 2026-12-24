@@ -214,8 +214,10 @@
   - `_tgui_DrawCimgBackground(char*)` по-прежнему закомментирована, а
     `_tgui_DefaultScreenPaint` при `bgimagename != NULL` вызывает именно её.
 - **Следствие для generated (E6):** `bgimagename_*` и `bgimagename` — `char*`
-  без размера, указывают на массивы `unsigned char <name>[N]` (cimg) из
-  `images/<name>.cpp` (плюс `images/gui_images.h` со всеми include). Для кнопок
+  без размера, указывают на `const`-массивы `const unsigned char <name>[N]`
+  (cimg, размещаются во FLASH) из `images/<name>.cpp` (плюс
+  `images/gui_images.h` со всеми include); в generated массивы передаются
+  через `(char*)<name>`/`(uint8_t*)<name>` без изменения данных. Для кнопок
   прошивка рисует их сама по `BGP_IMAGE`. Экран с
   фон-картинкой получает собственную `_tgui_<Screen>ScreenPaint`, которая рисует
   `_tgui_DrawCimg((uint8_t*)thisscr->bgimagename, 0, 0)` до декора и кнопок
@@ -271,7 +273,7 @@
   paint-функцией экрана; `btns_count` примитивы не расходуют. Собственная
   paint-функция генерируется также для экрана с фон-картинкой (без примитивов);
   инвариант `RequiresGeneratedPaint()`.
-- Используемые `IMAGE` выгружаются в `images/<name>.h/.cpp` (cimg-массив,
-  `extern "C"`), `<name>.cimg` и собирательный `images/gui_images.h`; имена
+- Используемые `IMAGE` выгружаются в `images/<name>.h/.cpp` (`const`-cimg-массив
+  во FLASH, `extern "C"`), `<name>.cimg` и собирательный `images/gui_images.h`; имена
   массивов объявлены в `tgui_generated.h` с `extern "C"`.
 - Подробный состав файлов, preflight и приёмка — в [plan_export.md](plan_export.md).

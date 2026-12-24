@@ -65,7 +65,7 @@
     <name>.cpp                           // имя ресурса, например font_fnt14.cpp
   images/
     <name>.h                             // extern-объявление массива байтов cimg
-    <name>.cpp                           // extern "C" unsigned char <name>[N] = { ... } (cimg)
+    <name>.cpp                           // extern "C" const unsigned char <name>[N] = { ... } (cimg, FLASH)
     <name>.cimg                          // тот же cimg бинарным файлом
     gui_images.h                         // include всех сгенерированных <name>.h
 ```
@@ -119,8 +119,9 @@
   отрисовки); пустые enum не печатаются; счётчики `TG_SE_SCREENS_COUNT` /
   `TG_SE_ELEMENTS_COUNT`; `extern TG_SCREEN *tgui_screenlist[...]` и
   `extern TG_BUTTON *tgui_elementlist[...]` (определения — в `tgui/tgui_elements.cpp`);
-- `extern "C" { extern unsigned char <image>[N]; }` для каждого выгруженного
-  ресурса `IMAGE` (массивы определены в `images/<name>.cpp`);
+- `extern "C" { extern const unsigned char <image>[N]; }` для каждого
+  выгруженного ресурса `IMAGE` (массивы определены в `images/<name>.cpp`);
+  `const` обязателен, чтобы массивы cimg размещались во FLASH, а не в RAM;
 - прототипы `_tgui_Generated_<Screen>Init()`, `TGUI_ApplyGeneratedConfig()`,
   `TGUI_InitGenerated()`, `TGUI_GeneratedDrawDecor()`;
 - прототипы **всех** пользовательских функций (одна функция может использоваться
@@ -322,8 +323,10 @@
   собственную `_tgui_<Screen>ScreenPaint`, рисующую cimg через `_tgui_DrawCimg`
   (штатный `_tgui_DefaultScreenPaint` вызывает закомментированную
   `_tgui_DrawCimgBackground`).
-- **Файлы картинок (E6)** — `images/<name>.h/.cpp` с массивом байтов cimg
-  (`extern "C"` — символ с C-линковкой, как в `tgui_generated.h`),
+- **Файлы картинок (E6)** — `images/<name>.h/.cpp` с `const`-массивом байтов
+  cimg (`extern "C"` — символ с C-линковкой, как в `tgui_generated.h`; `const`
+  размещает массив во FLASH; поля tgui `char*`/`uint8_t*` получают его явным
+  приведением `(char*)`/`(uint8_t*)`),
   `images/<name>.cimg` (бинарный cimg) и `images/gui_images.h` (include всех
   `<name>.h`).
 - **Форма хука декора** — собственная paint-функция экрана; изменения
@@ -426,10 +429,13 @@
   байт (в `_tgui_DrawRawImg` позиция `uint16_t`) — превышение останавливает
   экспорт на preflight.
 - **Выгрузка:** для каждого используемого `IMAGE` пишутся `images/<name>.h/.cpp`
-  (копия байтов cimg в `extern "C" unsigned char <name>[N]`) и
+  (копия байтов cimg в `extern "C" const unsigned char <name>[N]`; `const`
+  кладёт массив во FLASH, а не в `.data`/RAM) и
   `images/<name>.cimg` (бинарный файл), а также собирательный
   `images/gui_images.h` (`#include "<name>.h"` для всех ресурсов). В generated —
   `bgimagename_*`/`bgimagename` как `(char*)<name>`; при `kGuImageNone` — `NULL`.
+  Явное приведение снимает `const` только для полей `TG_BUTTON`/`TG_SCREEN`
+  (контракт прошивки, `char*`), сами данные не изменяются.
 - **Фон экрана:** штатный `_tgui_DefaultScreenPaint` прошивки фон-картинку не
   рисует (`_tgui_DrawCimgBackground` закомментирована), поэтому экран с
   `bgimagename` получает собственную `_tgui_<Screen>ScreenPaint`, печатающую
@@ -438,6 +444,39 @@
   запись); разные ресурсы с одинаковыми байтами дают разные файлы.
 - Подкаталог `fonts/` принят условно: при интеграции сверить с include-путями
   прошивки (иначе пользователь правит их в проекте сборки).
+
+## Оценка памяти МК («Проект → Сводка по проекту»)
+
+Меню **«Проект → Сводка по проекту...»** (`ID_PROJECT_SUMMARY`, обработчик
+`CMainFrame::OnProjectSummary`, диалог `view/GuProjectSummaryDlg.*`) показывает
+оценку памяти, которую generated-набор займёт в 32-битном МК (Cortex-M,
+указатель 4 байта), без экспорта и компиляции. Расчёт — `GuComputeProjectMemory`
+(`export/GuProjectMemory.*`) только по модели; отбор используемых шрифтов и
+изображений повторяет правила экспорта (каскад шрифтов как в
+`CollectUsedFonts`, ссылки на `IMAGE` как в preflight). Единицы — байты.
+
+| Раздел | ОЗУ (RAM) | ПЗУ (Flash) |
+|---|---|---|
+| Шрифты | `LCDUI_FONT` (12 Б) × используемые | `width[]` (`UINT16` × `symCount`) + `data[]` + 12 Б начальных значений структуры |
+| Изображения | 0 (`cimg` в `images/<name>.cpp` — `const`) | закодированный `cimg` каждого используемого `IMAGE` (кодируется тем же `GuCimgEncoder`, что и при экспорте) |
+| Декор и строки | 0 (`static const`) | `TguiGeneratedPrimitive` (32 Б) × примитивы + строковые литералы (UTF-8 байты + NUL) подписей кнопок и текста декора |
+| Списки `tgui_elements` | указатели 4 Б × (экраны + элементы), размер списка при 0 — 1 | те же 4 Б × (экраны + элементы): начальные значения массивов в ПЗУ |
+| Сгенерированный код (примерно) | `TG_SCREEN` (36 Б) × экраны + `TG_BUTTON` (104 Б) × `max(1, элементов)` на экран | оценка по счётчикам (см. ниже) |
+
+**Оценка кода (Flash):** константы откалиброваны по `.map` эталонной сборки
+`laser_z_v1` (IAR Debug, Cortex-M4): `TGUI_ApplyGeneratedConfig` 122 Б,
+`TGUI_GeneratedDrawDecor` 818 Б, `_tgui_Generated_<Screen>Init()` — 30 Б на
+экран + 330 Б на кнопку, `_tgui_<Screen>ScreenPaint` — 236 Б на экран с
+примитивами/фон-картинкой, `TGUI_InitGenerated` — 14 Б на экран, заглушка
+`*funcs.cpp` — 20 Б на уникальное имя пользовательской функции (декоративная
+paint-функция экрана заглушки не получает). Ядро `tgui`, пользовательская
+реализация `*funcs.cpp`, выравнивание, сжатие/таблицы инициализации линкера и
+драйверы прошивки не учитываются; фактический размер кода зависит от
+компилятора и оптимизации (порядка ±20–30 %).
+
+Если изображение не декодируется/не кодируется, сводка показывает это в
+примечании и учитывает размер исходного файла вместо `cimg` (экспорт на таком
+проекте остановился бы на preflight).
 
 ## Критерии приёмки экспорта
 
