@@ -509,21 +509,21 @@ void GuPrimDrawRoundRect(GuLogicalSurface& surface, int x1, int y1, int x2, int 
 }
 
 // Контур + заливка скруглённого прямоугольника (DrawFillRoundRect).
-// Контур строится как РАЗНОСТЬ силуэта и внутреннего прямоугольника: сначала
-// весь силуэт заливается цветом контура, затем внутренний прямоугольник
-// (вписанный на width, радиус r - width) — цветом заливки.
+// Однопроходная построчная отрисовка, как в библиотеке (ili9341.cpp):
+// для каждой строки считается внешний отрезок силуэта [lo..ro] и, если
+// строка попадает во внутренний прямоугольник (вписан на width, радиус
+// innerR = r - width), внутренний [li..ri]. Строка сразу рисуется сегментами
+// контур | заливка | контур. Это ровно разность силуэта и внутренней фигуры,
+// поэтому результат пиксель в пиксель совпадает с прежней двухпроходной
+// схемой (заливка силуэта контуром, затем внутренности фоном), но каждый
+// пиксель пишется один раз и промежуточного состояния «весь элемент цветом
+// рамки» нет (на МК оно давало мерцание).
 //
-// Почему не вложенные кольца (DrawRoundRect): соседние кольца соприкасаются
-// только по диагонали, и при width >= 2 между ними остаются незакрашенные
-// пиксели — на виде это дырки между контуром и заливкой (замер на силуэте
-// 40x40: от 4 до 24 px при r = 2..14, width = 2..3, а при r <= width старый
-// код вообще не рисовал заливку — до 1300 px). Две заливки дают 0 дырок и
-// 0 выхода за силуэт во всех комбинациях r = 2..14, width = 1..3, а толщина
-// контура остаётся ровной (на диагонали +1 px — неизбежно для целочисленного
-// растра).
-//
-// Центры угловых дуг у силуэта и у внутреннего прямоугольника совпадают:
-// x1 + r == (x1 + width) + (r - width), поэтому дуги вложены строго.
+// Геометрия строк совпадает с GuPrimDrawRoundRect при width >= 2: полуширины
+// берутся из BuildDiscExtents (тот же цикл средней точки, что у заливки),
+// центры угловых дуг внутреннего прямоугольника считаются явно — при
+// ограничении innerR они совпадают с центрами силуэта только при
+// innerR == r - width.
 void GuPrimDrawFillRoundRect(GuLogicalSurface& surface, int x1, int y1, int x2, int y2,
 	int r, int width, COLORREF fillColor, COLORREF borderColor)
 {
@@ -539,16 +539,107 @@ void GuPrimDrawFillRoundRect(GuLogicalSurface& surface, int x1, int y1, int x2, 
 		return;
 	}
 
-	// 1) Силуэт целиком — цветом контура.
-	GuPrimFillRoundRect(surface, x1, y1, x2, y2, r, borderColor);
+	// Радиус ограничен половиной меньшей стороны — как в FillRoundRect и
+	// библиотечном DrawFillRoundRect.
+	const int sizex = (x2 - x1) / 2;
+	const int sizey = (y2 - y1) / 2;
+	const int rmax = (sizex < sizey) ? sizex : sizey;
+	if (r > rmax)
+		r = rmax;
+	if (r < 0)
+		r = 0;
 
-	// 2) Внутренность — цветом заливки. Если рамка не оставляет места, шаг
-	// пропускается, и фигура целиком остаётся цветом контура.
-	if (x1 + width <= x2 - width && y1 + width <= y2 - width)
+	const int h = y2 - y1 + 1;					// высота силуэта, px
+	const int innerW = (x2 - x1 + 1) - 2 * width;	// ширина внутреннего, px
+	const int innerH = h - 2 * width;			// высота внутреннего, px
+	const bool hasInner = (innerW > 0 && innerH > 0);
+
+	// Внутренний радиус ограничен и толщиной, и половиной меньшей стороны
+	// внутреннего прямоугольника — так же, как его ограничивает
+	// GuPrimFillRoundRect.
+	int innerR = (r > width) ? (r - width) : 0;
+	if (hasInner)
 	{
-		const int innerR = (r > width) ? (r - width) : 0;
-		GuPrimFillRoundRect(surface, x1 + width, y1 + width, x2 - width, y2 - width,
-			innerR, fillColor);
+		const int limW = (innerW - 1) / 2;
+		const int limH = (innerH - 1) / 2;
+		const int lim = (limW < limH) ? limW : limH;
+		if (innerR > lim)
+			innerR = lim;
+	}
+	else
+	{
+		innerR = 0;
+	}
+
+	std::vector<int> outer;
+	std::vector<int> inner;
+	BuildDiscExtents(r, outer);
+	if (innerR > 0)
+		BuildDiscExtents(innerR, inner);
+
+	for (int t = 0; t < h; ++t)
+	{
+		const int y = y1 + t;
+
+		// Границы силуэта на строке: полоса угла сверху/снизу либо прямая
+		// кромка между ними (полуширины — из той же раскладки, что у заливки).
+		int lo, ro;
+		if (t < r)
+		{
+			const int e = outer[r - t];
+			lo = x1 + r - e;
+			ro = x2 - r + e;
+		}
+		else if (t > h - 1 - r)
+		{
+			const int e = outer[t - (h - 1 - r)];
+			lo = x1 + r - e;
+			ro = x2 - r + e;
+		}
+		else
+		{
+			lo = x1;
+			ro = x2;
+		}
+
+		// Строка целиком вне внутреннего прямоугольника — вся контуром.
+		if (!hasInner || t < width || t > h - 1 - width)
+		{
+			HLineBand(surface, lo, y, ro, 1, borderColor);
+			continue;
+		}
+
+		// Границы внутреннего прямоугольника на этой строке.
+		const int ti = t - width;
+		const int cxL = x1 + width + innerR;	// центр левой угловой дуги (X)
+		const int cxR = x2 - width - innerR;	// центр правой угловой дуги (X)
+		int li, ri;
+		if (innerR > 0 && ti < innerR)
+		{
+			const int e = inner[innerR - ti];
+			li = cxL - e;
+			ri = cxR + e;
+		}
+		else if (innerR > 0 && ti > innerH - 1 - innerR)
+		{
+			const int e = inner[ti - (innerH - 1 - innerR)];
+			li = cxL - e;
+			ri = cxR + e;
+		}
+		else
+		{
+			li = x1 + width;
+			ri = x2 - width;
+		}
+
+		// Контур, заливка, контур — без перекрытия: каждый пиксель строки
+		// получает окончательный цвет за один проход.
+		if (lo < li)
+			HLineBand(surface, lo, y, li - 1, 1, borderColor);
+		if (li <= ri)
+			HLineBand(surface, li, y, ri, 1, fillColor);
+		if (ri < ro)
+			HLineBand(surface, ri + 1, y, ro, 1, borderColor);
 	}
 }
 
@@ -649,16 +740,20 @@ void GuPrimDrawCircle(GuLogicalSurface& surface, int x0, int y0, int r,
 	}
 }
 
-// Контур + заливка круга (DrawFillCircle). Тот же принцип, что у
-// DrawFillRoundRect: контур — разность силуэта и внутреннего диска. Сначала
-// весь диск радиуса r заливается цветом контура, затем диск радиуса r - width
-// — цветом заливки.
+// Контур + заливка круга (DrawFillCircle). Однопроходная построчная отрисовка,
+// как в библиотеке (ili9341.cpp): для каждой строки диска берётся внешняя
+// полуширина ox из BuildDiscExtents(r), а при наличии внутреннего диска
+// (радиус innerR = r - width) — внутренняя ix; строка рисуется сегментами
+// контур | заливка | контур. Это разность диска r и диска innerR, поэтому
+// результат пиксель в пиксель совпадает с прежней двухпроходной схемой
+// (силуэт цветом контура, затем внутренний диск фоном), но каждый пиксель
+// пишется один раз и промежуточного состояния «весь круг цветом рамки» нет
+// (на МК оно давало мерцание).
 //
 // Вложенные кольца (DrawCircle) здесь не годятся: при width >= 2 соседние
 // кольца соприкасаются только по диагонали, и между ними остаются
 // незакрашенные пиксели — визуально дырки между контуром и заливкой (замер:
-// до 24 px при r = 4..16, width = 2..3). Две заливки дают 0 дырок и 0 выхода
-// за силуэт в тех же диапазонах.
+// до 24 px при r = 4..16, width = 2..3).
 void GuPrimDrawFillCircle(GuLogicalSurface& surface, int x0, int y0, int r,
 	int width, COLORREF fillColor, COLORREF borderColor)
 {
@@ -668,14 +763,49 @@ void GuPrimDrawFillCircle(GuLogicalSurface& surface, int x0, int y0, int r,
 		GuPrimFillCircle(surface, x0, y0, r, fillColor);
 		return;
 	}
+	if (r < 0)
+		return;
+	// r == 0: внутреннего диска нет; GuPrimFillCircle(0) даёт центральный
+	// пиксель — рисуем его цветом контура, как прежний код (силуэт первым).
+	if (r == 0)
+	{
+		HLineBand(surface, x0, y0, x0, 1, borderColor);
+		return;
+	}
 
-	// 1) Силуэт целиком — цветом контура.
-	GuPrimFillCircle(surface, x0, y0, r, borderColor);
+	const int innerR = (r > width) ? (r - width) : 0;
+	const bool hasFill = (r > width);	// при r <= width весь круг — контур
 
-	// 2) Внутренность — цветом заливки. При r <= width места под неё нет,
-	// и круг остаётся целиком цветом контура.
-	if (r > width)
-		GuPrimFillCircle(surface, x0, y0, r - width, fillColor);
+	std::vector<int> outer;
+	std::vector<int> inner;
+	BuildDiscExtents(r, outer);
+	if (hasFill)
+		BuildDiscExtents(innerR, inner);
+
+	for (int d = -r; d <= r; ++d)
+	{
+		const int ad = abs(d);				// расстояние до центра по Y
+		const int ox = outer[ad];			// внешняя полуширина строки
+		const int y = y0 + d;
+
+		// Строка вне внутреннего диска — целиком цветом контура.
+		if (!hasFill || ad > innerR)
+		{
+			HLineBand(surface, x0 - ox, y, x0 + ox, 1, borderColor);
+			continue;
+		}
+
+		const int ix = inner[ad];			// внутренняя полуширина строки
+		// Внешний диск строго шире внутреннего; при ix < ox по краям строки
+		// остаются сегменты контура, середина — заливка. При ix == ox
+		// (бывает на строках у полюсов) боковых сегментов нет.
+		if (ix < ox)
+		{
+			HLineBand(surface, x0 - ox, y, x0 - ix - 1, 1, borderColor);
+			HLineBand(surface, x0 + ix + 1, y, x0 + ox, 1, borderColor);
+		}
+		HLineBand(surface, x0 - ix, y, x0 + ix, 1, fillColor);
+	}
 }
 
 // Отрезок (DrawLine): горизонтальный/вертикальный — полоса с толщиной,
